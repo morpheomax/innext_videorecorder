@@ -84,7 +84,7 @@ export class RecorderPipeline {
       throw new Error('Ya hay una grabacion en curso.');
     }
 
-    const tracks = [...videoStream.getVideoTracks()];
+    const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
     if (audioTrack) {
       tracks.push(audioTrack);
     }

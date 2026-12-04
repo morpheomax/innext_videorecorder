@@ -1,4 +1,5 @@
-import { clipDuration, clipEnd, sortClips } from './timeline-utils';
+import { splitKeyframes } from './model/keyframes';
+import { clipDuration, clipEnd, clipSpeed, sortClips } from './timeline-utils';
 import type { EditorClip, EditorTrackId } from './types';
 
 /** Shortest clip the editor allows after trims and splits (seconds). */
@@ -135,7 +136,7 @@ export function constrainTrimStartWithinTrack(source: EditorClip[], clip: Editor
   const safeStartTime = Math.max(previous ? clipEnd(previous) : 0, proposedStartTime);
   return {
     startTime: safeStartTime,
-    trimStart: nextTrimStart + (safeStartTime - clip.startTime),
+    trimStart: nextTrimStart + (safeStartTime - clip.startTime) * clipSpeed(clip),
   };
 }
 
@@ -146,8 +147,9 @@ export function constrainTrimEndWithinTrack(source: EditorClip[], clip: EditorCl
     return proposedTrimEnd;
   }
 
-  const maxTrimEnd = clip.trimStart + Math.max(MIN_CLIP_DURATION, next.startTime - clip.startTime);
-  return Math.max(clip.trimStart + MIN_CLIP_DURATION, Math.min(proposedTrimEnd, maxTrimEnd));
+  const speed = clipSpeed(clip);
+  const maxTrimEnd = clip.trimStart + Math.max(MIN_CLIP_DURATION, next.startTime - clip.startTime) * speed;
+  return Math.max(clip.trimStart + MIN_CLIP_DURATION * speed, Math.min(proposedTrimEnd, maxTrimEnd));
 }
 
 /**
@@ -160,18 +162,22 @@ export function splitClipAt(source: EditorClip, time: number, rightId: string): 
   }
 
   const offset = time - source.startTime;
-  const right = { ...source, id: rightId, name: `${source.name} B`, startTime: time };
+  const mediaOffset = offset * clipSpeed(source);
+  const [leftKeys, rightKeys] = splitKeyframes(source.keyframes, offset);
+  // Entry effects stay on the left piece, exit effects on the right one.
+  const left: EditorClip = { ...source, keyframes: leftKeys, fadeOut: 0, transitionOut: undefined };
+  const right: EditorClip = { ...source, id: rightId, name: `${source.name} B`, startTime: time, keyframes: rightKeys, fadeIn: 0, transitionIn: undefined };
   if (source.reversed) {
-    const splitTrim = source.trimEnd - offset;
+    const splitTrim = source.trimEnd - mediaOffset;
     return [
-      { ...source, trimStart: splitTrim },
+      { ...left, trimStart: splitTrim },
       { ...right, trimEnd: splitTrim },
     ];
   }
 
-  const splitTrim = source.trimStart + offset;
+  const splitTrim = source.trimStart + mediaOffset;
   return [
-    { ...source, trimEnd: splitTrim },
+    { ...left, trimEnd: splitTrim },
     { ...right, trimStart: splitTrim },
   ];
 }

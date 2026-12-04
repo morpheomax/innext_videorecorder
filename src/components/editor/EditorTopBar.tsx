@@ -1,20 +1,16 @@
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
 import { Icon } from '../ui/Icon';
 
-type ExportFormat = 'webm' | 'mp4';
-
 interface EditorTopBarProps {
   onBackToStudio: () => void;
   projectName: string;
   onProjectNameChange: (value: string) => void;
   projectFormat: StudioFormat;
-  exportFormat: ExportFormat;
   exporting: boolean;
   savingProject: boolean;
   onUndo: () => void;
   onRedo: () => void;
   onSaveProject: () => void;
-  onSetExportFormat: (format: ExportFormat) => void;
   onExport: () => void;
   sidebarExpanded: boolean;
   inspectorOpen: boolean;
@@ -29,13 +25,11 @@ export function EditorTopBar({
   projectName,
   onProjectNameChange,
   projectFormat,
-  exportFormat,
   exporting,
   savingProject,
   onUndo,
   onRedo,
   onSaveProject,
-  onSetExportFormat,
   onExport,
   sidebarExpanded,
   inspectorOpen,
@@ -104,22 +98,6 @@ export function EditorTopBar({
           <Icon name="save" />
           {savingProject ? 'Guardando...' : 'Guardar'}
         </button>
-        <div className="ui-segmented ml-1" role="radiogroup" aria-label="Formato de exportacion">
-          {(['webm', 'mp4'] as const).map((format) => (
-            <button
-              key={format}
-              type="button"
-              role="radio"
-              aria-checked={exportFormat === format}
-              className="ui-segment"
-              data-active={exportFormat === format}
-              onClick={() => onSetExportFormat(format)}
-              disabled={exporting}
-            >
-              {format.toUpperCase()}
-            </button>
-          ))}
-        </div>
         <button type="button" className="ui-btn ui-btn-primary ml-1" onClick={onExport} disabled={exporting}>
           <Icon name="export" />
           {exporting ? 'Exportando...' : 'Exportar'}

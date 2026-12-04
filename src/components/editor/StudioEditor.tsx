@@ -16,6 +16,8 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import { SidebarSectionIcon, ToolbarIcon, getTimelineClipDecoration, type SidebarSection } from './EditorIcons';
 import { EditorTopBar } from './EditorTopBar';
+import { ExportDialog, type ExportSettings } from './ExportDialog';
+import { cleanupStaleExports, exportTimeline as runWebCodecsExport, supportsWebCodecsExport } from '../../core/engine/exporter';
 import { getAssetPeaks, waveformKeyFor } from '../../core/audio/waveform-generator';
 import { slicePeaks } from '../../core/audio/waveform-peaks';
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
@@ -26,7 +28,7 @@ import { describeStorageError, mediaStore } from '../../core/storage/media-store
 import { draftIdFor, isDraftProject } from '../../features/editor/project-drafts';
 import { Icon } from '../ui/Icon';
 import { EDITOR_TRACKS } from '../../features/editor/tracks';
-import type { EditorAsset, EditorClip, EditorTrackDefinition, EditorTrackId } from '../../features/editor/types';
+import type { EditorAsset, EditorClip, EditorTrackDefinition, EditorTrackId, KeyframeProperty } from '../../features/editor/types';
 import { useEditorSelection } from '../../features/editor/use-editor-selection';
 import { useEditorProjects } from '../../features/editor/use-editor-projects';
 import { useEditorHistory } from '../../features/editor/use-editor-history';
@@ -44,7 +46,20 @@ import {
   splitClipAt,
 } from '../../features/editor/timeline-ops';
 import { useEditorProjectStorage } from '../../features/editor/use-editor-project-storage';
-import { clamp, clipDuration, clipEnd, isMediaClip, isVisualClip, sortClips } from '../../features/editor/timeline-utils';
+import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isVisualClip, sortClips } from '../../features/editor/timeline-utils';
+import { hasKeyframes, setKeyframe, shiftKeyframes } from '../../features/editor/model/keyframes';
+import {
+  clipAudioGain,
+  drawFrame,
+  FILTER_PRESETS,
+  getLayerBounds,
+  isClipActive,
+  mediaTimeAt,
+  resolveVisualLayers,
+  type FrameSize,
+  type MediaSource2D,
+  type RenderLayer,
+} from '../../core/engine/composition';
 
 interface StudioEditorProps {
   initialAsset: EditorAsset | null;
@@ -103,14 +118,6 @@ const EDITOR_FORMAT_OPTIONS: Array<{ value: StudioFormat; label: string }> = [
 type ExportFormat = 'webm' | 'mp4';
 type VisualFilter = NonNullable<EditorClip['filter']>;
 type TimelineTool = 'select' | 'hand';
-
-const FILTER_LABELS: Array<{ value: VisualFilter; label: string; css: string }> = [
-  { value: 'none', label: 'Normal', css: 'none' },
-  { value: 'warm', label: 'Warm', css: 'saturate(1.15) sepia(0.18) contrast(1.04)' },
-  { value: 'cool', label: 'Cool', css: 'saturate(0.9) hue-rotate(12deg) brightness(1.02)' },
-  { value: 'mono', label: 'Mono', css: 'grayscale(1) contrast(1.08)' },
-  { value: 'dramatic', label: 'Dramatic', css: 'contrast(1.18) saturate(1.22) brightness(0.96)' },
-];
 
 function formatSeconds(seconds: number) {
   const total = Math.max(0, seconds);
@@ -195,106 +202,6 @@ function parsePreciseTimeInput(value: string) {
 
 function createClipId() {
   return `clip-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-}
-
-function drawCover(
-  ctx: CanvasRenderingContext2D,
-  element: HTMLVideoElement | HTMLImageElement,
-  width: number,
-  height: number,
-) {
-  const mediaWidth = 'videoWidth' in element ? element.videoWidth : element.naturalWidth;
-  const mediaHeight = 'videoHeight' in element ? element.videoHeight : element.naturalHeight;
-  if (!mediaWidth || !mediaHeight) {
-    return;
-  }
-
-  const scale = Math.max(width / mediaWidth, height / mediaHeight);
-  const drawWidth = mediaWidth * scale;
-  const drawHeight = mediaHeight * scale;
-  const x = (width - drawWidth) / 2;
-  const y = (height - drawHeight) / 2;
-  ctx.drawImage(element, x, y, drawWidth, drawHeight);
-}
-
-function getVisualPosition(clip: EditorClip) {
-  return {
-    x: clip.x ?? 0.5,
-    y: clip.y ?? 0.5,
-    scale: clip.scale ?? 1,
-    opacity: clip.opacity ?? 1,
-    rotation: clip.rotation ?? 0,
-  };
-}
-
-function getTextMetrics(clip: EditorClip, previewWidth: number, previewHeight: number) {
-  const { x, y, scale } = getVisualPosition(clip);
-  const fontSize = Math.max(24, (clip.fontSize ?? 42) * scale);
-  const boxWidth = Math.max(260, (previewWidth - 160) * scale);
-  const boxHeight = Math.max(68, 88 * scale);
-  const boxX = previewWidth * x - boxWidth / 2;
-  const boxY = previewHeight * y - boxHeight / 2;
-
-  return { x, y, fontSize, boxWidth, boxHeight, boxX, boxY };
-}
-
-function getClipLocalTime(clip: EditorClip, time: number) {
-  return time - clip.startTime;
-}
-
-function getClipMediaTime(clip: EditorClip, time: number) {
-  const localTime = clamp(getClipLocalTime(clip, time), 0, clipDuration(clip));
-  return clip.reversed ? clip.trimEnd - localTime : clip.trimStart + localTime;
-}
-
-function getFadeMultiplier(clip: EditorClip, time: number) {
-  const localTime = getClipLocalTime(clip, time);
-  const duration = clipDuration(clip);
-  let opacity = 1;
-
-  if (clip.fadeIn && clip.fadeIn > 0) {
-    opacity = Math.min(opacity, clamp(localTime / clip.fadeIn, 0, 1));
-  }
-
-  if (clip.fadeOut && clip.fadeOut > 0) {
-    opacity = Math.min(opacity, clamp((duration - localTime) / clip.fadeOut, 0, 1));
-  }
-
-  return opacity;
-}
-
-function getFilterCss(filter: EditorClip['filter']) {
-  return FILTER_LABELS.find((entry) => entry.value === (filter ?? 'none'))?.css ?? 'none';
-}
-
-function drawPositionedMedia(
-  ctx: CanvasRenderingContext2D,
-  element: HTMLVideoElement | HTMLImageElement,
-  previewWidth: number,
-  previewHeight: number,
-  clip: EditorClip,
-  alphaMultiplier = 1,
-) {
-  const mediaWidth = 'videoWidth' in element ? element.videoWidth : element.naturalWidth;
-  const mediaHeight = 'videoHeight' in element ? element.videoHeight : element.naturalHeight;
-  if (!mediaWidth || !mediaHeight) {
-    return;
-  }
-
-  const { x, y, scale, opacity, rotation } = getVisualPosition(clip);
-  const baseScale = Math.min(previewWidth / mediaWidth, previewHeight / mediaHeight);
-  const drawWidth = mediaWidth * baseScale * scale;
-  const drawHeight = mediaHeight * baseScale * scale;
-  const centerX = previewWidth * x;
-  const centerY = previewHeight * y;
-
-  ctx.save();
-  ctx.globalAlpha = opacity * alphaMultiplier;
-  ctx.filter = getFilterCss(clip.filter);
-  ctx.translate(centerX, centerY);
-  ctx.rotate((rotation * Math.PI) / 180);
-  ctx.drawImage(element, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
-  ctx.restore();
 }
 
 function TimelineTrackDragHandle({ trackId, label }: { trackId: EditorTrackId; label: string }) {
@@ -798,8 +705,16 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const [projectFormat, setProjectFormat] = useState<StudioFormat>(initialAsset?.format ?? '16:9');
   const [textDraft, setTextDraft] = useState('Nuevo texto');
   const [captionDraft, setCaptionDraft] = useState('Escribe un subtitulo');
-  const [exportFormat, setExportFormat] = useState<ExportFormat>('webm');
-  const [exportQuality, setExportQuality] = useState<ExportQuality>('standard');
+  const [exportSettings, setExportSettings] = useState<ExportSettings>({ container: 'mp4', resolution: 1080, fps: 30, quality: 'standard' });
+  const exportFormat: ExportFormat = exportSettings.container;
+  const exportQuality: ExportQuality = exportSettings.quality;
+  const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [exportResult, setExportResult] = useState<{ url: string; fileName: string; sizeBytes: number; seconds: number } | null>(null);
+  const exportStartedAtRef = useRef(0);
+  const [webCodecsExport] = useState(() => typeof window !== 'undefined' && supportsWebCodecsExport());
+  useEffect(() => {
+    void cleanupStaleExports();
+  }, []);
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
   const [exportStage, setExportStage] = useState<string | null>(null);
@@ -1339,7 +1254,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
               const center = getBoundsCenter(bounds);
               const currentDistance = Math.hypot(point.x - center.x, point.y - center.y);
               const nextScale = clamp((previewDragRef.current.startScale * currentDistance) / Math.max(1, previewDragRef.current.startDistance), 0.25, 3.2);
-              return { ...clip, scale: nextScale };
+              return applyAnimatedPatch(clip, { scale: nextScale });
             }
 
             if (previewDragRef.current.mode === 'rotate') {
@@ -1351,12 +1266,12 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
               const center = getBoundsCenter(bounds);
               const angle = Math.atan2(point.y - center.y, point.x - center.x) * (180 / Math.PI);
               const nextRotation = previewDragRef.current.startRotation + angle - previewDragRef.current.startAngle;
-              return { ...clip, rotation: Math.round(nextRotation / 1) };
+              return applyAnimatedPatch(clip, { rotation: Math.round(nextRotation) });
             }
 
             const nextX = clamp((point.x - previewDragRef.current.offsetX) / previewSize.width, 0.05, 0.95);
             const nextY = clamp((point.y - previewDragRef.current.offsetY) / previewSize.height, 0.05, 0.95);
-            return { ...clip, x: nextX, y: nextY };
+            return applyAnimatedPatch(clip, { x: nextX, y: nextY });
           }),
         );
         return;
@@ -1373,30 +1288,33 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
             return clip;
           }
 
+          // Trims are in media seconds; the timeline moves media / speed.
+          const speed = clipSpeed(clip);
           if (dragRef.current.type === 'trim-start') {
             const nextTrimStart = Math.min(
-              Math.max(0, dragRef.current.startTrim + deltaSeconds),
-              clip.trimEnd - MIN_CLIP_DURATION,
+              Math.max(0, dragRef.current.startTrim + deltaSeconds * speed),
+              clip.trimEnd - MIN_CLIP_DURATION * speed,
             );
-            const proposedStartTime = Math.max(0, dragRef.current.startTime + (nextTrimStart - dragRef.current.startTrim));
+            const proposedStartTime = Math.max(0, dragRef.current.startTime + (nextTrimStart - dragRef.current.startTrim) / speed);
             const snapResult = getSnapResult(
               current,
               clip.id,
               clip.trackId,
               proposedStartTime,
-              clip.trimEnd - nextTrimStart,
+              (clip.trimEnd - nextTrimStart) / speed,
             );
             setSnapGuideTime(snapResult.guideTime);
             const constrained = constrainTrimStartWithinTrack(
               current,
               clip,
               snapResult.startTime,
-              nextTrimStart + (snapResult.startTime - proposedStartTime),
+              nextTrimStart + (snapResult.startTime - proposedStartTime) * speed,
             );
             return {
               ...clip,
               trimStart: constrained.trimStart,
               startTime: constrained.startTime,
+              keyframes: shiftKeyframes(clip.keyframes, constrained.startTime - clip.startTime),
             };
           }
 
@@ -1404,10 +1322,10 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
           const maxTrimEnd = isMediaClip(clip) ? clip.duration : Number.POSITIVE_INFINITY;
           const nextTrimEnd = Math.max(
             clip.trimStart + MIN_CLIP_DURATION,
-            Math.min(maxTrimEnd, dragRef.current.startTrim + deltaSeconds),
+            Math.min(maxTrimEnd, dragRef.current.startTrim + deltaSeconds * speed),
           );
           const snapThreshold = SNAP_PIXELS / zoom;
-          const proposedEnd = clip.startTime + (nextTrimEnd - clip.trimStart);
+          const proposedEnd = clip.startTime + (nextTrimEnd - clip.trimStart) / speed;
           const snapTargets = [
             currentTime,
             ...getNeighborClips(current, clip.id, clip.trackId).flatMap((candidate) => [candidate.startTime, clipEnd(candidate)]),
@@ -1417,7 +1335,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
           snapTargets.forEach((target) => {
             if (Math.abs(proposedEnd - target) <= snapThreshold) {
-              snappedTrimEnd = clip.trimStart + (target - clip.startTime);
+              snappedTrimEnd = clip.trimStart + (target - clip.startTime) * speed;
               nextGuideTime = target;
             }
           });
@@ -1763,46 +1681,51 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     };
   }
 
+  function getPreviewFrame(): FrameSize {
+    return { width: previewSize.width, height: previewSize.height, baseWidth: previewSize.width };
+  }
+
+  function getPreviewLayers(time = currentTime) {
+    return resolveVisualLayers(clips, time, getTrackOrder);
+  }
+
+  function getPreviewSource(layer: RenderLayer): MediaSource2D | null {
+    if (layer.clip.kind === 'video') {
+      const video = getMediaNode(layer.clip)?.element as HTMLVideoElement | undefined;
+      return video && video.readyState >= 2 && video.videoWidth ? { image: video, width: video.videoWidth, height: video.videoHeight } : null;
+    }
+    if (layer.clip.kind === 'image') {
+      const image = getImageNode(layer.clip);
+      return image?.complete && image.naturalWidth ? { image, width: image.naturalWidth, height: image.naturalHeight } : null;
+    }
+    return null;
+  }
+
   function getVisualClipBounds(clip: EditorClip) {
-    if (!isVisualClip(clip)) {
+    const layer = getPreviewLayers().find((candidate) => candidate.clip.id === clip.id && !candidate.tail);
+    const ctx = canvasRef.current?.getContext('2d');
+    if (!layer || !ctx) {
       return null;
     }
+    return getLayerBounds(ctx, layer, getPreviewSource(layer), getPreviewFrame());
+  }
 
-    if (clip.kind === 'text') {
-      return getTextMetrics(clip, previewSize.width, previewSize.height);
-    }
-
-    let mediaWidth = 0;
-    let mediaHeight = 0;
-
-    if (clip.kind === 'image') {
-      const image = getImageNode(clip);
-      if (!image) {
-        return null;
+  /** Sets transform values; animated properties get a keyframe at the playhead instead. */
+  function applyAnimatedPatch(clip: EditorClip, patch: Partial<Record<KeyframeProperty, number>>) {
+    const localTime = clamp(currentTime - clip.startTime, 0, clipDuration(clip));
+    let next: EditorClip = { ...clip };
+    (Object.keys(patch) as KeyframeProperty[]).forEach((property) => {
+      const value = patch[property];
+      if (value === undefined) {
+        return;
       }
-
-      mediaWidth = image.naturalWidth;
-      mediaHeight = image.naturalHeight;
-    } else {
-      const video = getMediaNode(clip)?.element as HTMLVideoElement | undefined;
-      if (!video) {
-        return null;
+      if (hasKeyframes(next, property)) {
+        next = { ...next, keyframes: setKeyframe(next, property, localTime, value) };
+      } else {
+        next = { ...next, [property]: value };
       }
-
-      mediaWidth = video.videoWidth;
-      mediaHeight = video.videoHeight;
-    }
-    if (!mediaWidth || !mediaHeight) {
-      return null;
-    }
-
-    const { x, y, scale } = getVisualPosition(clip);
-    const baseScale = Math.min(previewSize.width / mediaWidth, previewSize.height / mediaHeight);
-    const drawWidth = mediaWidth * baseScale * scale;
-    const drawHeight = mediaHeight * baseScale * scale;
-    const boxX = previewSize.width * x - drawWidth / 2;
-    const boxY = previewSize.height * y - drawHeight / 2;
-    return { boxX, boxY, boxWidth: drawWidth, boxHeight: drawHeight, x, y };
+    });
+    return next;
   }
 
   function getBoundsCenter(bounds: { boxX: number; boxY: number; boxWidth: number; boxHeight: number }) {
@@ -1813,18 +1736,17 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   }
 
   function pickVisualClipAtPoint(point: { x: number; y: number }) {
-    const activeVisualClips = clips
-      .filter((clip) => isVisualClip(clip) && currentTime >= clip.startTime && currentTime < clipEnd(clip))
-      .sort((a, b) => getTrackOrder(a.trackId) - getTrackOrder(b.trackId));
-
-    return activeVisualClips.find((clip) => {
-      const bounds = getVisualClipBounds(clip);
-      if (!bounds) {
-        return false;
-      }
-
-      return point.x >= bounds.boxX && point.x <= bounds.boxX + bounds.boxWidth && point.y >= bounds.boxY && point.y <= bounds.boxY + bounds.boxHeight;
-    }) ?? null;
+    const ctx = canvasRef.current?.getContext('2d');
+    if (!ctx) {
+      return null;
+    }
+    // Topmost first.
+    const layers = getPreviewLayers().filter((layer) => !layer.tail).reverse();
+    const hit = layers.find((layer) => {
+      const bounds = getLayerBounds(ctx, layer, getPreviewSource(layer), getPreviewFrame());
+      return bounds && point.x >= bounds.boxX && point.x <= bounds.boxX + bounds.boxWidth && point.y >= bounds.boxY && point.y <= bounds.boxY + bounds.boxHeight;
+    });
+    return hit?.clip ?? null;
   }
 
   function getSnapResult(source: EditorClip[], clipId: string, trackId: EditorTrackId, proposedStart: number, duration: number) {
@@ -1979,27 +1901,38 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
   function syncMediaPlayback() {
     const hasSoloTracks = soloTrackIds.size > 0;
+    // Video clips still on screen as the outgoing side of a dissolve.
+    const tailTimes = new Map(
+      getPreviewLayers()
+        .filter((layer) => layer.tail)
+        .map((layer) => [layer.clip.id, layer.mediaTime]),
+    );
+
     clips.forEach((clip) => {
       const node = getMediaNode(clip);
       if (!node) {
         return;
       }
 
-      const active = currentTime >= clip.startTime && currentTime < clipEnd(clip);
-      const reverseAudioMuted = clip.reversed && isMediaClip(clip);
+      const active = isClipActive(clip, currentTime);
+      const tailTime = tailTimes.get(clip.id);
       const trackAudible = !mutedTrackIds.has(clip.trackId) && (!hasSoloTracks || soloTrackIds.has(clip.trackId));
-      node.gain.gain.value = active && trackAudible && !clip.muted && !reverseAudioMuted ? clip.volume * getTrackVolume(clip.trackId) * getFadeMultiplier(clip, currentTime) : 0;
+      node.gain.gain.value = trackAudible ? clipAudioGain(clip, currentTime) * getTrackVolume(clip.trackId) : 0;
       node.panner.pan.value = getTrackPan(clip.trackId);
 
-      if (!active) {
+      if (!active && tailTime === undefined) {
         if (!node.element.paused) {
           node.element.pause();
         }
         return;
       }
 
-      const targetTime = getClipMediaTime(clip, currentTime);
-      const seekThreshold = clip.reversed ? 0.04 : 0.18;
+      const speed = clipSpeed(clip);
+      if (node.element.playbackRate !== speed) {
+        node.element.playbackRate = speed;
+      }
+      const targetTime = tailTime ?? mediaTimeAt(clip, currentTime - clip.startTime);
+      const seekThreshold = clip.reversed ? 0.04 : 0.18 * speed;
       if (Math.abs(node.element.currentTime - targetTime) > seekThreshold) {
         node.element.currentTime = targetTime;
       }
@@ -2035,11 +1968,10 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, previewWidth, previewHeight);
 
-    const visualClips = clips
-      .filter((clip) => isVisualClip(clip) && currentTime >= clip.startTime && currentTime < clipEnd(clip))
-      .sort((a, b) => getTrackOrder(b.trackId) - getTrackOrder(a.trackId));
+    const frame = getPreviewFrame();
+    const layers = getPreviewLayers();
 
-    if (visualClips.length === 0) {
+    if (layers.length === 0) {
       if (isExporting || clips.length > 0) {
         syncExternalPreview();
         return;
@@ -2050,65 +1982,33 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       ctx.fillText('Importa medios o graba para comenzar la edicion', previewWidth / 2, previewHeight / 2 - 10);
       ctx.fillStyle = '#94a3b8';
       ctx.font = '400 20px Inter, sans-serif';
-      ctx.fillText('El editor ya admite timeline, trim, mezcla de audio y export WebM.', previewWidth / 2, previewHeight / 2 + 26);
+      ctx.fillText('Arrastra archivos aqui o usa el panel de medios.', previewWidth / 2, previewHeight / 2 + 26);
       syncExternalPreview();
       return;
     }
 
-    visualClips.forEach((clip) => {
-      const fadeMultiplier = getFadeMultiplier(clip, currentTime);
-      if (clip.kind === 'video') {
-        const node = getMediaNode(clip);
-        if (node && (node.element as HTMLVideoElement).readyState >= 2) {
-          if (clip.trackId === 'video-1' && (clip.scale ?? 1) === 1 && (clip.x ?? 0.5) === 0.5 && (clip.y ?? 0.5) === 0.5 && (clip.opacity ?? 1) === 1) {
-            ctx.save();
-            ctx.globalAlpha = fadeMultiplier;
-            ctx.filter = getFilterCss(clip.filter);
-            drawCover(ctx, node.element as HTMLVideoElement, previewWidth, previewHeight);
-            ctx.restore();
-          } else {
-            drawPositionedMedia(ctx, node.element as HTMLVideoElement, previewWidth, previewHeight, clip, fadeMultiplier);
-          }
-        } else if (!isExporting) {
-          ctx.save();
-          ctx.fillStyle = 'rgba(2, 6, 23, 0.82)';
-          ctx.fillRect(0, 0, previewWidth, previewHeight);
-          ctx.fillStyle = '#e2e8f0';
-          ctx.font = '600 28px Inter, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText('Cargando vista previa del video...', previewWidth / 2, previewHeight / 2);
-          ctx.restore();
-        }
-        return;
+    let waitingForVideo = false;
+    drawFrame(ctx, layers, frame, (layer) => {
+      const source = getPreviewSource(layer);
+      if (!source && layer.clip.kind === 'video') {
+        waitingForVideo = true;
       }
-
-      if (clip.kind === 'image') {
-        const image = getImageNode(clip);
-        if (image?.complete) {
-          drawPositionedMedia(ctx, image, previewWidth, previewHeight, clip, fadeMultiplier);
-        }
-        return;
-      }
-
-      if (clip.kind === 'text') {
-        const { x, y, fontSize, boxWidth, boxHeight } = getTextMetrics(clip, previewWidth, previewHeight);
-        const { opacity, rotation } = getVisualPosition(clip);
-        ctx.save();
-        ctx.globalAlpha = opacity * fadeMultiplier;
-        ctx.translate(previewWidth * x, previewHeight * y);
-        ctx.rotate((rotation * Math.PI) / 180);
-        ctx.fillStyle = clip.background ?? 'rgba(2, 6, 23, 0.55)';
-        ctx.fillRect(-boxWidth / 2, -boxHeight / 2, boxWidth, boxHeight);
-        ctx.fillStyle = clip.color ?? '#ffffff';
-        ctx.font = `600 ${fontSize}px Inter, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(clip.text ?? '', 0, 0);
-        ctx.restore();
-      }
+      return source;
     });
 
-    if (!isExporting && selectedClip && isVisualClip(selectedClip) && currentTime >= selectedClip.startTime && currentTime < clipEnd(selectedClip)) {
+    if (waitingForVideo && !isExporting) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.6)';
+      ctx.fillRect(0, previewHeight - 44, previewWidth, 44);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = '500 18px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Cargando video...', previewWidth / 2, previewHeight - 22);
+      ctx.restore();
+    }
+
+    if (!isExporting && selectedClip && isVisualClip(selectedClip) && isClipActive(selectedClip, currentTime)) {
       const bounds = getVisualClipBounds(selectedClip);
       if (bounds) {
         ctx.save();
@@ -2252,29 +2152,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
               setExportProgress(0.92 + progress * 0.08);
             }, exportQuality, exportAbortControllerRef.current?.signal);
 
-            if (exportUrl) {
-              URL.revokeObjectURL(exportUrl);
-            }
-
-            const url = URL.createObjectURL(mp4Blob);
-            setExportUrl(url);
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = `studio-recorder-edit-${timestamp}.mp4`;
-            link.click();
-            ensureToast('Exportacion MP4 lista. Descarga iniciada.');
+            deliverExport(mp4Blob, `studio-recorder-edit-${timestamp}.mp4`);
           } else {
-            if (exportUrl) {
-              URL.revokeObjectURL(exportUrl);
-            }
-
-            const url = URL.createObjectURL(blob);
-            setExportUrl(url);
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = `studio-recorder-edit-${timestamp}.webm`;
-            link.click();
-            ensureToast('Exportacion WebM lista. Descarga iniciada.');
+            deliverExport(blob, `studio-recorder-edit-${timestamp}.webm`);
           }
         } catch {
           ensureToast('No fue posible completar la exportacion MP4 local. Intenta con WebM.');
@@ -3041,15 +2921,100 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     }
   }
 
-  function exportTimeline() {
-    const canvas = canvasRef.current;
-    const destination = audioDestinationRef.current;
-    if (!canvas) {
+  function deliverExport(blob: Blob, fileName: string) {
+    if (exportUrlRef.current) {
+      URL.revokeObjectURL(exportUrlRef.current);
+    }
+    const url = URL.createObjectURL(blob);
+    setExportUrl(url);
+    setExportResult({ url, fileName, sizeBytes: blob.size, seconds: (performance.now() - exportStartedAtRef.current) / 1000 });
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    link.click();
+    ensureToast('Exportacion lista. Descarga iniciada.');
+  }
+
+  function exportFileName(extension: string) {
+    const safeName = projectName.trim().replace(/[^a-z0-9-_ ]/gi, '').replace(/\s+/g, '-').toLowerCase() || 'studio-recorder';
+    return `${safeName}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${extension}`;
+  }
+
+  async function exportTimeline() {
+    if (totalDuration === 0) {
+      ensureToast('No hay contenido en la timeline para exportar.');
       return;
     }
 
-    if (totalDuration === 0) {
-      ensureToast('No hay contenido en la timeline para exportar.');
+    exportStartedAtRef.current = performance.now();
+    setExportResult(null);
+
+    if (!supportsWebCodecsExport()) {
+      exportTimelineRealtime();
+      return;
+    }
+
+    pauseAllMedia();
+    setIsPlaying(false);
+    // The previous export file is no longer offered for download.
+    if (exportUrlRef.current) {
+      URL.revokeObjectURL(exportUrlRef.current);
+      exportUrlRef.current = null;
+    }
+    await cleanupStaleExports();
+    const controller = new AbortController();
+    exportAbortControllerRef.current = controller;
+    setExporting(true);
+    setExportProgress(0);
+    setExportStage('Preparando');
+
+    const hasSolo = soloTrackIds.size > 0;
+    try {
+      const result = await runWebCodecsExport({
+        clips,
+        duration: totalDuration,
+        format: projectFormat,
+        baseWidth: previewSize.width,
+        resolution: exportSettings.resolution,
+        fps: exportSettings.fps,
+        container: exportSettings.container,
+        quality: exportSettings.quality,
+        getBlob: (clip) => clip.blob ?? null,
+        trackOrder: getTrackOrder,
+        trackMix: (trackId) => ({
+          gain: getTrackVolume(trackId),
+          pan: getTrackPan(trackId),
+          audible: !mutedTrackIds.has(trackId) && (!hasSolo || soloTrackIds.has(trackId)),
+        }),
+        signal: controller.signal,
+        onProgress: (progress, stage) => {
+          setExportProgress(progress);
+          setExportStage(stage);
+        },
+      });
+      if (!controller.signal.aborted) {
+        deliverExport(result.blob, exportFileName(result.extension));
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        const message = error instanceof Error ? error.message : String(error);
+        ensureToast(`No se pudo exportar: ${message}`);
+      }
+    } finally {
+      if (exportAbortControllerRef.current === controller) {
+        exportAbortControllerRef.current = null;
+      }
+      setExporting(false);
+      setExportStage(null);
+      setExportProgress(0);
+    }
+  }
+
+  /** Fallback without WebCodecs: plays the timeline and records the preview canvas. */
+  function exportTimelineRealtime() {
+    const canvas = canvasRef.current;
+    const destination = audioDestinationRef.current;
+    if (!canvas) {
       return;
     }
 
@@ -3061,9 +3026,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     setCurrentTime(0);
     setExporting(true);
     setExportProgress(0.1);
-    setExportStage(exportFormat === 'mp4' ? 'Renderizando WebM base para luego convertir a MP4...' : 'Exportando WebM desde la timeline actual...');
+    setExportStage(exportFormat === 'mp4' ? 'Grabando la timeline (luego se convierte a MP4)' : 'Grabando la timeline en tiempo real');
     setIsPlaying(true);
-    ensureToast(exportFormat === 'mp4' ? 'Iniciando exportacion MP4 local...' : 'Exportando WebM desde la timeline actual...');
   }
 
   function cancelExport() {
@@ -3106,6 +3070,21 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       onDrop={handleEditorDrop}
     >
       <input ref={fileInputRef} type="file" accept="video/*,audio/*,image/*" multiple className="hidden" onChange={handleImportFiles} />
+      <ExportDialog
+        open={exportDialogOpen}
+        settings={exportSettings}
+        onChange={setExportSettings}
+        onStart={() => void exportTimeline()}
+        onCancel={cancelExport}
+        onClose={() => setExportDialogOpen(false)}
+        projectFormat={projectFormat}
+        duration={totalDuration}
+        fastEngine={webCodecsExport}
+        exporting={exporting}
+        progress={exportProgress}
+        stage={exportStage}
+        result={exportResult}
+      />
 
       <section className="flex h-full min-h-0 flex-col overflow-hidden bg-[#0b0c0f]">
         <EditorTopBar
@@ -3113,14 +3092,15 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
           projectName={projectName}
           onProjectNameChange={setProjectName}
           projectFormat={projectFormat}
-          exportFormat={exportFormat}
           exporting={exporting}
           savingProject={savingProject}
           onUndo={undoLastChange}
           onRedo={redoLastChange}
           onSaveProject={() => void saveProject()}
-          onSetExportFormat={setExportFormat}
-          onExport={exportTimeline}
+          onExport={() => {
+            setExportResult(null);
+            setExportDialogOpen(true);
+          }}
           sidebarExpanded={sidebarExpanded}
           inspectorOpen={inspectorOpen}
           editorFullscreen={editorFullscreen}
@@ -3368,7 +3348,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                     {selectedClip && isVisualClip(selectedClip) ? (
                       <>
                         <div className="mt-4 grid grid-cols-2 gap-2">
-                          {FILTER_LABELS.map((filter) => (
+                          {FILTER_PRESETS.map((filter) => (
                             <button
                               key={filter.value}
                               type="button"
@@ -3431,12 +3411,6 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                         <button key={option.value} type="button" role="radio" aria-checked={projectFormat === option.value} className="ui-segment" data-active={projectFormat === option.value} onClick={() => setProjectFormat(option.value)}>{option.label}</button>
                       ))}
                     </div>
-                    <label className="sr-only" htmlFor="export-quality">Calidad de exportacion</label>
-                    <select id="export-quality" value={exportQuality} onChange={(event) => setExportQuality(event.target.value as ExportQuality)} className="ui-select h-8 w-auto text-xs" title="Calidad de exportacion">
-                      <option value="draft">Rapida</option>
-                      <option value="standard">Estandar</option>
-                      <option value="high">Alta</option>
-                    </select>
                     <div className="ui-divider" />
                     <button type="button" title="Guias y zonas seguras" aria-pressed={showSafeAreas} className="ui-btn ui-btn-ghost ui-icon-btn" data-active={showSafeAreas} onClick={toggleSafeAreas}><Icon name="grid" /></button>
                     <button type="button" title="Monitor en segunda pantalla" aria-pressed={externalPreviewOpen} className="ui-btn ui-btn-ghost ui-icon-btn" data-active={externalPreviewOpen} onClick={toggleExternalPreview}><Icon name="external" /></button>
@@ -3518,18 +3492,6 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                   </div>
                 </div>
 
-                {exporting ? (
-                  <div className="mt-2 rounded-lg border border-white/[0.07] bg-white/[0.03] p-3 text-sm text-slate-300">
-                     <div className="flex flex-wrap items-center justify-between gap-2">
-                       <span>{exportStage ?? `Modo de exportacion: ${exportFormat.toUpperCase()}`}</span>
-                       <div className="flex items-center gap-2"><span>{Math.round(exportProgress * 100)}%</span><button type="button" className="rounded-full border border-rose-300/30 px-3 py-1 text-xs text-rose-100" onClick={cancelExport}>Cancelar</button></div>
-                    </div>
-                    <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/8">
-                      <div className="h-full rounded-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-[width]" style={{ width: `${Math.max(exporting || exportProgress > 0 ? 2 : 0, exportProgress * 100)}%` }} />
-                    </div>
-                    {exportFormat === 'mp4' ? (<p className="mt-2 text-xs text-slate-400">MP4 usa conversion local avanzada y puede tardar mas en equipos modestos.</p>) : null}
-                  </div>
-                ) : null}
               </div>
 
               <aside className={[ 'flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden bg-[#121418] transition-all duration-200', inspectorOpen ? 'w-[300px] border-l border-white/[0.07] p-3 xl:w-[320px] xl:p-4' : 'w-12 border-l border-white/[0.07] px-1.5 py-2' ].join(' ')}>
@@ -3738,7 +3700,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                         onChange={(event) => updateClip(selectedClip.id, { filter: event.target.value as VisualFilter })}
                         className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-3 text-white"
                       >
-                        {FILTER_LABELS.map((filter) => (
+                        {FILTER_PRESETS.map((filter) => (
                           <option key={filter.value} value={filter.value}>{filter.label}</option>
                         ))}
                       </select>

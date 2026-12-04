@@ -113,3 +113,15 @@ describe('splitClipAt', () => {
     expect(splitClipAt(clip('a', 0, 6), 5.9, 'b')).toBeNull();
   });
 });
+
+describe('speed-aware ops', () => {
+  it('splits a 2x clip at the right media time and hands effects to each side', () => {
+    const source = clip('s', 0, 8, { speed: 2, fadeIn: 1, fadeOut: 1 });
+    const pieces = splitClipAt(source, 2, 'r');
+    expect(pieces).not.toBeNull();
+    const [left, right] = pieces!;
+    expect(left.trimEnd).toBe(4);
+    expect(right.trimStart).toBe(4);
+    expect([left.fadeIn, left.fadeOut, right.fadeIn, right.fadeOut]).toEqual([1, 0, 0, 1]);
+  });
+});

@@ -1,5 +1,10 @@
 export type AppIconName =
   | 'record'
+  | 'check'
+  | 'upload'
+  | 'diamond'
+  | 'captions'
+  | 'folder'
   | 'stop'
   | 'pause'
   | 'play'
@@ -112,6 +117,16 @@ const paths: Record<AppIconName, React.ReactNode> = {
     </>
   ),
   x: <path d="M6 6l12 12M18 6 6 18" />,
+  check: <path d="m5 12.5 4.5 4.5L19 7" />,
+  upload: <path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />,
+  diamond: <path d="M12 3.5 20.5 12 12 20.5 3.5 12Z" />,
+  captions: (
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="M10 10.2a2.4 2.4 0 1 0 0 3.6M17 10.2a2.4 2.4 0 1 0 0 3.6" />
+    </>
+  ),
+  folder: <path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4.2l2 2.2H19a1.5 1.5 0 0 1 1.5 1.5v8.3A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5Z" />,
 };
 
 export function Icon({ name, className = 'h-4 w-4' }: { name: AppIconName; className?: string }) {

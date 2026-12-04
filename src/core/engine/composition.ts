@@ -1,0 +1,538 @@
+/**
+ * Frame composition shared by the editor preview and the exporter, so what you see is what
+ * gets exported. Everything here is pure except the drawing functions, which only touch the
+ * canvas context they receive.
+ */
+import { ease, valueAt } from '../../features/editor/model/keyframes';
+import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isVisualClip } from '../../features/editor/timeline-utils';
+import type { ClipAdjustments, ClipTransition, EditorClip, TransitionType } from '../../features/editor/types';
+
+export type Canvas2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
+export interface FrameSize {
+  width: number;
+  height: number;
+  /** Width the project's pixel values (font sizes, blur) were authored for. */
+  baseWidth: number;
+}
+
+export interface MediaSource2D {
+  image: CanvasImageSource;
+  width: number;
+  height: number;
+}
+
+/** Where and how one clip is drawn in a frame. */
+export interface RenderLayer {
+  clip: EditorClip;
+  /** Seconds since the clip started on the timeline (may exceed its length for dissolve tails). */
+  localTime: number;
+  /** Seconds in the source media to show. */
+  mediaTime: number;
+  alpha: number;
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+  /** Extra blur in base pixels (blur transition). */
+  blur: number;
+  /** Visible region in frame fractions (wipe transitions). */
+  reveal: { x0: number; x1: number; y0: number; y1: number } | null;
+  /** True for the outgoing clip kept on screen under a dissolve. */
+  tail: boolean;
+}
+
+export interface LayerBounds {
+  boxX: number;
+  boxY: number;
+  boxWidth: number;
+  boxHeight: number;
+  x: number;
+  y: number;
+}
+
+export const FILTER_PRESETS: Array<{ value: NonNullable<EditorClip['filter']>; label: string; css: string }> = [
+  { value: 'none', label: 'Normal', css: '' },
+  { value: 'warm', label: 'Calido', css: 'saturate(1.15) sepia(0.18) contrast(1.04)' },
+  { value: 'cool', label: 'Frio', css: 'saturate(0.9) hue-rotate(12deg) brightness(1.02)' },
+  { value: 'mono', label: 'B/N', css: 'grayscale(1) contrast(1.08)' },
+  { value: 'dramatic', label: 'Dramatico', css: 'contrast(1.18) saturate(1.22) brightness(0.96)' },
+];
+
+export const TRANSITION_TYPES: Array<{ value: TransitionType; label: string }> = [
+  { value: 'fade', label: 'Fundido' },
+  { value: 'dissolve', label: 'Disolvencia cruzada' },
+  { value: 'slide-left', label: 'Deslizar a la izquierda' },
+  { value: 'slide-right', label: 'Deslizar a la derecha' },
+  { value: 'slide-up', label: 'Deslizar hacia arriba' },
+  { value: 'slide-down', label: 'Deslizar hacia abajo' },
+  { value: 'wipe-left', label: 'Barrido desde la izquierda' },
+  { value: 'wipe-right', label: 'Barrido desde la derecha' },
+  { value: 'zoom-in', label: 'Zoom de entrada' },
+  { value: 'zoom-out', label: 'Zoom de salida' },
+  { value: 'blur', label: 'Desenfoque' },
+];
+
+/** Gap (seconds) under which two clips on a track count as touching, for dissolves. */
+const CUT_TOLERANCE = 0.05;
+
+export function mediaTimeAt(clip: EditorClip, localTime: number) {
+  const offset = localTime * clipSpeed(clip);
+  const time = clip.reversed ? clip.trimEnd - offset : clip.trimStart + offset;
+  const sourceEnd = isMediaClip(clip) ? clip.duration : Number.POSITIVE_INFINITY;
+  return clamp(time, 0, Math.max(0, sourceEnd - 0.001));
+}
+
+export function isClipActive(clip: EditorClip, time: number) {
+  return time >= clip.startTime && time < clipEnd(clip);
+}
+
+function fadeMultiplier(clip: EditorClip, localTime: number) {
+  const duration = clipDuration(clip);
+  let value = 1;
+  if (clip.fadeIn && clip.fadeIn > 0) {
+    value = Math.min(value, clamp(localTime / clip.fadeIn, 0, 1));
+  }
+  if (clip.fadeOut && clip.fadeOut > 0) {
+    value = Math.min(value, clamp((duration - localTime) / clip.fadeOut, 0, 1));
+  }
+  return value;
+}
+
+function transitionLength(transition: ClipTransition | undefined, clip: EditorClip) {
+  if (!transition || transition.duration <= 0) {
+    return 0;
+  }
+  return Math.min(transition.duration, clipDuration(clip) / 2);
+}
+
+/** Previous clip on the same track that ends exactly where `clip` starts. */
+export function findDissolveSource(clips: EditorClip[], clip: EditorClip) {
+  return (
+    clips.find(
+      (candidate) =>
+        candidate.id !== clip.id &&
+        candidate.trackId === clip.trackId &&
+        isVisualClip(candidate) &&
+        Math.abs(clipEnd(candidate) - clip.startTime) <= CUT_TOLERANCE,
+    ) ?? null
+  );
+}
+
+function applyTransition(layer: RenderLayer, type: TransitionType, progress: number, entering: boolean) {
+  const p = ease('ease-in-out', progress);
+  const away = 1 - p;
+  switch (type) {
+    case 'fade':
+    case 'dissolve':
+      layer.alpha *= p;
+      break;
+    case 'slide-left':
+      layer.x += entering ? away : -away;
+      break;
+    case 'slide-right':
+      layer.x += entering ? -away : away;
+      break;
+    case 'slide-up':
+      layer.y += entering ? away : -away;
+      break;
+    case 'slide-down':
+      layer.y += entering ? -away : away;
+      break;
+    case 'wipe-left':
+      layer.reveal = entering ? { x0: 0, x1: p, y0: 0, y1: 1 } : { x0: away, x1: 1, y0: 0, y1: 1 };
+      break;
+    case 'wipe-right':
+      layer.reveal = entering ? { x0: away, x1: 1, y0: 0, y1: 1 } : { x0: 0, x1: p, y0: 0, y1: 1 };
+      break;
+    case 'zoom-in':
+      layer.scale *= 0.6 + 0.4 * p;
+      layer.alpha *= p;
+      break;
+    case 'zoom-out':
+      layer.scale *= 1.4 - 0.4 * p;
+      layer.alpha *= p;
+      break;
+    case 'blur':
+      layer.blur += away * 30;
+      layer.alpha *= p;
+      break;
+  }
+}
+
+function baseLayer(clip: EditorClip, localTime: number, tail = false): RenderLayer {
+  return {
+    clip,
+    localTime,
+    mediaTime: mediaTimeAt(clip, localTime),
+    alpha: valueAt(clip, 'opacity', Math.min(localTime, clipDuration(clip))) * fadeMultiplier(clip, Math.min(localTime, clipDuration(clip))),
+    x: valueAt(clip, 'x', localTime),
+    y: valueAt(clip, 'y', localTime),
+    scale: valueAt(clip, 'scale', localTime),
+    rotation: valueAt(clip, 'rotation', localTime),
+    blur: 0,
+    reveal: null,
+    tail,
+  };
+}
+
+/**
+ * Visual layers at timeline `time`, bottom first. `trackOrder` returns the track's row index:
+ * rows on top of the timeline are drawn on top.
+ */
+export function resolveVisualLayers(clips: EditorClip[], time: number, trackOrder: (trackId: string) => number, isTrackVisible: (trackId: string) => boolean = () => true) {
+  const layers: Array<RenderLayer & { order: number }> = [];
+
+  for (const clip of clips) {
+    if (!isVisualClip(clip) || !isTrackVisible(clip.trackId) || !isClipActive(clip, time)) {
+      continue;
+    }
+
+    const localTime = time - clip.startTime;
+    const layer = baseLayer(clip, localTime);
+    const order = trackOrder(clip.trackId);
+
+    const inLength = transitionLength(clip.transitionIn, clip);
+    if (clip.transitionIn && inLength > 0 && localTime < inLength) {
+      applyTransition(layer, clip.transitionIn.type, localTime / inLength, true);
+
+      if (clip.transitionIn.type === 'dissolve') {
+        const previous = findDissolveSource(clips, clip);
+        if (previous) {
+          const tail = baseLayer(previous, time - previous.startTime, true);
+          layers.push({ ...tail, order });
+        }
+      }
+    }
+
+    const outLength = transitionLength(clip.transitionOut, clip);
+    const remaining = clipDuration(clip) - localTime;
+    if (clip.transitionOut && outLength > 0 && remaining < outLength) {
+      applyTransition(layer, clip.transitionOut.type, remaining / outLength, false);
+    }
+
+    layers.push({ ...layer, order });
+  }
+
+  // Higher rows (lower index) on top; keep dissolve tails under their incoming clip.
+  return layers.sort((a, b) => b.order - a.order || Number(b.tail) - Number(a.tail)).map(({ order: _order, ...layer }) => layer);
+}
+
+/** Audio gain multiplier of a clip at timeline time (volume keyframes, fades, audio-carrying transitions). */
+export function clipAudioGain(clip: EditorClip, time: number) {
+  if (!isClipActive(clip, time) || clip.muted || clip.reversed) {
+    return 0;
+  }
+  const localTime = time - clip.startTime;
+  let gain = valueAt(clip, 'volume', localTime) * fadeMultiplier(clip, localTime);
+
+  const inLength = transitionLength(clip.transitionIn, clip);
+  if (clip.transitionIn && inLength > 0 && localTime < inLength) {
+    gain *= ease('ease-in-out', localTime / inLength);
+  }
+  const outLength = transitionLength(clip.transitionOut, clip);
+  const remaining = clipDuration(clip) - localTime;
+  if (clip.transitionOut && outLength > 0 && remaining < outLength) {
+    gain *= ease('ease-in-out', remaining / outLength);
+  }
+  return Math.max(0, gain);
+}
+
+/** CSS filter string for a clip's preset and adjustments. */
+export function clipFilterCss(clip: EditorClip, unit: number, extraBlur = 0) {
+  const parts: string[] = [];
+  const preset = FILTER_PRESETS.find((entry) => entry.value === (clip.filter ?? 'none'))?.css;
+  if (preset) {
+    parts.push(preset);
+  }
+
+  const adj: ClipAdjustments = clip.adjustments ?? {};
+  if (adj.brightness) {
+    parts.push(`brightness(${(1 + adj.brightness).toFixed(3)})`);
+  }
+  if (adj.contrast) {
+    parts.push(`contrast(${(1 + adj.contrast).toFixed(3)})`);
+  }
+  if (adj.saturation) {
+    parts.push(`saturate(${(1 + adj.saturation).toFixed(3)})`);
+  }
+  if (adj.hue) {
+    parts.push(`hue-rotate(${adj.hue.toFixed(1)}deg)`);
+  }
+  const blur = ((adj.blur ?? 0) + extraBlur) * unit;
+  if (blur > 0.1) {
+    parts.push(`blur(${blur.toFixed(2)}px)`);
+  }
+  return parts.length > 0 ? parts.join(' ') : 'none';
+}
+
+function needsLayerPass(clip: EditorClip) {
+  return Boolean(clip.adjustments?.temperature) || Boolean(clip.adjustments?.vignette);
+}
+
+/** Size the media is drawn at before the clip's own scale. */
+function fittedSize(clip: EditorClip, mediaWidth: number, mediaHeight: number, frame: FrameSize) {
+  const fit = clip.fit ?? (clip.trackId === 'video-1' ? 'cover' : 'contain');
+  const ratio = fit === 'cover' ? Math.max(frame.width / mediaWidth, frame.height / mediaHeight) : Math.min(frame.width / mediaWidth, frame.height / mediaHeight);
+  return { width: mediaWidth * ratio, height: mediaHeight * ratio };
+}
+
+// ----- Text -----
+
+const DEFAULT_FONT = 'Inter, system-ui, sans-serif';
+
+interface TextLayout {
+  lines: string[];
+  fontSize: number;
+  lineHeight: number;
+  boxWidth: number;
+  boxHeight: number;
+  padding: number;
+  font: string;
+}
+
+function wrapLine(ctx: Canvas2D, text: string, maxWidth: number) {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length === 0) {
+    return [''];
+  }
+  const lines: string[] = [];
+  let current = words[0];
+  for (const word of words.slice(1)) {
+    const candidate = `${current} ${word}`;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  lines.push(current);
+  return lines;
+}
+
+export function layoutText(ctx: Canvas2D, clip: EditorClip, scale: number, frame: FrameSize): TextLayout {
+  const unit = frame.width / frame.baseWidth;
+  const style = clip.textStyle ?? {};
+  const fontSize = Math.max(8, (clip.fontSize ?? 42) * scale * unit);
+  const font = `${style.fontWeight ?? 600} ${fontSize}px ${style.fontFamily ?? DEFAULT_FONT}`;
+  const maxWidth = frame.width * clamp(style.maxWidth ?? 0.86, 0.2, 1) * Math.max(scale, 0.2);
+  ctx.save();
+  ctx.font = font;
+  const lines = (clip.text ?? '').split('\n').flatMap((line) => wrapLine(ctx, line, maxWidth));
+  const textWidth = Math.max(...lines.map((line) => ctx.measureText(line).width), fontSize);
+  ctx.restore();
+  const padding = fontSize * 0.45;
+  const lineHeight = fontSize * 1.22;
+  return {
+    lines,
+    fontSize,
+    lineHeight,
+    boxWidth: textWidth + padding * 2,
+    boxHeight: lines.length * lineHeight + padding * 2 - (lineHeight - fontSize),
+    padding,
+    font,
+  };
+}
+
+function drawText(ctx: Canvas2D, layer: RenderLayer, frame: FrameSize) {
+  const clip = layer.clip;
+  const style = clip.textStyle ?? {};
+  const layout = layoutText(ctx, clip, layer.scale, frame);
+  const align = style.align ?? 'center';
+
+  ctx.translate(frame.width * layer.x, frame.height * layer.y);
+  ctx.rotate((layer.rotation * Math.PI) / 180);
+
+  if (style.box !== false && clip.background !== 'transparent') {
+    ctx.fillStyle = clip.background ?? 'rgba(2, 6, 23, 0.55)';
+    const radius = layout.fontSize * 0.18;
+    const x = -layout.boxWidth / 2;
+    const y = -layout.boxHeight / 2;
+    ctx.beginPath();
+    if ('roundRect' in ctx) {
+      ctx.roundRect(x, y, layout.boxWidth, layout.boxHeight, radius);
+    } else {
+      (ctx as CanvasRenderingContext2D).rect(x, y, layout.boxWidth, layout.boxHeight);
+    }
+    ctx.fill();
+  }
+
+  ctx.font = layout.font;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'middle';
+  const innerWidth = layout.boxWidth - layout.padding * 2;
+  const anchorX = align === 'left' ? -innerWidth / 2 : align === 'right' ? innerWidth / 2 : 0;
+  const firstY = -((layout.lines.length - 1) * layout.lineHeight) / 2;
+
+  if (style.shadow) {
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
+    ctx.shadowBlur = layout.fontSize * 0.25;
+    ctx.shadowOffsetY = layout.fontSize * 0.06;
+  }
+
+  layout.lines.forEach((line, index) => {
+    const y = firstY + index * layout.lineHeight;
+    if (style.strokeWidth && style.strokeWidth > 0) {
+      ctx.lineWidth = layout.fontSize * style.strokeWidth;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = style.strokeColor ?? '#000000';
+      ctx.strokeText(line, anchorX, y);
+    }
+    ctx.fillStyle = clip.color ?? '#ffffff';
+    ctx.fillText(line, anchorX, y);
+  });
+}
+
+// ----- Bounds (selection and hit testing) -----
+
+export function getLayerBounds(ctx: Canvas2D, layer: RenderLayer, source: MediaSource2D | null, frame: FrameSize): LayerBounds | null {
+  const clip = layer.clip;
+  if (clip.kind === 'text') {
+    const layout = layoutText(ctx, clip, layer.scale, frame);
+    return {
+      boxX: frame.width * layer.x - layout.boxWidth / 2,
+      boxY: frame.height * layer.y - layout.boxHeight / 2,
+      boxWidth: layout.boxWidth,
+      boxHeight: layout.boxHeight,
+      x: layer.x,
+      y: layer.y,
+    };
+  }
+  if (!source || !source.width || !source.height) {
+    return null;
+  }
+  const size = fittedSize(clip, source.width, source.height, frame);
+  const boxWidth = size.width * layer.scale;
+  const boxHeight = size.height * layer.scale;
+  return {
+    boxX: frame.width * layer.x - boxWidth / 2,
+    boxY: frame.height * layer.y - boxHeight / 2,
+    boxWidth,
+    boxHeight,
+    x: layer.x,
+    y: layer.y,
+  };
+}
+
+// ----- Drawing -----
+
+let scratch: OffscreenCanvas | HTMLCanvasElement | null = null;
+
+function getScratch(width: number, height: number) {
+  if (!scratch) {
+    scratch = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(width, height) : document.createElement('canvas');
+  }
+  if (scratch.width !== width || scratch.height !== height) {
+    scratch.width = width;
+    scratch.height = height;
+  }
+  const ctx = scratch.getContext('2d') as Canvas2D | null;
+  return ctx ? { canvas: scratch, ctx } : null;
+}
+
+function drawLayerContent(ctx: Canvas2D, layer: RenderLayer, source: MediaSource2D | null, frame: FrameSize) {
+  const clip = layer.clip;
+  const unit = frame.width / frame.baseWidth;
+  ctx.filter = clipFilterCss(clip, unit, layer.blur);
+
+  if (clip.kind === 'text') {
+    drawText(ctx, layer, frame);
+    return;
+  }
+  if (!source || !source.width || !source.height) {
+    return;
+  }
+
+  const size = fittedSize(clip, source.width, source.height, frame);
+  const width = size.width * layer.scale;
+  const height = size.height * layer.scale;
+  ctx.translate(frame.width * layer.x, frame.height * layer.y);
+  ctx.rotate((layer.rotation * Math.PI) / 180);
+  ctx.drawImage(source.image, -width / 2, -height / 2, width, height);
+}
+
+function applyColorPass(ctx: Canvas2D, clip: EditorClip, frame: FrameSize) {
+  const adj = clip.adjustments ?? {};
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.filter = 'none';
+  ctx.globalCompositeOperation = 'source-atop';
+
+  if (adj.temperature) {
+    const t = clamp(adj.temperature, -1, 1);
+    ctx.globalAlpha = Math.abs(t) * 0.28;
+    ctx.fillStyle = t > 0 ? '#ff9a3c' : '#3c8cff';
+    ctx.fillRect(0, 0, frame.width, frame.height);
+  }
+
+  if (adj.vignette) {
+    const radius = Math.hypot(frame.width, frame.height) / 2;
+    const gradient = ctx.createRadialGradient(frame.width / 2, frame.height / 2, radius * 0.35, frame.width / 2, frame.height / 2, radius);
+    gradient.addColorStop(0, 'rgba(0,0,0,0)');
+    gradient.addColorStop(1, `rgba(0,0,0,${clamp(adj.vignette, 0, 1) * 0.85})`);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, frame.width, frame.height);
+  }
+  ctx.restore();
+}
+
+/** Draws one layer onto `ctx`. `source` is the decoded frame or image (null for text). */
+export function drawLayer(ctx: Canvas2D, layer: RenderLayer, source: MediaSource2D | null, frame: FrameSize) {
+  if (layer.alpha <= 0.001) {
+    return;
+  }
+  if (layer.clip.kind !== 'text' && !source) {
+    return;
+  }
+
+  const reveal = layer.reveal;
+  const clipToReveal = (target: Canvas2D) => {
+    if (reveal) {
+      target.beginPath();
+      target.rect(reveal.x0 * frame.width, reveal.y0 * frame.height, (reveal.x1 - reveal.x0) * frame.width, (reveal.y1 - reveal.y0) * frame.height);
+      target.clip();
+    }
+  };
+
+  if (needsLayerPass(layer.clip)) {
+    const pass = getScratch(frame.width, frame.height);
+    if (pass) {
+      pass.ctx.save();
+      pass.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      pass.ctx.clearRect(0, 0, frame.width, frame.height);
+      drawLayerContent(pass.ctx, layer, source, frame);
+      pass.ctx.restore();
+      applyColorPass(pass.ctx, layer.clip, frame);
+
+      ctx.save();
+      clipToReveal(ctx);
+      ctx.globalAlpha = clamp(layer.alpha, 0, 1);
+      ctx.drawImage(pass.canvas, 0, 0);
+      ctx.restore();
+      return;
+    }
+  }
+
+  ctx.save();
+  clipToReveal(ctx);
+  ctx.globalAlpha = clamp(layer.alpha, 0, 1);
+  drawLayerContent(ctx, layer, source, frame);
+  ctx.restore();
+}
+
+/** Clears to black and draws every layer. */
+export function drawFrame(ctx: Canvas2D, layers: RenderLayer[], frame: FrameSize, getSource: (layer: RenderLayer) => MediaSource2D | null) {
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.filter = 'none';
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, frame.width, frame.height);
+  ctx.restore();
+
+  for (const layer of layers) {
+    drawLayer(ctx, layer, layer.clip.kind === 'text' ? null : getSource(layer), frame);
+  }
+}

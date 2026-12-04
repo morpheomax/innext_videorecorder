@@ -16,7 +16,7 @@ export default defineConfig({
       dedupe: ['react', 'react-dom'],
     },
     optimizeDeps: {
-      include: ['@dnd-kit/core', '@dnd-kit/utilities', '@ffmpeg/ffmpeg', '@ffmpeg/util', 'react', 'react-dom/client'],
+      include: ['@dnd-kit/core', '@dnd-kit/utilities', '@ffmpeg/ffmpeg', '@ffmpeg/util', 'mediabunny', 'react', 'react-dom/client'],
     },
   },
 });

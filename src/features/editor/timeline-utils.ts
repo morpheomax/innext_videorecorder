@@ -1,7 +1,16 @@
 import type { EditorClip } from './types';
 
+export const MIN_SPEED = 0.25;
+export const MAX_SPEED = 4;
+
+export function clipSpeed(clip: Pick<EditorClip, 'speed'>) {
+  const speed = clip.speed ?? 1;
+  return Number.isFinite(speed) && speed > 0 ? clamp(speed, MIN_SPEED, MAX_SPEED) : 1;
+}
+
+/** Length on the timeline, in seconds (media range divided by speed). */
 export function clipDuration(clip: EditorClip) {
-  return Math.max(0, clip.trimEnd - clip.trimStart);
+  return Math.max(0, clip.trimEnd - clip.trimStart) / clipSpeed(clip);
 }
 
 export function clipEnd(clip: EditorClip) {
