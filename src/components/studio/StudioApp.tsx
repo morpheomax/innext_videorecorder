@@ -209,6 +209,7 @@ export default function StudioApp() {
   const latestUrlRef = useRef<string | null>(null);
   const recordingStateRef = useRef<RecorderState>('inactive');
   const stoppingRef = useRef(false);
+  const startingRef = useRef(false);
   const activeRecordingRef = useRef<{ id: string; name: string; mimeType: string; format: StudioFormat; writer: AssetWriter | null } | null>(null);
   const lastCheckpointRef = useRef(0);
   const hotkeyHandlersRef = useRef({
@@ -572,14 +573,15 @@ export default function StudioApp() {
     setActivePosition(position);
   }
 
-  async function handleScreenSelection() {
+  /** Asks for a screen. Resolves with whether system audio came with it, or null if none was chosen. */
+  async function handleScreenSelection(): Promise<{ systemAudio: boolean } | null> {
     try {
       const capture = captureRef.current;
       const compositor = compositorRef.current;
       const mixer = mixerRef.current;
 
       if (!capture || !compositor || !mixer) {
-        return;
+        return null;
       }
 
       const stream = await capture.getScreenStream(cursorMode);
@@ -612,12 +614,14 @@ export default function StudioApp() {
           : 'Pantalla conectada. Si el navegador no entrega audio de sistema, seguiremos con el microfono.',
         'success',
       );
-      await refreshDevices();
+      void refreshDevices();
+      return { systemAudio: connectedSystemAudio };
     } catch (error) {
       const name = error instanceof DOMException ? error.name : 'Error';
       if (name !== 'NotAllowedError') {
         addToast('No fue posible capturar la pantalla.', 'error');
       }
+      return null;
     }
   }
 
@@ -679,12 +683,42 @@ export default function StudioApp() {
     const mixer = mixerRef.current;
     const recorder = recorderRef.current;
 
-    if (!capture?.screenStream || !compositor || !mixer || !recorder) {
-      addToast('Selecciona primero una pantalla para grabar.', 'error');
+    if (!capture || !compositor || !mixer || !recorder || startingRef.current) {
       return;
     }
 
-    if (audioSourceMode === 'system' && !hasSystemAudio) {
+    startingRef.current = true;
+    try {
+      const hadScreen = Boolean(capture.screenStream);
+      // Grabar with no screen yet opens the picker (still inside the click gesture) and then records.
+      const selection = hadScreen ? null : await handleScreenSelection();
+      if (hadScreen || selection) {
+        await beginRecording(selection);
+      }
+    } finally {
+      startingRef.current = false;
+    }
+  }
+
+  /**
+   * `selection` is the screen just chosen from the Grabar button (null when one was already
+   * connected or the picker was cancelled).
+   */
+  async function beginRecording(selection: { systemAudio: boolean } | null) {
+    const capture = captureRef.current;
+    const compositor = compositorRef.current;
+    const mixer = mixerRef.current;
+    const recorder = recorderRef.current;
+
+    if (!capture?.screenStream || !compositor || !mixer || !recorder) {
+      addToast('No fue posible preparar la captura de pantalla.', 'error');
+      return;
+    }
+
+    // State from a screen chosen in this same click has not re-rendered yet.
+    const systemAudioAvailable = selection ? selection.systemAudio : hasSystemAudio;
+
+    if (audioSourceMode === 'system' && !systemAudioAvailable) {
       addToast('La fuente actual no entrega audio de sistema. Comparte una pestana con audio o cambia a microfono.', 'error');
       return;
     }
@@ -693,7 +727,7 @@ export default function StudioApp() {
       addToast('No hay microfono activo. La grabacion continuara sin voz.', 'info');
     }
 
-    if (audioSourceMode === 'both' && !hasSystemAudio) {
+    if (audioSourceMode === 'both' && !systemAudioAvailable) {
       addToast('Audio de sistema no disponible en esta fuente. Se grabara el microfono si esta activo.', 'info');
     }
 
