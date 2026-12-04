@@ -23,6 +23,7 @@ import { RecorderPipeline } from '../../core/recorder/recorder-pipeline';
 import { studioStorage, type ProjectRecord } from '../../core/storage/studio-storage';
 import { describeStorageError, mediaStore } from '../../core/storage/media-store';
 import { draftIdFor, isDraftProject } from '../../features/editor/project-drafts';
+import { Icon } from '../ui/Icon';
 import { EDITOR_TRACKS } from '../../features/editor/tracks';
 import type { EditorAsset, EditorClip, EditorTrackDefinition, EditorTrackId } from '../../features/editor/types';
 import { useEditorSelection } from '../../features/editor/use-editor-selection';
@@ -67,7 +68,7 @@ type ClipDragMetrics = {
 const DEFAULT_ZOOM = 84;
 const MIN_CLIP_DURATION = 0.25;
 const SNAP_PIXELS = 14;
-const TIMELINE_LABEL_WIDTH = 124;
+const TIMELINE_LABEL_WIDTH = 168;
 
 function getFormatDimensions(format: StudioFormat) {
   if (format === '9:16') {
@@ -298,10 +299,10 @@ function TimelineTrackDragHandle({ trackId, label }: { trackId: EditorTrackId; l
       aria-label={`Mover canal ${label}`}
       {...attributes}
       {...listeners}
-      className="h-6 w-6 rounded-lg border border-white/10 text-xs text-slate-300 transition hover:border-sky-300/40 hover:text-white"
+      className="flex h-5 w-4 shrink-0 cursor-grab items-center justify-center rounded text-zinc-600 transition-colors hover:text-zinc-300 active:cursor-grabbing"
       style={{ transform: CSS.Translate.toString(transform), opacity: isDragging ? 0.55 : 1, touchAction: 'none' }}
     >
-      ::
+      <svg viewBox="0 0 8 14" className="h-3.5 w-2" fill="currentColor" aria-hidden="true"><circle cx="2" cy="2" r="1.1" /><circle cx="6" cy="2" r="1.1" /><circle cx="2" cy="7" r="1.1" /><circle cx="6" cy="7" r="1.1" /><circle cx="2" cy="12" r="1.1" /><circle cx="6" cy="12" r="1.1" /></svg>
     </button>
   );
 }
@@ -347,16 +348,19 @@ function TimelineClipItem({
       {...attributes}
       {...listeners}
       className={[
-        'absolute z-10 select-none rounded-2xl border px-3 shadow-lg transition',
+        'absolute inset-y-1 z-10 select-none overflow-hidden rounded-md border px-2 transition-colors',
         isTrackLocked ? 'cursor-not-allowed' : 'cursor-grab active:cursor-grabbing',
-        isTrackCollapsed ? 'top-1 h-8 py-1' : 'top-2 h-16 py-2',
+        isTrackCollapsed ? 'py-0.5' : 'py-1',
         isSelected
-          ? 'z-20 border-emerald-300/70 bg-emerald-400/18 text-white'
-          : clip.kind === 'audio'
-            ? 'border-teal-300/25 bg-teal-400/15 text-slate-100 hover:border-teal-200/35'
-            : clip.kind === 'text'
-              ? 'border-fuchsia-300/25 bg-fuchsia-400/15 text-slate-100 hover:border-fuchsia-200/35'
-              : 'border-white/10 bg-sky-400/12 text-slate-100 hover:border-white/20',
+          ? 'z-20 border-white/80 ring-1 ring-white/40'
+          : 'border-black/30 hover:border-white/30',
+        clip.kind === 'audio'
+          ? 'bg-teal-700/70 text-teal-50'
+          : clip.kind === 'text'
+            ? 'bg-fuchsia-800/70 text-fuchsia-50'
+            : clip.kind === 'image'
+              ? 'bg-amber-800/60 text-amber-50'
+              : 'bg-sky-800/70 text-sky-50',
       ].join(' ')}
       style={{
         left,
@@ -369,21 +373,23 @@ function TimelineClipItem({
     >
       <button
         type="button"
-        className="absolute left-0 top-0 h-full w-3 cursor-ew-resize rounded-l-2xl bg-black/20"
+        aria-label="Recortar inicio"
+        className="absolute left-0 top-0 z-20 h-full w-2 cursor-ew-resize bg-white/0 transition-colors hover:bg-white/40"
         onPointerDown={(event) => onBeginTrimStart(event, clip)}
       />
       <button
         type="button"
-        className="absolute right-0 top-0 h-full w-3 cursor-ew-resize rounded-r-2xl bg-black/20"
+        aria-label="Recortar final"
+        className="absolute right-0 top-0 z-20 h-full w-2 cursor-ew-resize bg-white/0 transition-colors hover:bg-white/40"
         onPointerDown={(event) => onBeginTrimEnd(event, clip)}
       />
-      {!isTrackCollapsed ? <div className="pointer-events-none absolute inset-x-3 bottom-2 top-2 overflow-hidden rounded-xl">
+      {!isTrackCollapsed ? <div className="pointer-events-none absolute inset-x-2 bottom-1 top-5 overflow-hidden">
         {clip.kind === 'audio' || clip.kind === 'video' ? (
-          <div className="flex h-full items-end gap-1 opacity-75">
+          <div className="flex h-full items-end gap-px opacity-60">
             {(waveform ?? decoration).map((value, index) => (
               <span
                 key={index}
-                className="w-1 shrink-0 rounded-full bg-white/45"
+                className="w-[3px] shrink-0 rounded-sm bg-white/70"
                 style={{ height: typeof value === 'number' && value <= 1 ? `${Math.max(8, value * 100)}%` : value }}
               />
             ))}
@@ -402,9 +408,9 @@ function TimelineClipItem({
           </div>
         )}
       </div> : null}
-      <div className="relative z-10">
-        <span className="block truncate text-sm font-semibold">{clip.name}</span>
-        {!isTrackCollapsed ? <span className="mt-1 block text-[11px] text-slate-200/80">{clip.kind} · {clipDuration(clip).toFixed(1)}s</span> : null}
+      <div className="relative z-10 flex items-baseline gap-2">
+        <span className="truncate text-[11px] font-medium">{clip.reversed ? '↺ ' : ''}{clip.name}</span>
+        {!isTrackCollapsed ? <span className="shrink-0 font-mono text-[10px] opacity-70">{clipDuration(clip).toFixed(1)}s</span> : null}
       </div>
     </div>
   );
@@ -501,7 +507,7 @@ function TimelineTrackRow({
     <div
       ref={setTrackDropRef}
       className={[
-        'relative grid items-stretch gap-0 rounded-2xl transition',
+        'relative grid items-stretch gap-0 transition',
         openTrackControl?.trackId === track.id ? 'z-[80]' : 'z-0',
         showTrackReorderIndicator ? 'bg-sky-400/5 ring-1 ring-sky-300/35' : '',
       ].join(' ')}
@@ -513,71 +519,83 @@ function TimelineTrackRow({
           <div className="pointer-events-none absolute inset-y-1 left-1 z-[90] w-1 rounded-full bg-sky-300/65 shadow-[0_0_14px_rgba(125,211,252,0.55)]" />
         </>
       ) : null}
-      <div className="sticky left-0 z-[70] overflow-visible rounded-l-2xl border border-r-0 border-white/8 bg-[#05070d] px-3 py-2 text-sm text-slate-200 before:pointer-events-none before:absolute before:bottom-0 before:right-[-1px] before:top-0 before:w-[3px] before:bg-[#05070d]">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <strong className="block truncate text-white">{track.label}</strong>
-            <span className="mt-1 block text-[10px] uppercase tracking-[0.18em] text-slate-500">{track.kind} · {laneClips.length}</span>
-          </div>
-          <div className="flex shrink-0 items-center justify-end gap-1">
-            <TimelineTrackDragHandle trackId={track.id} label={track.label} />
-            <button type="button" className="h-6 w-6 rounded-lg border border-white/10 text-xs text-slate-300" onClick={() => toggleTrackCollapsed(track.id)} title={isTrackCollapsed ? 'Expandir pista' : 'Colapsar pista'}>
-              {isTrackCollapsed ? '+' : '-'}
-            </button>
-            <button type="button" className={[ 'h-6 w-6 rounded-lg border text-[10px]', getIsTrackLocked(track.id) ? 'border-orange-300/50 bg-orange-400/15 text-orange-100' : 'border-white/10 text-slate-300' ].join(' ')} onClick={() => toggleTrackLocked(track.id)} title={getIsTrackLocked(track.id) ? 'Desbloquear pista' : 'Bloquear pista'} aria-label={getIsTrackLocked(track.id) ? 'Desbloquear pista' : 'Bloquear pista'}>{getIsTrackLocked(track.id) ? 'L' : 'l'}</button>
-            <button type="button" className="h-6 w-6 rounded-lg border border-orange-300/20 text-xs text-orange-200 disabled:opacity-30" onClick={() => removeTrack(track.id)} disabled={laneClips.length > 0} title="Quitar canal vacio">
-              x
-            </button>
-          </div>
+      <div
+        className={[
+          'sticky left-0 z-[70] flex flex-col justify-center gap-1 overflow-visible border-y border-l border-white/[0.07] bg-[#121418] py-1 pl-1.5 pr-2 text-zinc-200',
+          'before:absolute before:inset-y-0 before:left-0 before:w-[3px]',
+          track.kind === 'audio' ? 'before:bg-teal-500/80' : track.kind === 'overlay' ? 'before:bg-fuchsia-500/80' : 'before:bg-sky-500/80',
+        ].join(' ')}
+      >
+        <div className="flex items-center gap-1">
+          <TimelineTrackDragHandle trackId={track.id} label={track.label} />
+          <strong className="min-w-0 flex-1 truncate text-xs font-semibold text-zinc-100" title={`${track.label} · ${laneClips.length} clip(s)`}>{track.label}</strong>
+          <button type="button" className="flex h-5 w-5 items-center justify-center rounded text-[11px] text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200" onClick={() => toggleTrackCollapsed(track.id)} title={isTrackCollapsed ? 'Expandir pista' : 'Colapsar pista'} aria-label={isTrackCollapsed ? 'Expandir pista' : 'Colapsar pista'}>
+            {isTrackCollapsed ? '▸' : '▾'}
+          </button>
+          <button type="button" className="flex h-5 w-5 items-center justify-center rounded text-zinc-500 hover:bg-red-500/15 hover:text-red-300 disabled:pointer-events-none disabled:opacity-25" onClick={() => removeTrack(track.id)} disabled={laneClips.length > 0} title="Quitar pista vacia" aria-label="Quitar pista vacia">
+            <svg viewBox="0 0 24 24" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+          </button>
         </div>
-         {track.kind !== 'overlay' && !isTrackCollapsed ? (
-           <div className="relative mt-2 flex items-center gap-2 text-[10px] text-slate-400">
-             <button type="button" className={[ 'rounded-lg border px-2 py-1', isTrackMuted(track.id) ? 'border-rose-300/50 bg-rose-400/15 text-rose-100' : 'border-white/10 bg-white/[0.03] text-slate-200' ].join(' ')} onClick={() => toggleTrackMuted(track.id)} title={isTrackMuted(track.id) ? 'Activar pista' : 'Silenciar pista'}>{isTrackMuted(track.id) ? 'M' : 'm'}</button>
-             <button type="button" className={[ 'rounded-lg border px-2 py-1', isTrackSolo(track.id) ? 'border-amber-300/50 bg-amber-400/15 text-amber-100' : 'border-white/10 bg-white/[0.03] text-slate-200' ].join(' ')} onClick={() => toggleTrackSolo(track.id)} title={isTrackSolo(track.id) ? 'Desactivar solo' : 'Solo pista'}>S</button>
+        {!isTrackCollapsed ? (
+          <div className="relative flex items-center gap-1 pl-5 text-[10px]">
+            {track.kind !== 'overlay' ? (
+              <>
+                <button type="button" aria-pressed={isTrackMuted(track.id)} className={[ 'h-5 w-5 rounded font-semibold transition-colors', isTrackMuted(track.id) ? 'bg-red-500/80 text-white' : 'bg-white/[0.06] text-zinc-400 hover:text-zinc-100' ].join(' ')} onClick={() => toggleTrackMuted(track.id)} title={isTrackMuted(track.id) ? 'Activar pista' : 'Silenciar pista'}>M</button>
+                <button type="button" aria-pressed={isTrackSolo(track.id)} className={[ 'h-5 w-5 rounded font-semibold transition-colors', isTrackSolo(track.id) ? 'bg-amber-400 text-zinc-950' : 'bg-white/[0.06] text-zinc-400 hover:text-zinc-100' ].join(' ')} onClick={() => toggleTrackSolo(track.id)} title={isTrackSolo(track.id) ? 'Desactivar solo' : 'Solo pista'}>S</button>
+              </>
+            ) : null}
+            <button type="button" aria-pressed={getIsTrackLocked(track.id)} className={[ 'flex h-5 w-5 items-center justify-center rounded transition-colors', getIsTrackLocked(track.id) ? 'bg-orange-400/80 text-zinc-950' : 'bg-white/[0.06] text-zinc-400 hover:text-zinc-100' ].join(' ')} onClick={() => toggleTrackLocked(track.id)} title={getIsTrackLocked(track.id) ? 'Desbloquear pista' : 'Bloquear pista'} aria-label={getIsTrackLocked(track.id) ? 'Desbloquear pista' : 'Bloquear pista'}>
+              <svg viewBox="0 0 24 24" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2" /><path d={getIsTrackLocked(track.id) ? 'M8 11V8a4 4 0 0 1 8 0v3' : 'M8 11V8a4 4 0 0 1 7.5-2'} /></svg>
+            </button>
+            {track.kind !== 'overlay' ? (
+              <>
             <button
               type="button"
-              className="rounded-lg border border-white/10 bg-white/[0.03] px-2 py-1 text-slate-200"
+              className="h-5 rounded bg-white/[0.06] px-1.5 font-mono tabular-nums text-zinc-300 hover:text-white"
               title={`Volumen ${Math.round(getTrackVolume(track.id) * 100)}%`}
               onClick={() => setOpenTrackControl((current) => current?.trackId === track.id && current.type === 'volume' ? null : { trackId: track.id, type: 'volume' })}
             >
-              Vol {Math.round(getTrackVolume(track.id) * 100)}%
+              {Math.round(getTrackVolume(track.id) * 100)}%
             </button>
             <button
               type="button"
-              className="rounded-lg border border-white/10 bg-white/[0.03] px-2 py-1 text-slate-200"
+              className="h-5 rounded bg-white/[0.06] px-1.5 font-mono text-zinc-300 hover:text-white"
               title={`Paneo ${formatPan(getTrackPan(track.id))}`}
               onClick={() => setOpenTrackControl((current) => current?.trackId === track.id && current.type === 'pan' ? null : { trackId: track.id, type: 'pan' })}
             >
-              Pan {formatPan(getTrackPan(track.id))}
+              {formatPan(getTrackPan(track.id)) === 'Centro' ? 'C' : formatPan(getTrackPan(track.id))}
             </button>
             {openTrackControl?.trackId === track.id ? (
-              <div className="absolute left-0 top-8 z-[120] w-52 rounded-2xl border border-white/10 bg-[#05070d] p-3 shadow-2xl ring-1 ring-black/50">
+              <div className="absolute left-0 top-7 z-[120] w-52 rounded-lg border border-white/10 bg-[#181b20] p-3 shadow-2xl shadow-black/50">
                 {openTrackControl.type === 'volume' ? (
                   <label className="block">
-                    <div className="mb-2 flex items-center justify-between text-xs text-slate-300">
-                      <span>Volumen canal</span>
-                      <span>{Math.round(getTrackVolume(track.id) * 100)}%</span>
+                    <div className="mb-2 flex items-center justify-between text-xs text-zinc-300">
+                      <span>Volumen de pista</span>
+                      <span className="font-mono">{Math.round(getTrackVolume(track.id) * 100)}%</span>
                     </div>
-                    <input type="range" min="0" max="2" step="0.05" value={getTrackVolume(track.id)} onChange={(event) => updateTrackVolume(track.id, Number(event.target.value))} className="w-full accent-sky-400" />
+                    <input type="range" min="0" max="2" step="0.05" value={getTrackVolume(track.id)} onChange={(event) => updateTrackVolume(track.id, Number(event.target.value))} className="ui-range" />
                   </label>
                 ) : (
                   <label className="block">
-                    <div className="mb-2 flex items-center justify-between text-xs text-slate-300">
+                    <div className="mb-2 flex items-center justify-between text-xs text-zinc-300">
                       <span>Paneo</span>
                       <span>{formatPan(getTrackPan(track.id))}</span>
                     </div>
-                    <div className="mb-1 flex justify-between text-[10px] text-slate-500">
-                      <span>Izquierda</span>
+                    <input type="range" min="-1" max="1" step="0.05" value={getTrackPan(track.id)} onChange={(event) => updateTrackPan(track.id, Number(event.target.value))} className="ui-range" />
+                    <div className="mt-1 flex justify-between text-[10px] text-zinc-500">
+                      <span>Izq</span>
                       <span>Centro</span>
-                      <span>Derecha</span>
+                      <span>Der</span>
                     </div>
-                    <input type="range" min="-1" max="1" step="0.05" value={getTrackPan(track.id)} onChange={(event) => updateTrackPan(track.id, Number(event.target.value))} className="w-full accent-fuchsia-400" />
                   </label>
                 )}
               </div>
             ) : null}
+              </>
+            ) : null}
           </div>
         ) : null}
+
       </div>
 
       <div
@@ -586,8 +604,8 @@ function TimelineTrackRow({
           laneRefSetter(element);
         }}
         className={[
-          'relative overflow-hidden rounded-r-2xl border border-white/8 bg-[#0b1120]',
-          isTrackCollapsed ? 'h-10' : 'h-20',
+          'relative overflow-hidden border-y border-r border-white/[0.07] bg-white/[0.015]',
+          isTrackCollapsed ? 'h-8' : 'h-16',
           isLaneDropTarget ? 'ring-1 ring-emerald-300/35' : '',
         ].join(' ')}
         onDoubleClick={(event) => {
@@ -660,11 +678,10 @@ function TimelineTrackRow({
       >
         {dropIndicator?.trackId === track.id ? (
           <>
-            <div className={[ 'pointer-events-none absolute inset-0 rounded-r-2xl border', dropIndicator.valid ? 'border-emerald-300/35 bg-emerald-400/6' : 'border-rose-300/35 bg-rose-400/6' ].join(' ')} />
+            <div className={[ 'pointer-events-none absolute inset-0 border', dropIndicator.valid ? 'border-emerald-300/35 bg-emerald-400/6' : 'border-rose-300/35 bg-rose-400/6' ].join(' ')} />
             <div
               className={[
-                'pointer-events-none absolute z-20 rounded-2xl border px-3 py-2 shadow-2xl',
-                isTrackCollapsed ? 'top-1 h-8' : 'top-2 h-16',
+                'pointer-events-none absolute inset-y-1 z-20 rounded-md border px-2 py-1 shadow-2xl',
                 dropIndicator.valid ? 'border-emerald-300/65 bg-emerald-400/18 text-emerald-50' : 'border-rose-300/65 bg-rose-400/18 text-rose-50',
               ].join(' ')}
               style={{ left: dropIndicator.startTime * zoom, width: Math.max(dropIndicator.duration * zoom, 28) }}
@@ -782,8 +799,11 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       return 280;
     }
 
-    const saved = Number(window.localStorage.getItem('studio-recorder-timeline-height'));
-    return Number.isFinite(saved) ? clamp(saved, 160, 600) : 280;
+    // Default: ~40% of the viewport. Note Number(null) === 0, so check the raw value first.
+    const raw = window.localStorage.getItem('studio-recorder-timeline-height');
+    const saved = raw === null ? Number.NaN : Number(raw);
+    const fallback = clamp(Math.round(window.innerHeight * 0.4), 240, 520);
+    return Number.isFinite(saved) && saved > 0 ? clamp(saved, 160, Math.max(240, window.innerHeight - 280)) : fallback;
   });
   const [timelineCollapsed, setTimelineCollapsed] = useState(false);
   const [clipWaveforms, setClipWaveforms] = useState<Map<string, number[]>>(new Map());
@@ -2841,7 +2861,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     const startHeight = timelineHeight;
 
     const handlePointerMove = (moveEvent: PointerEvent) => {
-      const nextHeight = clamp(startHeight + startY - moveEvent.clientY, 160, 600);
+      const nextHeight = clamp(startHeight + startY - moveEvent.clientY, 160, Math.max(240, window.innerHeight - 280));
       setTimelineHeight(nextHeight);
       window.localStorage.setItem('studio-recorder-timeline-height', String(Math.round(nextHeight)));
     };
@@ -2863,7 +2883,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     const prefix = kind === 'audio' ? 'audio' : kind === 'overlay' ? 'overlay' : 'video';
     const count = tracks.filter((track) => track.kind === kind).length + 1;
     const id = `${prefix}-${Date.now()}`;
-    const label = kind === 'audio' ? `A${count} Audio` : kind === 'overlay' ? `T${count} Texto / overlays` : `V${count} Video`;
+    const label = kind === 'audio' ? `A${count} Audio` : kind === 'overlay' ? `T${count} Texto` : `V${count} Video`;
 
     setTracks((current) => [...current, { id, label, kind }]);
     ensureToast(`Canal agregado: ${label}.`);
@@ -3136,14 +3156,14 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     { id: 'projects', label: 'Proyectos', shortLabel: 'P', hint: 'Guardados locales del navegador' },
   ];
   const mediaLibrary = clips.filter((clip) => clip.kind !== 'text');
-  const timelineContentWidth = Math.max(totalDuration * zoom + 200, 1200 - TIMELINE_LABEL_WIDTH);
+  const timelineContentWidth = Math.max(totalDuration * zoom + 400, 2400 - TIMELINE_LABEL_WIDTH);
   const timelineWidth = TIMELINE_LABEL_WIDTH + timelineContentWidth;
 
   return (
     <div
       ref={editorShellRef}
       data-editor-shell="true"
-      className="fixed inset-0 z-40 bg-[#0b0d12] text-white"
+      className="fixed inset-0 z-40 bg-[#0b0c0f] text-white"
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes('Files')) {
           event.preventDefault();
@@ -3154,7 +3174,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     >
       <input ref={fileInputRef} type="file" accept="video/*,audio/*,image/*" multiple className="hidden" onChange={handleImportFiles} />
 
-      <section className="flex h-full min-h-0 flex-col overflow-hidden bg-[#0f1117]">
+      <section className="flex h-full min-h-0 flex-col overflow-hidden bg-[#0b0c0f]">
         <EditorTopBar
           onBackToStudio={onBackToStudio}
           projectName={projectName}
@@ -3177,9 +3197,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         />
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="flex min-h-0 flex-1 overflow-hidden border-b border-white/8">
-            <aside className="flex min-h-0 shrink-0 border-r border-white/8 bg-[#12161e]">
-              <div className="flex w-16 flex-col items-center gap-2 border-r border-white/8 bg-[#0f141b] px-2 py-3">
+          <div className="flex min-h-0 flex-1 overflow-hidden border-b border-white/[0.07]">
+            <aside className="flex min-h-0 shrink-0 border-r border-white/[0.07] bg-[#0e1013]">
+              <div className="flex w-12 flex-col items-center gap-1 border-r border-white/[0.07] bg-[#0e1013] py-2">
                 {sidebarSections.map((section) => (
                   <button
                     key={section.id}
@@ -3188,10 +3208,10 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                     aria-label={section.label}
                     aria-pressed={activeSidebarSection === section.id}
                     className={[
-                      'flex h-11 w-11 items-center justify-center rounded-2xl border text-xs font-semibold transition',
-                      activeSidebarSection === section.id
-                        ? 'border-emerald-300/30 bg-emerald-400/15 text-white'
-                        : 'border-white/8 bg-white/[0.03] text-slate-400 hover:border-white/15 hover:text-slate-200',
+                      'flex h-9 w-9 items-center justify-center rounded-md transition-colors [&_svg]:h-[18px] [&_svg]:w-[18px]',
+                      activeSidebarSection === section.id && sidebarExpanded
+                        ? 'bg-white/[0.08] text-white'
+                        : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200',
                     ].join(' ')}
                     onClick={() => openSidebarSection(section.id)}
                   >
@@ -3201,58 +3221,53 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                 <button
                   type="button"
                   aria-label={sidebarExpanded ? 'Ocultar panel lateral' : 'Mostrar panel lateral'}
-                  className="mt-auto flex h-11 w-11 items-center justify-center rounded-2xl border border-white/8 bg-white/[0.03] text-xs font-semibold text-slate-400 hover:border-white/15 hover:text-slate-200"
+                  className="mt-auto flex h-9 w-9 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-white/[0.05] hover:text-zinc-200"
                   onClick={() => setSidebarExpanded((value) => !value)}
                 >
-                  {sidebarExpanded ? '<' : '>'}
+                  <Icon name="panel-left" />
                 </button>
               </div>
 
               {sidebarExpanded ? (
-                <div className="flex min-h-0 w-[320px] flex-col bg-[#171717]">
-                  <div className="border-b border-white/8 px-4 py-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <p className="text-xs uppercase tracking-[0.3em] text-slate-500">Archivos y herramientas</p>
-                        <h3 className="mt-2 text-lg font-semibold text-white">{sidebarSections.find((section) => section.id === activeSidebarSection)?.label}</h3>
-                      </div>
-                      <button type="button" className="rounded-xl border border-white/10 px-3 py-2 text-xs text-slate-300" onClick={() => setSidebarExpanded(false)}>
-                        Ocultar
-                      </button>
+                <div className="flex min-h-0 w-[300px] flex-col bg-[#121418]">
+                  <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-white/[0.07] px-4">
+                    <div className="min-w-0">
+                      <h3 className="truncate text-[13px] font-semibold text-white">{sidebarSections.find((section) => section.id === activeSidebarSection)?.label}</h3>
+                      <p className="truncate text-[11px] text-zinc-500">{sidebarSections.find((section) => section.id === activeSidebarSection)?.hint}</p>
                     </div>
-                    <p className="mt-2 text-xs text-slate-500">{sidebarSections.find((section) => section.id === activeSidebarSection)?.hint}</p>
-                  </div>
-
-                  <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
-              {activeSidebarSection === 'media' ? (
-                <div className="space-y-4">
-                  <div className="rounded-2xl border border-emerald-300/20 bg-gradient-to-br from-emerald-400/12 via-slate-950/50 to-sky-400/10 p-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <p className="text-sm font-semibold text-white">Carga videos rapido</p>
-                        <p className="mt-1 text-xs text-slate-300">Arrastra archivos aqui o usa el boton. Luego arrastra cada clip a la timeline para moverlo o duplicarlo.</p>
-                      </div>
-                      <button type="button" className="btn-primary shrink-0" onClick={() => fileInputRef.current?.click()}>+ Cargar</button>
-                    </div>
-                    <button
-                      type="button"
-                      className="mt-4 flex w-full items-center justify-center rounded-2xl border border-dashed border-emerald-300/30 bg-black/20 px-4 py-5 text-sm font-semibold text-emerald-100 transition hover:border-emerald-200/60 hover:bg-emerald-400/10"
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      Soltar videos, audios o imagenes aqui
+                    <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm ui-icon-btn" onClick={() => setSidebarExpanded(false)} aria-label="Ocultar panel" title="Ocultar panel">
+                      <Icon name="x" className="h-3.5 w-3.5" />
                     </button>
                   </div>
 
+                  <div className="ui-scroll min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
+              {activeSidebarSection === 'media' ? (
+                <div className="space-y-4">
+                  <button
+                    type="button"
+                    className="flex w-full flex-col items-center gap-1.5 rounded-lg border border-dashed border-white/15 px-4 py-5 text-center transition-colors hover:border-emerald-400/50 hover:bg-emerald-400/[0.04]"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Icon name="download" className="h-5 w-5 rotate-180 text-zinc-400" />
+                    <span className="text-[13px] font-medium text-zinc-200">Importar medios</span>
+                    <span className="text-[11px] text-zinc-500">Video, audio o imagen · o suelta archivos aqui</span>
+                  </button>
+
                   {mediaLibrary.length === 0 ? (
-                    <div className="rounded-2xl border border-dashed border-white/10 bg-slate-950/25 px-4 py-10 text-sm text-slate-400">Aun no hay medios en el proyecto. Importa video, audio o imagen para comenzar.</div>
+                    <p className="px-1 text-xs leading-5 text-zinc-500">Aun no hay medios. Importa archivos para comenzar.</p>
                   ) : (
-                    <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-2">
+                      <p className="px-1 text-[11px] text-zinc-500">Clic para seleccionar · arrastra a la timeline para insertar</p>
+                      <div className="grid grid-cols-2 gap-2">
                       {mediaLibrary.map((clip) => (
                         <button
                           key={clip.id}
                           type="button"
                           draggable
-                          className="rounded-2xl border border-white/8 bg-slate-950/35 p-3 text-left text-sm text-slate-300 transition hover:border-white/15"
+                          className={[
+                            'group min-w-0 overflow-hidden rounded-lg border bg-[#181b20] text-left transition-colors',
+                            selectedClipIds.has(clip.id) ? 'border-emerald-400/50' : 'border-white/[0.07] hover:border-white/20',
+                          ].join(' ')}
                           onClick={() => { setSelectedClipId(clip.id); seekTo(clip.startTime); }}
                           onDragStart={(event) => {
                             draggedLibraryClipIdRef.current = clip.id;
@@ -3264,31 +3279,25 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                             clearDropIndicator();
                           }}
                         >
-                          <div className="mb-3 aspect-video overflow-hidden rounded-xl bg-gradient-to-br from-slate-800 via-slate-900 to-black">
+                          <div className="relative aspect-video overflow-hidden bg-black">
                             {clip.kind === 'image' && clip.url ? (
                               <img src={clip.url} alt={clip.name} className="h-full w-full object-cover" />
                             ) : clip.kind === 'video' && clip.url ? (
                               <video src={clip.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
                             ) : (
-                              <div className="flex h-full flex-col justify-between p-3">
-                                <span className="rounded-full border border-white/10 bg-white/5 px-2 py-1 text-[10px] uppercase tracking-[0.2em] text-slate-300">audio</span>
-                                <span className="text-3xl text-emerald-200/80">♪</span>
+                              <div className="flex h-full items-center justify-center bg-gradient-to-br from-teal-900/40 to-zinc-900 text-zinc-400">
+                                <Icon name="volume" className="h-6 w-6" />
                               </div>
                             )}
+                            <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 font-mono text-[10px] text-zinc-200">{clipDuration(clip).toFixed(1)}s</span>
                           </div>
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <strong className="block truncate text-white">{clip.name}</strong>
-                              <span className="mt-1 block text-xs uppercase tracking-[0.2em] text-slate-500">{getTrackDefinition(clip.trackId).label}</span>
-                            </div>
-                            <span className="rounded-full border border-emerald-300/20 bg-emerald-400/10 px-2 py-1 text-[10px] text-emerald-100">{clipDuration(clip).toFixed(1)}s</span>
-                          </div>
-                          <div className="mt-3 grid grid-cols-2 gap-2">
-                            <span className="rounded-xl border border-white/8 bg-white/5 px-2 py-2 text-center text-xs text-slate-300">Click: seleccionar</span>
-                            <span className="rounded-xl border border-emerald-300/20 bg-emerald-400/10 px-2 py-2 text-center text-xs text-emerald-100">Drag: insertar</span>
+                          <div className="min-w-0 px-2 py-1.5">
+                            <strong className="block truncate text-xs font-medium text-zinc-100" title={clip.name}>{clip.name}</strong>
+                            <span className="block truncate text-[11px] text-zinc-500">{getTrackDefinition(clip.trackId).label}</span>
                           </div>
                         </button>
                       ))}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -3296,14 +3305,14 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
               {activeSidebarSection === 'audio' ? (
                 <div className="space-y-4">
-                  <div className="rounded-2xl border border-white/8 bg-slate-950/35 p-4">
+                  <div className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4">
                     <p className="text-sm font-semibold text-white">Audio del proyecto</p>
                     <p className="mt-1 text-xs text-slate-500">Importa musica, fx o voz y ubicalos en A1, A2 o A3.</p>
-                    <button type="button" className="mt-4 rounded-full border border-white/10 px-4 py-2 text-sm text-slate-200" onClick={() => fileInputRef.current?.click()}>Importar audio</button>
+                    <button type="button" className="mt-4 rounded-md border border-white/10 px-3 py-1.5 text-[13px] text-slate-200" onClick={() => fileInputRef.current?.click()}>Importar audio</button>
                   </div>
                   <div className="grid gap-3">
                     {clips.filter((clip) => clip.kind === 'audio').map((clip) => (
-                      <button key={clip.id} type="button" className="rounded-2xl border border-white/8 bg-slate-950/35 p-4 text-left text-sm text-slate-300" onClick={() => setSelectedClipId(clip.id)}>
+                      <button key={clip.id} type="button" className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4 text-left text-sm text-slate-300" onClick={() => setSelectedClipId(clip.id)}>
                         <strong className="block text-white">{clip.name}</strong>
                         <span className="mt-1 block text-xs text-slate-500">{getTrackDefinition(clip.trackId).label} · {Math.round(clip.volume * 100)}%</span>
                       </button>
@@ -3314,17 +3323,17 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
               {activeSidebarSection === 'text' ? (
                 <div className="space-y-4">
-                  <div className="rounded-2xl border border-white/8 bg-slate-950/35 p-4">
+                  <div className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4">
                     <p className="text-sm font-semibold text-white">Titulos y overlays</p>
                     <p className="mt-1 text-xs text-slate-500">Crea textos rapidos para V3 y ajustalos desde el inspector.</p>
                     <div className="mt-4 space-y-3">
-                      <input type="text" value={textDraft} onChange={(event) => setTextDraft(event.target.value)} className="w-full rounded-2xl border border-white/10 bg-slate-950/70 px-4 py-3 text-sm text-white outline-none" placeholder="Escribe un titulo" />
-                      <button type="button" className="btn-primary w-full" onClick={addTextClip}>Agregar texto a timeline</button>
+                      <input type="text" value={textDraft} onChange={(event) => setTextDraft(event.target.value)} className="ui-input" placeholder="Escribe un titulo" />
+                      <button type="button" className="ui-btn ui-btn-primary w-full" onClick={addTextClip}>Agregar texto a timeline</button>
                     </div>
                   </div>
                   <div className="grid gap-3">
                     {clips.filter((clip) => clip.kind === 'text').map((clip) => (
-                      <button key={clip.id} type="button" className="rounded-2xl border border-white/8 bg-slate-950/35 p-4 text-left text-sm text-slate-300" onClick={() => setSelectedClipId(clip.id)}>
+                      <button key={clip.id} type="button" className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4 text-left text-sm text-slate-300" onClick={() => setSelectedClipId(clip.id)}>
                         <strong className="block text-white">{clip.name}</strong>
                         <span className="mt-1 block text-xs text-slate-500">Overlay · {clipDuration(clip).toFixed(1)}s</span>
                       </button>
@@ -3337,23 +3346,23 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-3">
                     <p className="text-sm font-semibold text-white">Proyectos locales</p>
-                    <span className="rounded-full border border-white/10 bg-slate-950/35 px-3 py-1 text-xs text-slate-400">{projects.length}</span>
+                    <span className="rounded-full border border-white/10 bg-white/[0.02] px-3 py-1 text-xs text-slate-400">{projects.length}</span>
                   </div>
-                  <div className="rounded-2xl border border-sky-300/20 bg-sky-400/8 px-4 py-3 text-xs leading-5 text-sky-100">
+                  <div className="rounded-lg border border-sky-300/20 bg-sky-400/8 px-4 py-3 text-xs leading-5 text-sky-100">
                     El editor guarda un borrador recuperable automaticamente mientras trabajas.
                   </div>
                   {projects.length === 0 ? (
-                    <div className="rounded-2xl border border-dashed border-white/10 bg-slate-950/25 px-4 py-8 text-sm text-slate-400">Aun no hay proyectos guardados en este navegador.</div>
+                    <div className="rounded-lg border border-dashed border-white/10 bg-slate-950/25 px-4 py-8 text-sm text-slate-400">Aun no hay proyectos guardados en este navegador.</div>
                   ) : (
                     projects.map((project) => (
-                      <article key={project.id} className={[ 'rounded-2xl border bg-slate-950/35 p-4 text-sm text-slate-300', isDraftProject(project) ? 'border-sky-300/35' : 'border-white/8' ].join(' ')}>
+                      <article key={project.id} className={[ 'rounded-lg border bg-white/[0.02] p-4 text-sm text-slate-300', isDraftProject(project) ? 'border-sky-300/35' : 'border-white/[0.07]' ].join(' ')}>
                         <strong className="block text-white">{project.name}</strong>
-                        {isDraftProject(project) ? <span className="mt-1 inline-block rounded-full border border-sky-300/25 bg-sky-400/10 px-2 py-1 text-[10px] uppercase tracking-[0.16em] text-sky-100">Borrador recuperable</span> : null}
+                        {isDraftProject(project) ? <span className="mt-1 inline-block rounded-full border border-sky-300/25 bg-sky-400/10 px-2 py-1 text-[10px] uppercase tracking-[0.08em] text-sky-100">Borrador recuperable</span> : null}
                         <p className="mt-2 text-xs text-slate-500">{new Date(project.updatedAt).toLocaleString()}</p>
                         <p className="mt-1 text-xs text-slate-500">{formatSeconds(project.duration)} · {project.format ?? '16:9'}</p>
                         <div className="mt-4 flex gap-2">
-                          <button type="button" className="rounded-full border border-emerald-300/20 bg-emerald-400/10 px-3 py-2 text-xs text-emerald-100" onClick={() => void loadProject(project.id)}>Cargar</button>
-                          <button type="button" className="rounded-full border border-orange-300/20 px-3 py-2 text-xs text-orange-200" onClick={() => void deleteProject(project.id)}>Eliminar</button>
+                          <button type="button" className="rounded-md border border-emerald-300/20 bg-emerald-400/10 px-2.5 py-1.5 text-xs text-emerald-100" onClick={() => void loadProject(project.id)}>Cargar</button>
+                          <button type="button" className="rounded-md border border-orange-300/20 px-2.5 py-1.5 text-xs text-orange-200" onClick={() => void deleteProject(project.id)}>Eliminar</button>
                         </div>
                       </article>
                     ))
@@ -3363,24 +3372,24 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
               {activeSidebarSection === 'captions' ? (
                 <div className="space-y-4">
-                  <div className="rounded-2xl border border-white/8 bg-slate-950/35 p-4">
+                  <div className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4">
                     <p className="text-sm font-semibold text-white">Subtitulos manuales</p>
                     <p className="mt-1 text-xs text-slate-500">Inserta subtitulos en el punto actual del playhead y editalos desde el inspector.</p>
                     <div className="mt-4 space-y-3">
                       <textarea
                         value={captionDraft}
                         onChange={(event) => setCaptionDraft(event.target.value)}
-                        className="h-24 w-full rounded-2xl border border-white/10 bg-slate-950/70 px-4 py-3 text-sm text-white outline-none"
+                        className="ui-input h-24 py-2"
                         placeholder="Escribe el subtitulo"
                       />
-                      <button type="button" className="btn-primary w-full" onClick={addCaptionClip}>
+                      <button type="button" className="ui-btn ui-btn-primary w-full" onClick={addCaptionClip}>
                         Insertar subtitulo en el playhead
                       </button>
                     </div>
                   </div>
                   <div className="grid gap-3">
                     {clips.filter((clip) => clip.kind === 'text').map((clip) => (
-                      <button key={clip.id} type="button" className="rounded-2xl border border-white/8 bg-slate-950/35 p-4 text-left text-sm text-slate-300" onClick={() => { setSelectedClipId(clip.id); seekTo(clip.startTime); }}>
+                      <button key={clip.id} type="button" className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4 text-left text-sm text-slate-300" onClick={() => { setSelectedClipId(clip.id); seekTo(clip.startTime); }}>
                         <strong className="block truncate text-white">{clip.text ?? clip.name}</strong>
                         <span className="mt-1 block text-xs text-slate-500">{clip.startTime.toFixed(1)}s · {clipDuration(clip).toFixed(1)}s</span>
                       </button>
@@ -3391,26 +3400,26 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
               {activeSidebarSection === 'transitions' ? (
                 <div className="space-y-4">
-                  <div className="rounded-2xl border border-white/8 bg-slate-950/35 p-4">
+                  <div className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4">
                     <p className="text-sm font-semibold text-white">Transiciones basicas</p>
                     <p className="mt-1 text-xs text-slate-500">Aplica fades rapidos al clip seleccionado para entrada, salida o ambos.</p>
                     {selectedClip ? (
                       <div className="mt-4 grid gap-2">
-                        <button type="button" className="rounded-full border border-white/10 px-4 py-2 text-sm text-slate-200" onClick={() => applyFadePreset(selectedClip, 0.3, selectedClip.fadeOut ?? 0)}>
+                        <button type="button" className="rounded-md border border-white/10 px-3 py-1.5 text-[13px] text-slate-200" onClick={() => applyFadePreset(selectedClip, 0.3, selectedClip.fadeOut ?? 0)}>
                           Fade in 0.3s
                         </button>
-                        <button type="button" className="rounded-full border border-white/10 px-4 py-2 text-sm text-slate-200" onClick={() => applyFadePreset(selectedClip, selectedClip.fadeIn ?? 0, 0.3)}>
+                        <button type="button" className="rounded-md border border-white/10 px-3 py-1.5 text-[13px] text-slate-200" onClick={() => applyFadePreset(selectedClip, selectedClip.fadeIn ?? 0, 0.3)}>
                           Fade out 0.3s
                         </button>
-                        <button type="button" className="rounded-full border border-white/10 px-4 py-2 text-sm text-slate-200" onClick={() => applyFadePreset(selectedClip, 0.3, 0.3)}>
+                        <button type="button" className="rounded-md border border-white/10 px-3 py-1.5 text-[13px] text-slate-200" onClick={() => applyFadePreset(selectedClip, 0.3, 0.3)}>
                           Fade in/out 0.3s
                         </button>
-                        <button type="button" className="rounded-full border border-orange-300/20 px-4 py-2 text-sm text-orange-200" onClick={() => applyFadePreset(selectedClip, 0, 0)}>
+                        <button type="button" className="rounded-md border border-orange-300/20 px-3 py-1.5 text-[13px] text-orange-200" onClick={() => applyFadePreset(selectedClip, 0, 0)}>
                           Quitar fades
                         </button>
                       </div>
                     ) : (
-                      <div className="mt-4 rounded-2xl border border-dashed border-white/10 px-4 py-6 text-sm text-slate-400">
+                      <div className="mt-4 rounded-lg border border-dashed border-white/10 px-4 py-6 text-sm text-slate-400">
                         Selecciona un clip para aplicar transiciones basicas.
                       </div>
                     )}
@@ -3420,7 +3429,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
               {activeSidebarSection === 'effects' ? (
                 <div className="space-y-4">
-                  <div className="rounded-2xl border border-white/8 bg-slate-950/35 p-4">
+                  <div className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4">
                     <p className="text-sm font-semibold text-white">Presets de efectos</p>
                     <p className="mt-1 text-xs text-slate-500">Aplica correcciones visuales rapidas a imagenes y video.</p>
                     {selectedClip && isVisualClip(selectedClip) ? (
@@ -3431,7 +3440,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                               key={filter.value}
                               type="button"
                               className={[
-                                'rounded-2xl border px-3 py-3 text-sm transition',
+                                'rounded-lg border px-3 py-3 text-sm transition',
                                 (selectedClip.filter ?? 'none') === filter.value
                                   ? 'border-emerald-300/30 bg-emerald-400/10 text-white'
                                   : 'border-white/10 bg-white/5 text-slate-300',
@@ -3446,7 +3455,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                           <button
                             type="button"
                             className={[
-                              'mt-3 w-full rounded-2xl border px-3 py-3 text-sm font-semibold transition',
+                              'mt-3 w-full rounded-lg border px-3 py-3 text-sm font-semibold transition',
                               selectedClip.reversed
                                 ? 'border-fuchsia-300/40 bg-fuchsia-400/15 text-fuchsia-100'
                                 : 'border-white/10 bg-white/5 text-slate-300 hover:border-fuchsia-300/30',
@@ -3458,7 +3467,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                         ) : null}
                       </>
                     ) : (
-                      <div className="mt-4 rounded-2xl border border-dashed border-white/10 px-4 py-6 text-sm text-slate-400">
+                      <div className="mt-4 rounded-lg border border-dashed border-white/10 px-4 py-6 text-sm text-slate-400">
                         Selecciona un clip visual para aplicar efectos.
                       </div>
                     )}
@@ -3472,56 +3481,39 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
             </aside>
 
-            <section className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-[#0e1118]">
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col border-r border-white/8 p-4 xl:p-5">
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-3 rounded-[18px] border border-white/8 bg-white/[0.03] px-3 py-2">
-                  <div className="min-w-0">
-                    <p className="text-xs uppercase tracking-[0.3em] text-sky-300">Previsualizador del video</p>
+            <section className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-[#0b0c0f]">
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col p-3 xl:p-4">
+                <div className="mb-3 flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-0.5">
+                    <button type="button" title="Ir al inicio (Home)" aria-label="Ir al inicio" className="ui-btn ui-btn-ghost ui-icon-btn" onClick={() => seekTo(0)}><ToolbarIcon name="rewind" /></button>
+                    <button type="button" title="Retroceder 0.1s" aria-label="Retroceder 0.1 segundos" className="ui-btn ui-btn-ghost ui-icon-btn" onClick={() => jumpPlayhead(-0.1)}><ToolbarIcon name="rewind-small" /></button>
+                    <button type="button" title={isPlaying ? 'Pausar (Espacio)' : 'Reproducir (Espacio)'} aria-label={isPlaying ? 'Pausar' : 'Reproducir'} className="ui-btn ui-icon-btn ui-btn-primary mx-0.5" onClick={togglePlayback}><ToolbarIcon name={isPlaying ? 'pause' : 'play'} /></button>
+                    <button type="button" title="Avanzar 0.1s" aria-label="Avanzar 0.1 segundos" className="ui-btn ui-btn-ghost ui-icon-btn" onClick={() => jumpPlayhead(0.1)}><ToolbarIcon name="forward-small" /></button>
+                    <span className="ml-2 font-mono text-xs tabular-nums text-zinc-300">{formatPreciseTime(currentTime)}<span className="text-zinc-600"> / {formatSeconds(totalDuration)}</span></span>
                   </div>
-                  <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 text-sm text-slate-300">
-                    <span className="mr-1 max-w-[220px] truncate text-sm text-white">{selectedClip ? selectedClip.name : 'Sin clip seleccionado'}</span>
-                    <button type="button" title="Ir al inicio" className="rounded-xl border border-white/10 p-2 text-slate-200" onClick={() => seekTo(0)}><ToolbarIcon name="rewind" /></button>
-                    <button type="button" title={isPlaying ? 'Pausar' : 'Reproducir'} className="rounded-xl border border-white/10 p-2 text-slate-200" onClick={togglePlayback}><ToolbarIcon name={isPlaying ? 'pause' : 'play'} /></button>
-                    <button type="button" title="Retroceder 0.1s" className="rounded-xl border border-white/10 p-2 text-slate-200" onClick={() => jumpPlayhead(-0.1)}><ToolbarIcon name="rewind-small" /></button>
-                    <button type="button" title="Avanzar 0.1s" className="rounded-xl border border-white/10 p-2 text-slate-200" onClick={() => jumpPlayhead(0.1)}><ToolbarIcon name="forward-small" /></button>
-                    <button type="button" title="Cortar en playhead" className="rounded-xl border border-white/10 p-2 text-slate-200 disabled:opacity-40" onClick={() => selectedClip && splitClip(selectedClip.id)} disabled={!selectedClip}><ToolbarIcon name="cut" /></button>
-                    <button
-                      type="button"
-                      title="Reversa del clip"
-                      className={[
-                        'rounded-xl border p-2 text-slate-200 disabled:opacity-40',
-                        selectedClip?.reversed ? 'border-fuchsia-300/50 bg-fuchsia-400/15 text-fuchsia-100' : 'border-white/10',
-                      ].join(' ')}
-                      onClick={() => selectedClip && toggleClipReverse(selectedClip)}
-                      disabled={!selectedClip || !isMediaClip(selectedClip)}
-                    >
-                      Rev
-                    </button>
-                    <button type="button" title="Mover a pista superior" className="rounded-xl border border-white/10 p-2 text-slate-200 disabled:opacity-40" onClick={() => selectedClip && moveClipToAdjacentTrack(selectedClip.id, -1)} disabled={!selectedClip}><ToolbarIcon name="up" /></button>
-                    <button type="button" title="Mover a pista inferior" className="rounded-xl border border-white/10 p-2 text-slate-200 disabled:opacity-40" onClick={() => selectedClip && moveClipToAdjacentTrack(selectedClip.id, 1)} disabled={!selectedClip}><ToolbarIcon name="down" /></button>
-                    <input id="editor-zoom" type="range" min="40" max="180" value={zoom} onChange={(event) => setZoomAroundPlayhead(Number(event.target.value))} className="w-24 accent-sky-400" />
-                     {EDITOR_FORMAT_OPTIONS.map((option) => (
-                       <button key={option.value} type="button" className={[ 'rounded-xl px-3 py-2 text-xs transition', projectFormat === option.value ? 'bg-emerald-400/20 text-emerald-100' : 'bg-white/5 text-slate-300' ].join(' ')} onClick={() => setProjectFormat(option.value)}>{option.label}</button>
-                     ))}
-                     <label className="sr-only" htmlFor="export-quality">Calidad de exportacion</label>
-                     <select id="export-quality" value={exportQuality} onChange={(event) => setExportQuality(event.target.value as ExportQuality)} className="rounded-xl border border-white/10 bg-slate-950/70 px-3 py-2 text-xs text-slate-200">
-                       <option value="draft">Exportacion rapida</option>
-                       <option value="standard">Calidad estandar</option>
-                       <option value="high">Alta calidad</option>
-                     </select>
-                     <button type="button" title="Mostrar u ocultar safe areas" className={[ 'rounded-xl border px-3 py-2 text-xs', showSafeAreas ? 'border-sky-300/35 bg-sky-400/10 text-sky-100' : 'border-white/10 text-slate-300' ].join(' ')} onClick={toggleSafeAreas}>Guias</button>
-                    <button type="button" className="rounded-xl border border-white/10 px-3 py-2 text-xs text-slate-200" onClick={() => void togglePreviewFullscreen()}>
-                      {previewFullscreen ? 'Salir full' : 'Pantalla completa'}
-                    </button>
-                    <button type="button" className={[ 'rounded-xl border px-3 py-2 text-xs', externalPreviewOpen ? 'border-emerald-300/40 bg-emerald-400/12 text-emerald-100' : 'border-white/10 text-slate-200' ].join(' ')} onClick={toggleExternalPreview}>
-                      {externalPreviewOpen ? 'Cerrar monitor' : 'Preview 2da pantalla'}
-                    </button>
+
+                  <div className="ml-auto flex items-center gap-2">
+                    <div className="ui-segmented" role="radiogroup" aria-label="Formato del proyecto">
+                      {EDITOR_FORMAT_OPTIONS.map((option) => (
+                        <button key={option.value} type="button" role="radio" aria-checked={projectFormat === option.value} className="ui-segment" data-active={projectFormat === option.value} onClick={() => setProjectFormat(option.value)}>{option.label}</button>
+                      ))}
+                    </div>
+                    <label className="sr-only" htmlFor="export-quality">Calidad de exportacion</label>
+                    <select id="export-quality" value={exportQuality} onChange={(event) => setExportQuality(event.target.value as ExportQuality)} className="ui-select h-8 w-auto text-xs" title="Calidad de exportacion">
+                      <option value="draft">Rapida</option>
+                      <option value="standard">Estandar</option>
+                      <option value="high">Alta</option>
+                    </select>
+                    <div className="ui-divider" />
+                    <button type="button" title="Guias y zonas seguras" aria-pressed={showSafeAreas} className="ui-btn ui-btn-ghost ui-icon-btn" data-active={showSafeAreas} onClick={toggleSafeAreas}><Icon name="grid" /></button>
+                    <button type="button" title="Monitor en segunda pantalla" aria-pressed={externalPreviewOpen} className="ui-btn ui-btn-ghost ui-icon-btn" data-active={externalPreviewOpen} onClick={toggleExternalPreview}><Icon name="external" /></button>
+                    <button type="button" title={previewFullscreen ? 'Salir de pantalla completa' : 'Preview a pantalla completa'} className="ui-btn ui-btn-ghost ui-icon-btn" onClick={() => void togglePreviewFullscreen()}><Icon name="maximize" /></button>
                   </div>
                 </div>
 
-                <div ref={previewShellRef} className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-[24px] border border-white/8 bg-black p-3">
+                <div ref={previewShellRef} className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg border border-white/[0.07] bg-black">
                   <div
-                    className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-[20px] bg-slate-950"
+                    className="relative flex h-full w-full items-center justify-center overflow-hidden"
                   >
               <canvas
                 ref={canvasRef}
@@ -3594,7 +3586,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                 </div>
 
                 {exporting ? (
-                  <div className="mt-2 rounded-[20px] border border-white/8 bg-white/[0.03] p-3 text-sm text-slate-300">
+                  <div className="mt-2 rounded-lg border border-white/[0.07] bg-white/[0.03] p-3 text-sm text-slate-300">
                      <div className="flex flex-wrap items-center justify-between gap-2">
                        <span>{exportStage ?? `Modo de exportacion: ${exportFormat.toUpperCase()}`}</span>
                        <div className="flex items-center gap-2"><span>{Math.round(exportProgress * 100)}%</span><button type="button" className="rounded-full border border-rose-300/30 px-3 py-1 text-xs text-rose-100" onClick={cancelExport}>Cancelar</button></div>
@@ -3607,20 +3599,20 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                 ) : null}
               </div>
 
-              <aside className={[ 'flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden bg-[#171717] transition-all duration-200', inspectorOpen ? 'w-[300px] border-l border-white/8 p-3 xl:w-[320px] xl:p-4' : 'w-16 border-l border-white/8 px-2 py-4' ].join(' ')}>
+              <aside className={[ 'flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden bg-[#121418] transition-all duration-200', inspectorOpen ? 'w-[300px] border-l border-white/[0.07] p-3 xl:w-[320px] xl:p-4' : 'w-12 border-l border-white/[0.07] px-1.5 py-2' ].join(' ')}>
                 {inspectorOpen ? (
                   <>
                     <div className="flex min-w-0 items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="text-xs uppercase tracking-[0.3em] text-emerald-300">Inspector</p>
-                        <h3 className="mt-1 truncate text-base font-semibold text-white">Propiedades</h3>
+                        <h3 className="truncate text-[13px] font-semibold text-white">Inspector</h3>
+                        <p className="truncate text-[11px] text-zinc-500">{selectedClip ? 'Propiedades del clip' : 'Sin seleccion'}</p>
                       </div>
                       <div className="flex shrink-0 gap-1">
-                        <button type="button" title="Cerrar inspector" className="rounded-xl border border-white/10 p-2 text-xs text-slate-200" onClick={() => setInspectorOpen(false)}><ToolbarIcon name="close" /></button>
+                        <button type="button" title="Cerrar inspector" className="rounded-md border border-white/10 p-1.5 text-xs text-slate-200" onClick={() => setInspectorOpen(false)}><ToolbarIcon name="close" /></button>
                         {selectedClip ? (
                           <>
-                            <button type="button" title="Duplicar seleccion" className="rounded-xl border border-white/10 p-2 text-xs text-slate-200" onClick={duplicateSelectedClips}><ToolbarIcon name="duplicate" /></button>
-                            <button type="button" title="Eliminar clip" className="rounded-xl border border-orange-300/20 p-2 text-xs text-orange-200" onClick={() => deleteClip(selectedClip.id)}><ToolbarIcon name="trash" /></button>
+                            <button type="button" title="Duplicar seleccion" className="rounded-md border border-white/10 p-1.5 text-xs text-slate-200" onClick={duplicateSelectedClips}><ToolbarIcon name="duplicate" /></button>
+                            <button type="button" title="Eliminar clip" className="rounded-md border border-orange-300/20 p-1.5 text-xs text-orange-200" onClick={() => deleteClip(selectedClip.id)}><ToolbarIcon name="trash" /></button>
                           </>
                         ) : null}
                       </div>
@@ -3628,19 +3620,19 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
                     {selectedClip ? (
                       <div className="mt-4 min-h-0 min-w-0 space-y-3 overflow-y-auto pr-1 text-sm text-slate-300">
-              <div className="min-w-0 rounded-2xl border border-white/8 bg-slate-950/35 p-3">
+              <div className="min-w-0 rounded-lg border border-white/[0.07] bg-white/[0.02] p-3">
                 <strong className="block truncate text-sm text-white">{selectedClip.name}</strong>
                 <p className="mt-1 text-slate-400">{getTrackDefinition(selectedClip.trackId).label} · {selectedClip.kind}</p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <button type="button" title="Cortar en playhead" className="rounded-xl border border-white/10 p-2 text-xs text-slate-200" onClick={() => splitClip(selectedClip.id)}><ToolbarIcon name="cut" /></button>
-                  <button type="button" title="Copiar clip" className="rounded-xl border border-white/10 p-2 text-xs text-slate-200" onClick={() => copyClip(selectedClip.id)}><ToolbarIcon name="copy" /></button>
-                  <button type="button" title="Mover -0.25s" className="rounded-xl border border-white/10 p-2 text-xs text-slate-200" onClick={() => nudgeClip(selectedClip.id, -0.25)}><ToolbarIcon name="rewind-small" /></button>
-                  <button type="button" title="Mover +0.25s" className="rounded-xl border border-white/10 p-2 text-xs text-slate-200" onClick={() => nudgeClip(selectedClip.id, 0.25)}><ToolbarIcon name="forward-small" /></button>
+                  <button type="button" title="Cortar en playhead" className="rounded-md border border-white/10 p-1.5 text-xs text-slate-200" onClick={() => splitClip(selectedClip.id)}><ToolbarIcon name="cut" /></button>
+                  <button type="button" title="Copiar clip" className="rounded-md border border-white/10 p-1.5 text-xs text-slate-200" onClick={() => copyClip(selectedClip.id)}><ToolbarIcon name="copy" /></button>
+                  <button type="button" title="Mover -0.25s" className="rounded-md border border-white/10 p-1.5 text-xs text-slate-200" onClick={() => nudgeClip(selectedClip.id, -0.25)}><ToolbarIcon name="rewind-small" /></button>
+                  <button type="button" title="Mover +0.25s" className="rounded-md border border-white/10 p-1.5 text-xs text-slate-200" onClick={() => nudgeClip(selectedClip.id, 0.25)}><ToolbarIcon name="forward-small" /></button>
                 </div>
               </div>
 
               {isMediaClip(selectedClip) ? (
-                <div className="min-w-0 rounded-2xl border border-fuchsia-300/15 bg-fuchsia-400/8 p-3">
+                <div className="min-w-0 rounded-lg border border-fuchsia-300/15 bg-fuchsia-400/8 p-3">
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <p className="text-sm font-semibold text-white">Reversa</p>
@@ -3661,7 +3653,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                   <select
                   value={selectedClip.trackId}
                   onChange={(event) => updateClip(selectedClip.id, { trackId: event.target.value as EditorTrackId })}
-                   className="min-w-0 w-full rounded-2xl border border-white/10 bg-slate-950/70 px-3 py-3 text-white"
+                   className="min-w-0 w-full rounded-lg border border-white/10 bg-black/30 px-3 py-3 text-white"
                 >
                   {tracks.filter((track) => {
                     if (selectedClip.kind === 'audio') return track.kind === 'audio';
@@ -3674,9 +3666,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                 </label>
 
                 {isVisualClip(selectedClip) ? (
-                  <div className="min-w-0 space-y-4 rounded-2xl border border-white/8 bg-slate-950/30 p-3">
+                  <div className="min-w-0 space-y-4 rounded-lg border border-white/[0.07] bg-slate-950/30 p-3">
                     <div>
-                      <p className="text-xs uppercase tracking-[0.25em] text-slate-500">Transformar</p>
+                      <p className="text-xs uppercase tracking-[0.08em] text-slate-500">Transformar</p>
                       <h4 className="mt-1 text-sm font-semibold text-white">Posicion y apariencia</h4>
                     </div>
 
@@ -3811,7 +3803,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                       <select
                         value={selectedClip.filter ?? 'none'}
                         onChange={(event) => updateClip(selectedClip.id, { filter: event.target.value as VisualFilter })}
-                        className="w-full rounded-2xl border border-white/10 bg-slate-950/70 px-3 py-3 text-white"
+                        className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-3 text-white"
                       >
                         {FILTER_LABELS.map((filter) => (
                           <option key={filter.value} value={filter.value}>{filter.label}</option>
@@ -3896,7 +3888,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
               ) : null}
 
               {selectedClip.kind === 'audio' || selectedClip.kind === 'video' ? (
-                <label className="flex items-center justify-between rounded-2xl border border-white/8 bg-slate-950/35 px-3 py-3">
+                <label className="flex items-center justify-between rounded-lg border border-white/[0.07] bg-white/[0.02] px-3 py-3">
                   <span>Mute</span>
                   <input
                     type="checkbox"
@@ -3933,34 +3925,34 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                       onFocus={() => beginHistoryTransaction(clips)}
                       onBlur={endHistoryTransaction}
                       onChange={(event) => updateClip(selectedClip.id, { text: event.target.value, name: event.target.value.slice(0, 20) || 'Texto' }, { commitHistory: false })}
-                      className="h-28 min-w-0 w-full rounded-2xl border border-white/10 bg-slate-950/70 px-3 py-3 text-white"
+                      className="h-28 min-w-0 w-full rounded-lg border border-white/10 bg-black/30 px-3 py-3 text-white"
                     />
                   </label>
                   <div className="grid min-w-0 grid-cols-2 gap-3">
                     <label className="block min-w-0">
                       <span className="mb-2 block">Texto</span>
-                      <input type="color" value={selectedClip.color ?? '#ffffff'} onChange={(event) => updateClip(selectedClip.id, { color: event.target.value })} className="h-12 w-full rounded-2xl border border-white/10 bg-slate-950/70 p-2" />
+                      <input type="color" value={selectedClip.color ?? '#ffffff'} onChange={(event) => updateClip(selectedClip.id, { color: event.target.value })} className="h-12 w-full rounded-lg border border-white/10 bg-black/30 p-2" />
                     </label>
                     <label className="block min-w-0">
                       <span className="mb-2 block">Fondo</span>
-                      <input type="color" value={(selectedClip.background ?? '#020617').slice(0, 7)} onChange={(event) => updateClip(selectedClip.id, { background: `${event.target.value}cc` })} className="h-12 w-full rounded-2xl border border-white/10 bg-slate-950/70 p-2" />
+                      <input type="color" value={(selectedClip.background ?? '#020617').slice(0, 7)} onChange={(event) => updateClip(selectedClip.id, { background: `${event.target.value}cc` })} className="h-12 w-full rounded-lg border border-white/10 bg-black/30 p-2" />
                     </label>
                   </div>
                 </>
               ) : null}
                       </div>
                     ) : (
-                      <div className="mt-5 rounded-2xl border border-dashed border-white/12 bg-slate-950/20 px-4 py-10 text-sm text-slate-400">
+                      <div className="mt-5 rounded-lg border border-dashed border-white/12 bg-slate-950/20 px-4 py-10 text-sm text-slate-400">
                         Selecciona un clip en la timeline para editar su pista, trim, volumen, mute o texto.
                       </div>
                     )}
                   </>
                 ) : (
                   <div className="flex h-full flex-col items-center gap-3">
-                    <button type="button" className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.03] text-xs font-semibold text-slate-300" onClick={() => setInspectorOpen(true)}>
-                      INS
+                    <button type="button" className="ui-btn ui-btn-ghost ui-icon-btn" onClick={() => setInspectorOpen(true)} title="Mostrar inspector" aria-label="Mostrar inspector">
+                      <Icon name="panel-right" />
                     </button>
-                    {selectedClip ? <span className="-rotate-180 text-[10px] uppercase tracking-[0.25em] text-slate-500 [writing-mode:vertical-rl]">{selectedClip.kind}</span> : null}
+                    {selectedClip ? <span className="-rotate-180 text-[10px] uppercase tracking-[0.08em] text-slate-500 [writing-mode:vertical-rl]">{selectedClip.kind}</span> : null}
                   </div>
                 )}
               </aside>
@@ -3968,7 +3960,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
           </div>
 
         <div
-          className="group h-2 shrink-0 cursor-ns-resize border-t border-white/8 bg-[#101010] hover:bg-sky-400/10"
+          className="group h-2 shrink-0 cursor-ns-resize border-t border-white/[0.07] bg-[#0e1013] hover:bg-sky-400/10"
           onPointerDown={startTimelineResize}
           title="Arrastra para cambiar la altura de la timeline"
         >
@@ -3976,71 +3968,62 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         </div>
 
         <section
-          className="shrink-0 overflow-hidden border-t border-white/8 bg-[#101010] transition-[height] duration-150"
-          style={{ height: timelineCollapsed ? 58 : timelineHeight }}
+          className="shrink-0 overflow-hidden border-t border-white/[0.07] bg-[#0e1013] transition-[height] duration-150"
+          style={{ height: timelineCollapsed ? 44 : timelineHeight }}
         >
-          {!timelineCollapsed ? <div className="mb-3 flex flex-wrap items-center justify-between gap-3 px-4 pt-3">
-            <div>
-              <h3 className="text-xl font-semibold text-white">Timeline multipista</h3>
+          {!timelineCollapsed ? <div className="ui-scroll flex h-11 items-center gap-2 overflow-x-auto border-b border-white/[0.07] px-3">
+            <h3 className="mr-1 shrink-0 text-[13px] font-semibold text-white">Timeline</h3>
+            <label className="sr-only" htmlFor="timeline-time-input">Ir a tiempo</label>
+            <input
+              id="timeline-time-input"
+              type="text"
+              value={timelineTimeInput}
+              onChange={(event) => setTimelineTimeInput(event.target.value)}
+              onBlur={commitTimelineTimeInput}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  commitTimelineTimeInput();
+                }
+              }}
+              title="Escribe un tiempo y pulsa Enter"
+              className="ui-input h-7 w-24 shrink-0 font-mono text-xs"
+            />
+            {selectedClipIds.size > 1 ? <span className="ui-badge shrink-0 bg-emerald-400/10 text-emerald-200">{selectedClipIds.size} seleccionados</span> : null}
+            <div className="ui-divider" />
+            <div className="ui-segmented shrink-0">
+              <button type="button" title="Seleccionar (V)" aria-label="Herramienta seleccionar" className="ui-segment" data-active={timelineTool === 'select'} onClick={() => setTimelineTool('select')}><ToolbarIcon name="select" /></button>
+              <button type="button" title="Mover vista" aria-label="Herramienta mano" className="ui-segment" data-active={timelineTool === 'hand'} onClick={() => setTimelineTool('hand')}><ToolbarIcon name="hand" /></button>
             </div>
-            <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 text-xs text-slate-400">
-              <span className="rounded-lg border border-white/8 bg-slate-950/40 px-2 py-1 text-xs text-slate-300">{formatPreciseTime(currentTime)} / {formatSeconds(totalDuration)}</span>
-              {selectedClipIds.size > 1 ? <span className="rounded-lg border border-emerald-300/25 bg-emerald-400/10 px-2 py-1 text-xs text-emerald-100">{selectedClipIds.size} clips seleccionados</span> : null}
-              <input
-                id="timeline-time-input"
-                type="text"
-                value={timelineTimeInput}
-                onChange={(event) => setTimelineTimeInput(event.target.value)}
-                onBlur={commitTimelineTimeInput}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    commitTimelineTimeInput();
-                  }
-                }}
-                className="w-24 rounded-xl border border-white/10 bg-slate-950/70 px-2 py-1 text-xs text-white outline-none"
-              />
-              <span className="mx-1 h-5 w-px bg-white/10" />
-              <button type="button" className="rounded-full border border-emerald-300/20 bg-emerald-400/10 px-3 py-1 text-emerald-100" onClick={() => addTrack('video')}>+ Video</button>
-              <button type="button" className="rounded-full border border-teal-300/20 bg-teal-400/10 px-3 py-1 text-teal-100" onClick={() => addTrack('audio')}>+ Audio</button>
-              <button type="button" className="rounded-full border border-fuchsia-300/20 bg-fuchsia-400/10 px-3 py-1 text-fuchsia-100" onClick={() => addTrack('overlay')}>+ Overlay</button>
-              <span className="mx-1 h-5 w-px bg-white/10" />
-              <button type="button" title="Seleccionar" className={[ 'rounded-xl border p-1.5 text-slate-200', timelineTool === 'select' ? 'border-sky-300/50 bg-sky-400/15' : 'border-white/10' ].join(' ')} onClick={() => setTimelineTool('select')}><ToolbarIcon name="select" /></button>
-              <button type="button" title="Mover clips" className={[ 'rounded-xl border p-1.5 text-slate-200', timelineTool === 'hand' ? 'border-emerald-300/50 bg-emerald-400/15' : 'border-white/10' ].join(' ')} onClick={() => setTimelineTool('hand')}><ToolbarIcon name="hand" /></button>
-              <button type="button" title="Cortar [S]" className="rounded-xl border border-white/10 p-1.5 text-slate-200 disabled:opacity-40" onClick={() => selectedClip && splitClip(selectedClip.id)} disabled={!selectedClip}><ToolbarIcon name="cut" /></button>
-              <button
-                type="button"
-                title="Poner clip en reversa"
-                className={[
-                  'rounded-xl border px-2 py-1.5 text-xs text-slate-200 disabled:opacity-40',
-                  selectedClip?.reversed ? 'border-fuchsia-300/50 bg-fuchsia-400/15 text-fuchsia-100' : 'border-white/10',
-                ].join(' ')}
-                onClick={() => selectedClip && toggleClipReverse(selectedClip)}
-                disabled={!selectedClip || !isMediaClip(selectedClip)}
-              >
-                Rev
-              </button>
-              <button type="button" title="Copiar" className="rounded-xl border border-white/10 p-1.5 text-slate-200 disabled:opacity-40" onClick={() => selectedClip && copyClip(selectedClip.id)} disabled={!selectedClip}><ToolbarIcon name="copy" /></button>
-              <button type="button" title="Pegar" className="rounded-xl border border-white/10 p-1.5 text-slate-200" onClick={pasteClip}><ToolbarIcon name="paste" /></button>
-              <button type="button" title="Duplicar seleccion" className="rounded-xl border border-white/10 p-1.5 text-slate-200 disabled:opacity-40" onClick={duplicateSelectedClips} disabled={!selectedClip}><ToolbarIcon name="duplicate" /></button>
-              <button type="button" title="Retroceder 1s" className="rounded-xl border border-white/10 p-1.5 text-slate-200" onClick={() => jumpPlayhead(-1)}><ToolbarIcon name="rewind" /></button>
-              <button type="button" title="Avanzar 1s" className="rounded-xl border border-white/10 p-1.5 text-slate-200" onClick={() => jumpPlayhead(1)}><ToolbarIcon name="forward" /></button>
-              <button type="button" title={snapEnabled ? 'Desactivar snap' : 'Activar snap'} aria-label={snapEnabled ? 'Desactivar snap' : 'Activar snap'} className={[ 'inline-flex rounded-xl border p-1.5 text-slate-300', snapEnabled ? 'border-emerald-300/35 bg-emerald-400/10' : 'border-white/10 bg-slate-950/35' ].join(' ')} onClick={toggleSnap}><ToolbarIcon name="snap" /></button>
-              <span className="mx-1 h-5 w-px bg-white/10" />
-              <button type="button" className="rounded-full border border-white/8 px-3 py-1 text-slate-200 hover:border-sky-300/40" onClick={() => setTimelineCollapsed(true)}>
-                Colapsar
-              </button>
-              <span className="rounded-full border border-white/8 px-2 py-1">Space play</span>
-              <span className="rounded-full border border-white/8 px-2 py-1">Cmd/Ctrl+Z</span>
-              <span className="rounded-full border border-white/8 px-2 py-1">Shift+Z</span>
-              <span className="rounded-full border border-white/8 px-2 py-1">C/V</span>
+            <div className="flex shrink-0 items-center gap-0.5">
+              <button type="button" title="Cortar en playhead (S)" aria-label="Cortar" className="ui-btn ui-btn-ghost ui-btn-sm ui-icon-btn" onClick={() => selectedClip && splitClip(selectedClip.id)} disabled={!selectedClip}><ToolbarIcon name="cut" /></button>
+              <button type="button" title="Copiar (Ctrl/Cmd + C)" aria-label="Copiar" className="ui-btn ui-btn-ghost ui-btn-sm ui-icon-btn" onClick={() => selectedClip && copyClip(selectedClip.id)} disabled={!selectedClip}><ToolbarIcon name="copy" /></button>
+              <button type="button" title="Pegar (Ctrl/Cmd + V)" aria-label="Pegar" className="ui-btn ui-btn-ghost ui-btn-sm ui-icon-btn" onClick={pasteClip}><ToolbarIcon name="paste" /></button>
+              <button type="button" title="Duplicar seleccion" aria-label="Duplicar" className="ui-btn ui-btn-ghost ui-btn-sm ui-icon-btn" onClick={duplicateSelectedClips} disabled={!selectedClip}><ToolbarIcon name="duplicate" /></button>
+              <button type="button" title="Reversa del clip" aria-label="Reversa" aria-pressed={Boolean(selectedClip?.reversed)} className="ui-btn ui-btn-ghost ui-btn-sm px-2 text-[11px]" data-active={Boolean(selectedClip?.reversed)} onClick={() => selectedClip && toggleClipReverse(selectedClip)} disabled={!selectedClip || !isMediaClip(selectedClip)}>REV</button>
+              <button type="button" title="Mover a pista superior" aria-label="Mover a pista superior" className="ui-btn ui-btn-ghost ui-btn-sm ui-icon-btn" onClick={() => selectedClip && moveClipToAdjacentTrack(selectedClip.id, -1)} disabled={!selectedClip}><ToolbarIcon name="up" /></button>
+              <button type="button" title="Mover a pista inferior" aria-label="Mover a pista inferior" className="ui-btn ui-btn-ghost ui-btn-sm ui-icon-btn" onClick={() => selectedClip && moveClipToAdjacentTrack(selectedClip.id, 1)} disabled={!selectedClip}><ToolbarIcon name="down" /></button>
             </div>
-          </div> : <div className="flex h-0 justify-end px-4"><button type="button" className="relative z-40 mt-2 rounded-full border border-white/10 bg-slate-950/80 px-3 py-1 text-xs text-slate-200" onClick={() => setTimelineCollapsed(false)}>Expandir timeline</button></div>}
+            <div className="ui-divider" />
+            <button type="button" title={snapEnabled ? 'Snap activado' : 'Snap desactivado'} aria-label="Alternar snap" aria-pressed={snapEnabled} className="ui-btn ui-btn-ghost ui-btn-sm ui-icon-btn" data-active={snapEnabled} onClick={toggleSnap}><ToolbarIcon name="snap" /></button>
+            <label className="flex shrink-0 items-center gap-2 text-[11px] text-zinc-500" htmlFor="editor-zoom">
+              Zoom
+              <input id="editor-zoom" type="range" min="40" max="180" value={zoom} onChange={(event) => setZoomAroundPlayhead(Number(event.target.value))} className="ui-range w-24" />
+            </label>
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              <span className="mr-1 text-[11px] text-zinc-500">Pista</span>
+              <button type="button" className="ui-btn ui-btn-sm" onClick={() => addTrack('video')}>+ Video</button>
+              <button type="button" className="ui-btn ui-btn-sm" onClick={() => addTrack('audio')}>+ Audio</button>
+              <button type="button" className="ui-btn ui-btn-sm" onClick={() => addTrack('overlay')}>+ Overlay</button>
+              <div className="ui-divider mx-1" />
+              <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm" onClick={() => setTimelineCollapsed(true)} title="Colapsar timeline">Colapsar</button>
+            </div>
+          </div> : <div className="flex h-11 items-center justify-between border-b border-white/[0.07] px-3"><h3 className="text-[13px] font-semibold text-white">Timeline</h3><button type="button" className="ui-btn ui-btn-sm" onClick={() => setTimelineCollapsed(false)}>Expandir</button></div>}
 
-          <div ref={timelineScrollRef} className="h-full select-none overflow-auto px-4 pb-2">
+          <div ref={timelineScrollRef} className="ui-scroll h-[calc(100%-2.75rem)] select-none overflow-auto px-3 pb-2">
             <div className={['relative', timelineCollapsed ? 'min-h-[48px]' : 'min-h-[420px]'].join(' ')} style={{ width: timelineWidth }}>
               <div
                 ref={timelineRulerRef}
-                className="sticky top-0 z-20 mb-3 flex h-10 cursor-pointer items-end gap-0 border-b border-white/8 bg-[#101010] text-xs text-slate-500"
+                className="sticky top-0 z-20 mb-3 flex h-10 cursor-pointer items-end gap-0 border-b border-white/[0.07] bg-[#0e1013] text-xs text-slate-500"
                 onPointerDown={(event) => {
                   timelineScrubRef.current = true;
                   setIsTimelineScrubbing(true);
@@ -4053,7 +4036,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                   setTimelineHoverTime(null);
                 }}
               >
-                <div className="sticky left-0 z-10 h-full shrink-0 border-r border-white/8 bg-[#101010]" style={{ width: TIMELINE_LABEL_WIDTH }} />
+                <div className="sticky left-0 z-10 h-full shrink-0 border-r border-white/[0.07] bg-[#0e1013]" style={{ width: TIMELINE_LABEL_WIDTH }} />
                 <div className="relative h-full" style={{ width: timelineContentWidth }}>
                   {rulerMinorStep < 1
                     ? Array.from({ length: Math.floor((Math.ceil(totalDuration) + 8) / rulerMinorStep) }, (_, index) => {
@@ -4072,7 +4055,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                       })
                     : null}
                   {Array.from({ length: Math.ceil((totalDuration + rulerMajorStep * 4) / rulerMajorStep) + 1 }, (_, index) => index * rulerMajorStep).map((time) => (
-                    <div key={time} className="absolute inset-y-0 border-l border-white/8 pl-2 pt-4" style={{ left: time * zoom, width: rulerMajorStep * zoom }}>
+                    <div key={time} className="absolute inset-y-0 border-l border-white/[0.07] pl-2 pt-4" style={{ left: time * zoom, width: rulerMajorStep * zoom }}>
                       {formatTimelineTime(time, totalDuration)}
                       <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-white/5" />
                     </div>
@@ -4126,7 +4109,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                 onDragEnd={handleTimelineDragEnd}
                 onDragCancel={handleTimelineDragCancel}
               >
-                <div className="space-y-3">
+                <div className="space-y-px">
                   {tracks.map((track) => {
                     const laneClips = clips.filter((clip) => clip.trackId === track.id).sort((a, b) => a.startTime - b.startTime);
                     const isTrackCollapsed = collapsedTrackIds.has(track.id);
@@ -4183,7 +4166,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                     }
 
                     return (
-                      <div className="min-w-[190px] rounded-2xl border border-emerald-300/55 bg-[#07131a]/95 px-3 py-2 text-sm text-white shadow-2xl">
+                      <div className="min-w-[190px] rounded-lg border border-emerald-300/55 bg-[#07131a]/95 px-3 py-2 text-sm text-white shadow-2xl">
                         <strong className="block truncate">{activeClip.name}</strong>
                         <span className="mt-1 block text-[11px] text-slate-300">{activeClip.kind} · {clipDuration(activeClip).toFixed(1)}s</span>
                         {dropIndicator ? (
@@ -4199,7 +4182,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                       return null;
                     }
 
-                    return <div className="rounded-2xl border border-sky-300/55 bg-[#07131a]/95 px-3 py-2 text-sm font-medium text-white shadow-2xl">{activeTrack.label}</div>;
+                    return <div className="rounded-lg border border-sky-300/55 bg-[#07131a]/95 px-3 py-2 text-sm font-medium text-white shadow-2xl">{activeTrack.label}</div>;
                   })() : null}
                 </DragOverlay>
               </DndContext> : null}
@@ -4210,14 +4193,14 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       </section>
 
       {recoveryPromptVisible ? (
-        <div className="fixed bottom-5 left-5 z-50 max-w-sm rounded-2xl border border-sky-300/30 bg-slate-950/95 px-4 py-4 text-sm text-sky-50 shadow-2xl backdrop-blur" role="dialog" aria-labelledby="recovery-title">
+        <div className="fixed bottom-4 left-4 z-50 max-w-sm rounded-lg border border-white/10 bg-[#181b20]/95 p-4 text-[13px] text-zinc-100 shadow-2xl shadow-black/40 backdrop-blur" role="dialog" aria-labelledby="recovery-title">
           <strong id="recovery-title" className="block">Hay un borrador recuperable</strong>
           <p className="mt-2 text-xs leading-5 text-slate-300">Encontramos una sesion guardada automaticamente en este navegador.</p>
-          <div className="mt-3 flex gap-2"><button type="button" className="rounded-full border border-sky-300/35 bg-sky-400/15 px-3 py-2 text-xs text-sky-50" onClick={() => { setRecoveryPromptVisible(false); if (latestDraft) void loadProject(latestDraft.id); }}>Recuperar</button><button type="button" className="rounded-full border border-white/10 px-3 py-2 text-xs text-slate-300" onClick={() => setRecoveryPromptVisible(false)}>Ahora no</button></div>
+          <div className="mt-3 flex gap-2"><button type="button" className="ui-btn ui-btn-sm ui-btn-primary" onClick={() => { setRecoveryPromptVisible(false); if (latestDraft) void loadProject(latestDraft.id); }}>Recuperar</button><button type="button" className="ui-btn ui-btn-sm ui-btn-ghost" onClick={() => setRecoveryPromptVisible(false)}>Ahora no</button></div>
         </div>
       ) : null}
       {toast ? (
-        <div className="fixed bottom-5 right-5 z-50 rounded-2xl border border-emerald-300/20 bg-emerald-400/14 px-4 py-3 text-sm text-emerald-50 shadow-xl backdrop-blur" role="status" aria-live="polite">
+        <div className="fixed bottom-5 right-5 z-50 rounded-lg border border-emerald-300/20 bg-emerald-400/14 px-4 py-3 text-sm text-emerald-50 shadow-xl backdrop-blur" role="status" aria-live="polite">
           {toast}
         </div>
       ) : null}

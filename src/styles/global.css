@@ -88,6 +88,7 @@ a {
   --app-record: #ef4444;
 }
 
+@layer components {
 .app-root {
   background: var(--app-bg);
   color: var(--app-text);
@@ -186,6 +187,7 @@ a {
 
 .ui-divider {
   @apply h-5 w-px shrink-0 bg-white/10;
+}
 }
 
 .ui-scroll {

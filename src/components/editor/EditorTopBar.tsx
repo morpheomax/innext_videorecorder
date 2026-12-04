@@ -1,4 +1,5 @@
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
+import { Icon } from '../ui/Icon';
 
 type ExportFormat = 'webm' | 'mp4';
 
@@ -44,42 +45,85 @@ export function EditorTopBar({
   onToggleEditorFullscreen,
 }: EditorTopBarProps) {
   return (
-    <header className="border-b border-white/8 bg-[#111318] px-4 py-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-200" onClick={onBackToStudio}>
-            Volver
-          </button>
-          <button type="button" className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-slate-300" onClick={onToggleSidebar}>
-            {sidebarExpanded ? 'Panel' : 'Iconos'}
-          </button>
-          <button type="button" className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-slate-300" onClick={onToggleInspector}>
-            {inspectorOpen ? 'Inspector' : 'Propiedades'}
-          </button>
-          <button type="button" className="rounded-xl border border-emerald-300/20 bg-emerald-400/10 px-3 py-2 text-xs font-medium text-emerald-100" onClick={onToggleEditorFullscreen} title="Pantalla completa del editor (F11)">
-            {editorFullscreen ? 'Salir full' : 'Editor full'}
-          </button>
-          <div className="ml-2">
-            <p className="text-[10px] uppercase tracking-[0.28em] text-sky-300">Proyecto</p>
-            <input
-              value={projectName}
-              onChange={(event) => onProjectNameChange(event.target.value)}
-              className="mt-1 w-[220px] max-w-full bg-transparent text-base font-semibold text-white outline-none md:w-[280px]"
-            />
-          </div>
-        </div>
+    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-white/[0.07] bg-[#0e1013] px-3 text-[13px]">
+      <button type="button" className="ui-btn ui-btn-ghost ui-icon-btn" onClick={onBackToStudio} title="Volver al estudio" aria-label="Volver al estudio">
+        <Icon name="chevron-left" />
+      </button>
+      <div className="ui-divider" />
+      <label className="sr-only" htmlFor="editor-project-name">
+        Nombre del proyecto
+      </label>
+      <input
+        id="editor-project-name"
+        value={projectName}
+        onChange={(event) => onProjectNameChange(event.target.value)}
+        className="h-8 w-[clamp(140px,24vw,320px)] truncate rounded-md border border-transparent bg-transparent px-2 text-sm font-semibold text-white outline-none transition-colors hover:border-white/10 focus:border-emerald-400/50 focus:bg-black/30"
+      />
+      <span className="ui-badge hidden bg-white/[0.06] text-zinc-400 md:inline-flex">{projectFormat}</span>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-xl border border-white/10 bg-slate-950/50 px-3 py-2 text-[11px] uppercase tracking-[0.2em] text-slate-400">{projectFormat} · {exportFormat.toUpperCase()}</span>
-          <button type="button" className="rounded-xl border border-white/10 px-3 py-2 text-sm font-medium text-slate-200" onClick={onUndo}>Deshacer</button>
-          <button type="button" className="rounded-xl border border-white/10 px-3 py-2 text-sm font-medium text-slate-200" onClick={onRedo}>Rehacer</button>
-          <button type="button" className="rounded-xl border border-white/10 px-3 py-2 text-sm font-medium text-slate-200 disabled:opacity-50" onClick={onSaveProject} disabled={savingProject}>{savingProject ? 'Guardando...' : 'Guardar'}</button>
-          <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-slate-950/35 px-2 py-2 text-sm text-slate-200">
-            <button type="button" className={[ 'rounded-lg px-3 py-1.5 transition', exportFormat === 'webm' ? 'bg-sky-400/20 text-sky-100' : 'bg-white/5 text-slate-300' ].join(' ')} onClick={() => onSetExportFormat('webm')} disabled={exporting}>WebM</button>
-            <button type="button" className={[ 'rounded-lg px-3 py-1.5 transition', exportFormat === 'mp4' ? 'bg-emerald-400/20 text-emerald-100' : 'bg-white/5 text-slate-300' ].join(' ')} onClick={() => onSetExportFormat('mp4')} disabled={exporting}>MP4</button>
-          </div>
-          <button type="button" className="btn-primary" onClick={onExport} disabled={exporting}>{exporting ? 'Exportando...' : 'Exportar'}</button>
+      <div className="ml-auto flex items-center gap-1">
+        <button type="button" className="ui-btn ui-btn-ghost ui-icon-btn" onClick={onUndo} title="Deshacer (Ctrl/Cmd + Z)" aria-label="Deshacer">
+          <Icon name="undo" />
+        </button>
+        <button type="button" className="ui-btn ui-btn-ghost ui-icon-btn" onClick={onRedo} title="Rehacer (Shift + Ctrl/Cmd + Z)" aria-label="Rehacer">
+          <Icon name="redo" />
+        </button>
+        <div className="ui-divider mx-1" />
+        <button
+          type="button"
+          className="ui-btn ui-btn-ghost ui-icon-btn"
+          data-active={sidebarExpanded}
+          onClick={onToggleSidebar}
+          title={sidebarExpanded ? 'Ocultar panel de medios' : 'Mostrar panel de medios'}
+          aria-pressed={sidebarExpanded}
+        >
+          <Icon name="panel-left" />
+        </button>
+        <button
+          type="button"
+          className="ui-btn ui-btn-ghost ui-icon-btn"
+          data-active={inspectorOpen}
+          onClick={onToggleInspector}
+          title={inspectorOpen ? 'Ocultar inspector' : 'Mostrar inspector'}
+          aria-pressed={inspectorOpen}
+        >
+          <Icon name="panel-right" />
+        </button>
+        <button
+          type="button"
+          className="ui-btn ui-btn-ghost ui-icon-btn"
+          data-active={editorFullscreen}
+          onClick={onToggleEditorFullscreen}
+          title={editorFullscreen ? 'Salir de pantalla completa (F11)' : 'Pantalla completa (F11)'}
+          aria-pressed={editorFullscreen}
+        >
+          <Icon name="maximize" />
+        </button>
+        <div className="ui-divider mx-1" />
+        <button type="button" className="ui-btn" onClick={onSaveProject} disabled={savingProject}>
+          <Icon name="save" />
+          {savingProject ? 'Guardando...' : 'Guardar'}
+        </button>
+        <div className="ui-segmented ml-1" role="radiogroup" aria-label="Formato de exportacion">
+          {(['webm', 'mp4'] as const).map((format) => (
+            <button
+              key={format}
+              type="button"
+              role="radio"
+              aria-checked={exportFormat === format}
+              className="ui-segment"
+              data-active={exportFormat === format}
+              onClick={() => onSetExportFormat(format)}
+              disabled={exporting}
+            >
+              {format.toUpperCase()}
+            </button>
+          ))}
         </div>
+        <button type="button" className="ui-btn ui-btn-primary ml-1" onClick={onExport} disabled={exporting}>
+          <Icon name="export" />
+          {exporting ? 'Exportando...' : 'Exportar'}
+        </button>
       </div>
     </header>
   );
