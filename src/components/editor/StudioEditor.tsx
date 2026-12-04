@@ -16,7 +16,8 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import { SidebarSectionIcon, ToolbarIcon, getTimelineClipDecoration, type SidebarSection } from './EditorIcons';
 import { EditorTopBar } from './EditorTopBar';
-import { generateWaveform } from '../../core/audio/waveform-generator';
+import { getAssetPeaks, waveformKeyFor } from '../../core/audio/waveform-generator';
+import { slicePeaks } from '../../core/audio/waveform-peaks';
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
 import { transcodeWebmToMp4, type ExportQuality } from '../../core/export/mp4-transcoder';
 import { RecorderPipeline } from '../../core/recorder/recorder-pipeline';
@@ -30,6 +31,18 @@ import { useEditorSelection } from '../../features/editor/use-editor-selection';
 import { useEditorProjects } from '../../features/editor/use-editor-projects';
 import { useEditorHistory } from '../../features/editor/use-editor-history';
 import { useEditorPlayback } from '../../features/editor/use-editor-playback';
+import {
+  constrainMoveWithinTrack,
+  constrainTrimEndWithinTrack,
+  constrainTrimStartWithinTrack,
+  getNeighborClips,
+  insertClipWithRipple,
+  insertClipsWithoutOverlap,
+  MIN_CLIP_DURATION,
+  moveClipWithRipple as moveClipWithRippleOp,
+  snapClipStart,
+  splitClipAt,
+} from '../../features/editor/timeline-ops';
 import { useEditorProjectStorage } from '../../features/editor/use-editor-project-storage';
 import { clamp, clipDuration, clipEnd, isMediaClip, isVisualClip, sortClips } from '../../features/editor/timeline-utils';
 
@@ -66,7 +79,6 @@ type ClipDragMetrics = {
 };
 
 const DEFAULT_ZOOM = 84;
-const MIN_CLIP_DURATION = 0.25;
 const SNAP_PIXELS = 14;
 const TIMELINE_LABEL_WIDTH = 168;
 
@@ -773,6 +785,11 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const autoSaveTimerRef = useRef<number | null>(null);
 
   const [clips, setClips] = useState<EditorClip[]>([]);
+  // Latest committed clips for callbacks that outlive a render (history, window listeners).
+  const clipsRef = useRef<EditorClip[]>(clips);
+  const keyDownHandlerRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
+  const pointerMoveHandlerRef = useRef<(event: PointerEvent) => void>(() => undefined);
+  clipsRef.current = clips;
   const [zoom, setZoom] = useState(DEFAULT_ZOOM);
   const [projectName, setProjectName] = useState(initialAsset?.name.replace(/\.[^.]+$/, '') ?? 'Proyecto sin titulo');
   const [activeSidebarSection, setActiveSidebarSection] = useState<SidebarSection>('media');
@@ -787,6 +804,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const [exportProgress, setExportProgress] = useState(0);
   const [exportStage, setExportStage] = useState<string | null>(null);
   const [exportUrl, setExportUrl] = useState<string | null>(null);
+  const exportUrlRef = useRef<string | null>(null);
+  exportUrlRef.current = exportUrl;
+  const renderPreviewRef = useRef<() => void>(() => undefined);
   const [toast, setToast] = useState<string | null>(null);
   const [recoveryPromptVisible, setRecoveryPromptVisible] = useState(false);
   const [timelineTimeInput, setTimelineTimeInput] = useState('00:00.000');
@@ -806,7 +826,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     return Number.isFinite(saved) && saved > 0 ? clamp(saved, 160, Math.max(240, window.innerHeight - 280)) : fallback;
   });
   const [timelineCollapsed, setTimelineCollapsed] = useState(false);
-  const [clipWaveforms, setClipWaveforms] = useState<Map<string, number[]>>(new Map());
+  const [assetPeaks, setAssetPeaks] = useState<Map<string, Float32Array | null>>(new Map());
   const [tracks, setTracks] = useState<EditorTrackDefinition[]>(() => [...EDITOR_TRACKS]);
   const [collapsedTrackIds, setCollapsedTrackIds] = useState<Set<EditorTrackId>>(() => new Set());
   const [trackVolumes, setTrackVolumes] = useState<Record<string, number>>({});
@@ -888,10 +908,13 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     undoLastChange,
     redoLastChange,
     clearHistory,
+    isUrlInHistory,
     skipHistoryRef,
   } = useEditorHistory({
     setClips,
-    onResourcesRemoved: revokeClipResources,
+    getCurrentClips: () => clipsRef.current,
+    onClipsDetached: releaseClipNodes,
+    onUrlReleased: (url) => URL.revokeObjectURL(url),
     onSelectionRestore: (historyClips) => setSelectedClipId((current) => (historyClips.some((clip) => clip.id === current) ? current : historyClips[0]?.id ?? null)),
     notify: ensureToast,
   });
@@ -1026,31 +1049,45 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     setTimelineTimeInput(formatPreciseTime(currentTime));
   }, [currentTime]);
 
+  // Peaks are decoded once per asset (worker + session cache); clips slice their trimmed range.
   useEffect(() => {
-    const mediaClips = clips.filter((clip) => isMediaClip(clip) && clip.blob);
-
-    for (const clip of mediaClips) {
-      if (!clip.blob || clipWaveforms.has(clip.id) || waveformRequestsRef.current.has(clip.id)) {
+    for (const clip of clips) {
+      if (!isMediaClip(clip) || !clip.blob) {
         continue;
       }
 
-      waveformRequestsRef.current.add(clip.id);
-      const bars = Math.max(24, Math.min(160, Math.floor(Math.max(clipDuration(clip) * zoom, 80) / 5)));
+      const key = waveformKeyFor(clip.blob, clip.assetId);
+      if (assetPeaks.has(key) || waveformRequestsRef.current.has(key)) {
+        continue;
+      }
 
-      void generateWaveform(clip.blob, bars)
-        .then((waveform) => {
-          setClipWaveforms((current) => {
-            const next = new Map(current);
-            next.set(clip.id, waveform);
-            return next;
-          });
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          waveformRequestsRef.current.delete(clip.id);
-        });
+      waveformRequestsRef.current.add(key);
+      void getAssetPeaks(key, clip.blob).then((peaks) => {
+        setAssetPeaks((current) => new Map(current).set(key, peaks));
+      });
     }
-  }, [clips, clipWaveforms, zoom]);
+  }, [clips, assetPeaks]);
+
+  const clipWaveforms = useMemo(() => {
+    const result = new Map<string, number[]>();
+    for (const clip of clips) {
+      if (!isMediaClip(clip) || !clip.blob) {
+        continue;
+      }
+
+      const peaks = assetPeaks.get(waveformKeyFor(clip.blob, clip.assetId));
+      if (!peaks || peaks.length === 0) {
+        continue;
+      }
+
+      const bars = Math.max(24, Math.min(160, Math.floor(Math.max(clipDuration(clip) * zoom, 80) / 5)));
+      const values = slicePeaks(peaks, clip.trimStart, clip.trimEnd, bars, { reversed: clip.reversed });
+      if (values.length > 0) {
+        result.set(clip.id, values);
+      }
+    }
+    return result;
+  }, [clips, assetPeaks, zoom]);
 
   useEffect(() => {
     if (selectedClipId) {
@@ -1091,8 +1128,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     audioDestinationRef.current = destination;
 
     return () => {
-      if (exportUrl) {
-        URL.revokeObjectURL(exportUrl);
+      if (exportUrlRef.current) {
+        URL.revokeObjectURL(exportUrlRef.current);
       }
 
       externalPreviewWindowRef.current?.close();
@@ -1153,8 +1190,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
   }, []);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
+  // Rebuilt every render so shortcuts always see the latest selection, clips and zoom.
+  keyDownHandlerRef.current = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       const isEditable =
         target instanceof HTMLInputElement ||
@@ -1168,7 +1205,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         return;
       }
 
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
+      // Inside text fields Ctrl/Cmd+Z must keep the native text undo.
+      if (!isEditable && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
         event.preventDefault();
         if (event.shiftKey) {
           redoLastChange();
@@ -1224,15 +1262,23 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         return;
       }
 
-      if (event.key.toLowerCase() === 's' && selectedClipId) {
+      if (event.key === 'Home') {
+        event.preventDefault();
+        seekTo(0);
+        return;
+      }
+
+      if (event.key.toLowerCase() === 's' && !event.metaKey && !event.ctrlKey && selectedClipId) {
         event.preventDefault();
         splitClip(selectedClipId);
       }
-    };
+  };
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => keyDownHandlerRef.current(event);
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedClipId, currentTime, clips, zoom]);
+  }, []);
 
   useEffect(() => {
     if (!initialAsset || importedSessionRef.current === sessionKey) {
@@ -1257,13 +1303,16 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     renderPreview();
   }, [previewSize.width, previewSize.height, projectFormat]);
 
+  // While paused there is no animation loop: repaint after every commit (selection, guides,
+  // track mute...) and when media frames arrive (see renderPreviewRef in media listeners).
+  renderPreviewRef.current = renderPreview;
   useEffect(() => {
     syncMediaPlayback();
     renderPreview();
-  }, [clips, currentTime, isPlaying]);
+  });
 
-  useEffect(() => {
-    const onMove = (event: PointerEvent) => {
+  // Rebuilt every render so drags see the latest zoom, snap settings, playhead and tracks.
+  pointerMoveHandlerRef.current = (event: PointerEvent) => {
       if (timelineScrubRef.current) {
         seekFromRulerClientX(event.clientX);
         return;
@@ -1351,9 +1400,11 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
             };
           }
 
+          // Images and text have no source length: they can be extended freely.
+          const maxTrimEnd = isMediaClip(clip) ? clip.duration : Number.POSITIVE_INFINITY;
           const nextTrimEnd = Math.max(
             clip.trimStart + MIN_CLIP_DURATION,
-            Math.min(clip.duration, dragRef.current.startTrim + deltaSeconds),
+            Math.min(maxTrimEnd, dragRef.current.startTrim + deltaSeconds),
           );
           const snapThreshold = SNAP_PIXELS / zoom;
           const proposedEnd = clip.startTime + (nextTrimEnd - clip.trimStart);
@@ -1373,11 +1424,14 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
           setSnapGuideTime(nextGuideTime);
 
-          return { ...clip, trimEnd: constrainTrimEndWithinTrack(current, clip, snappedTrimEnd) };
+          const trimEnd = constrainTrimEndWithinTrack(current, clip, snappedTrimEnd);
+          return { ...clip, trimEnd, duration: isMediaClip(clip) ? clip.duration : Math.max(clip.duration, trimEnd) };
         }),
       );
-    };
+  };
 
+  useEffect(() => {
+    const onMove = (event: PointerEvent) => pointerMoveHandlerRef.current(event);
     const onUp = () => {
       dragRef.current = null;
       previewDragRef.current = null;
@@ -1393,7 +1447,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
-  }, [zoom, previewSize.width, previewSize.height, totalDuration]);
+    // Listeners are registered once; the handler ref always has the latest state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function ensureToast(message: string) {
     setToast(message);
@@ -1404,15 +1460,31 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     return value.replace(/[<>]/g, '').trim();
   }
 
-  function revokeClipResources(targetClips: EditorClip[], remainingClips: EditorClip[] = []) {
+  /** Stops and disconnects playback nodes; they are recreated on demand if the clip returns. */
+  function releaseClipNodes(targetClips: EditorClip[]) {
     targetClips.forEach((clip) => {
-      mediaNodesRef.current.get(clip.id)?.element.pause();
-      mediaNodesRef.current.get(clip.id)?.gain.disconnect();
-      mediaNodesRef.current.get(clip.id)?.panner.disconnect();
-      mediaNodesRef.current.get(clip.id)?.source.disconnect();
+      const node = mediaNodesRef.current.get(clip.id);
+      node?.element.pause();
+      node?.gain.disconnect();
+      node?.panner.disconnect();
+      node?.source.disconnect();
       mediaNodesRef.current.delete(clip.id);
       imageNodesRef.current.delete(clip.id);
-      if (clip.url && !remainingClips.some((candidate) => candidate.id !== clip.id && candidate.url === clip.url)) {
+    });
+  }
+
+  /**
+   * Releases nodes and revokes object URLs that neither the remaining clips nor the
+   * undo/redo history can restore (otherwise redo would bring back dead URLs).
+   */
+  function revokeClipResources(targetClips: EditorClip[], remainingClips: EditorClip[] = []) {
+    releaseClipNodes(targetClips);
+    targetClips.forEach((clip) => {
+      if (
+        clip.url &&
+        !remainingClips.some((candidate) => candidate.id !== clip.id && candidate.url === clip.url) &&
+        !isUrlInHistory(clip.url)
+      ) {
         URL.revokeObjectURL(clip.url);
       }
     });
@@ -1755,46 +1827,12 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     }) ?? null;
   }
 
-  function getNeighborClips(source: EditorClip[], clipId: string, trackId: EditorTrackId) {
-    return source
-      .filter((clip) => clip.trackId === trackId && clip.id !== clipId)
-      .sort((a, b) => a.startTime - b.startTime);
-  }
-
   function getSnapResult(source: EditorClip[], clipId: string, trackId: EditorTrackId, proposedStart: number, duration: number) {
     if (!snapEnabled) {
       return { startTime: Math.max(0, proposedStart), guideTime: null };
     }
 
-    const snapThreshold = SNAP_PIXELS / zoom;
-    const candidates = new Set<number>([0, currentTime]);
-
-    getNeighborClips(source, clipId, trackId).forEach((clip) => {
-      candidates.add(clip.startTime);
-      candidates.add(clipEnd(clip));
-    });
-
-    let snappedStart = proposedStart;
-    let closestDistance = snapThreshold + 1;
-    let guideTime: number | null = null;
-
-    candidates.forEach((candidate) => {
-      const startDistance = Math.abs(proposedStart - candidate);
-      if (startDistance <= snapThreshold && startDistance < closestDistance) {
-        snappedStart = candidate;
-        closestDistance = startDistance;
-        guideTime = candidate;
-      }
-
-      const endDistance = Math.abs(proposedStart + duration - candidate);
-      if (endDistance <= snapThreshold && endDistance < closestDistance) {
-        snappedStart = candidate - duration;
-        closestDistance = endDistance;
-        guideTime = candidate;
-      }
-    });
-
-    return { startTime: Math.max(0, snappedStart), guideTime };
+    return snapClipStart(source, { clipId, trackId, proposedStart, duration, threshold: SNAP_PIXELS / zoom, extraTargets: [0, currentTime] });
   }
 
   function getRippleDropPlacement(source: EditorClip[], clip: EditorClip, trackId: EditorTrackId, proposedStart: number) {
@@ -1809,57 +1847,16 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     };
   }
 
-  function insertClipWithRipple(source: EditorClip[], insertedClip: EditorClip) {
-    const duration = clipDuration(insertedClip);
-    const insertionStart = Math.max(0, insertedClip.startTime);
-    let cursorEnd = insertionStart + duration;
-
-    const shiftedClips = [...source]
-      .sort(sortClips)
-      .map((clip) => {
-        if (clip.trackId !== insertedClip.trackId) {
-          return clip;
-        }
-
-        if (clip.startTime < cursorEnd && clipEnd(clip) > insertionStart) {
-          const shifted = { ...clip, startTime: cursorEnd };
-          cursorEnd = clipEnd(shifted);
-          return shifted;
-        }
-
-        cursorEnd = Math.max(cursorEnd, clipEnd(clip));
-        return clip;
-      });
-
-    return [...shiftedClips, { ...insertedClip, startTime: insertionStart }];
+  function resolveInsertTrackId(kind: EditorClip['kind'], preferred?: EditorTrackId) {
+    const compatible = getCompatibleTrackIds(kind);
+    if (preferred && compatible.includes(preferred)) {
+      return preferred;
+    }
+    return getDefaultTrackId(kind);
   }
 
   function moveClipWithRipple(source: EditorClip[], clipId: string, trackId: EditorTrackId, proposedStart: number) {
-    const target = source.find((clip) => clip.id === clipId);
-    if (!target) {
-      return source;
-    }
-
-    const duration = clipDuration(target);
-    const sourceStart = target.startTime;
-    const sourceEnd = clipEnd(target);
-    const sameTrack = target.trackId === trackId;
-    let remaining = source.filter((clip) => clip.id !== clipId).map((clip) => ({ ...clip }));
-
-    if (sameTrack) {
-      remaining = remaining.map((clip) => {
-        if (clip.trackId === target.trackId && clip.startTime >= sourceEnd) {
-          return { ...clip, startTime: Math.max(sourceStart, clip.startTime - duration) };
-        }
-        return clip;
-      });
-    }
-
-    const adjustedStart = sameTrack && proposedStart > sourceStart ? Math.max(0, proposedStart - duration) : Math.max(0, proposedStart);
-    const snapResult = getSnapResult(remaining, target.id, trackId, adjustedStart, duration);
-    const movedClip: EditorClip = { ...target, trackId, startTime: snapResult.startTime };
-
-    return insertClipWithRipple(remaining, movedClip);
+    return moveClipWithRippleOp(source, clipId, trackId, proposedStart, (remaining, start, duration) => getSnapResult(remaining, clipId, trackId, start, duration).startTime);
   }
 
   function getDragStartTimeFromEvent(event: DragMoveEvent | DragEndEvent, clip: EditorClip, trackId: EditorTrackId) {
@@ -1900,51 +1897,6 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
   function getSnappedTime(source: EditorClip[], clipId: string, trackId: EditorTrackId, proposedStart: number, duration: number) {
     return getSnapResult(source, clipId, trackId, proposedStart, duration).startTime;
-  }
-
-  function constrainMoveWithinTrack(source: EditorClip[], clipId: string, trackId: EditorTrackId, proposedStart: number, duration: number) {
-    const neighbors = getNeighborClips(source, clipId, trackId);
-    let nextStart = Math.max(0, proposedStart);
-
-    for (const neighbor of neighbors) {
-      const neighborStart = neighbor.startTime;
-      const neighborEnd = clipEnd(neighbor);
-
-      if (nextStart + duration <= neighborStart) {
-        break;
-      }
-
-      if (nextStart >= neighborEnd) {
-        continue;
-      }
-
-      nextStart = neighborEnd;
-    }
-
-    return nextStart;
-  }
-
-  function constrainTrimStartWithinTrack(source: EditorClip[], clip: EditorClip, proposedStartTime: number, nextTrimStart: number) {
-    const neighbors = getNeighborClips(source, clip.id, clip.trackId);
-    const previous = neighbors.filter((candidate) => clipEnd(candidate) <= clip.startTime).at(-1) ?? null;
-    const minimumStartTime = previous ? clipEnd(previous) : 0;
-    const safeStartTime = Math.max(minimumStartTime, proposedStartTime);
-    const trimOffset = safeStartTime - clip.startTime;
-    return {
-      startTime: safeStartTime,
-      trimStart: nextTrimStart + trimOffset,
-    };
-  }
-
-  function constrainTrimEndWithinTrack(source: EditorClip[], clip: EditorClip, proposedTrimEnd: number) {
-    const neighbors = getNeighborClips(source, clip.id, clip.trackId);
-    const next = neighbors.find((candidate) => candidate.startTime >= clip.startTime) ?? null;
-    if (!next) {
-      return proposedTrimEnd;
-    }
-
-    const maxTrimEnd = clip.trimStart + Math.max(MIN_CLIP_DURATION, next.startTime - clip.startTime);
-    return Math.max(clip.trimStart + MIN_CLIP_DURATION, Math.min(proposedTrimEnd, maxTrimEnd));
   }
 
   function getAudioContext() {
@@ -1995,7 +1947,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
     if (clip.kind === 'video') {
       const refreshPreview = () => {
-        renderPreview();
+        renderPreviewRef.current();
       };
       element.addEventListener('loadedmetadata', refreshPreview);
       element.addEventListener('loadeddata', refreshPreview);
@@ -2077,12 +2029,10 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       return;
     }
 
-    ctx.fillStyle = '#020617';
-    ctx.fillRect(0, 0, previewWidth, previewHeight);
-    const previewGradient = ctx.createLinearGradient(0, 0, previewWidth, previewHeight);
-    previewGradient.addColorStop(0, 'rgba(56, 189, 248, 0.08)');
-    previewGradient.addColorStop(1, 'rgba(34, 197, 94, 0.05)');
-    ctx.fillStyle = previewGradient;
+    // While exporting, the canvas is the final video: draw only content, never editor UI.
+    const isExporting = exportRecorderRef.current !== null;
+
+    ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, previewWidth, previewHeight);
 
     const visualClips = clips
@@ -2090,6 +2040,10 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       .sort((a, b) => getTrackOrder(b.trackId) - getTrackOrder(a.trackId));
 
     if (visualClips.length === 0) {
+      if (isExporting || clips.length > 0) {
+        syncExternalPreview();
+        return;
+      }
       ctx.fillStyle = '#e2e8f0';
       ctx.font = '600 34px Inter, sans-serif';
       ctx.textAlign = 'center';
@@ -2115,7 +2069,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
           } else {
             drawPositionedMedia(ctx, node.element as HTMLVideoElement, previewWidth, previewHeight, clip, fadeMultiplier);
           }
-        } else {
+        } else if (!isExporting) {
           ctx.save();
           ctx.fillStyle = 'rgba(2, 6, 23, 0.82)';
           ctx.fillRect(0, 0, previewWidth, previewHeight);
@@ -2154,7 +2108,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       }
     });
 
-    if (selectedClip && isVisualClip(selectedClip) && currentTime >= selectedClip.startTime && currentTime < clipEnd(selectedClip)) {
+    if (!isExporting && selectedClip && isVisualClip(selectedClip) && currentTime >= selectedClip.startTime && currentTime < clipEnd(selectedClip)) {
       const bounds = getVisualClipBounds(selectedClip);
       if (bounds) {
         ctx.save();
@@ -2178,7 +2132,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       }
     }
 
-    if (showSafeAreas) {
+    if (!isExporting && showSafeAreas) {
       ctx.save();
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
       ctx.lineWidth = 1;
@@ -2196,17 +2150,6 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       ctx.restore();
     }
 
-    ctx.save();
-    ctx.strokeStyle = 'rgba(226, 232, 240, 0.14)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(28, 28, previewWidth - 56, previewHeight - 56);
-    ctx.fillStyle = 'rgba(2, 6, 23, 0.74)';
-    ctx.fillRect(28, 28, 210, 38);
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = '600 16px Inter, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(selectedClip ? `Activo: ${selectedClip.name.slice(0, 18)}` : formatPreciseTime(currentTime), 42, 53);
-    ctx.restore();
     syncExternalPreview();
   }
 
@@ -2522,7 +2465,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     setClips((current) => {
       endHistoryTransaction();
       pushHistorySnapshot(current);
-      return [...current, clip].sort(sortClips);
+      return insertClipsWithoutOverlap(current, [clip]);
     });
     setSelectedClipId(clip.id);
     ensureToast('Overlay de texto agregado.');
@@ -2530,7 +2473,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
   function addCaptionClip() {
     const cleanText = sanitizeText(captionDraft) || 'Nuevo subtitulo';
-    const trackId: EditorTrackId = 'overlay-1';
+    const trackId = tracks.find((track) => track.kind === 'overlay')?.id ?? getDefaultTrackId('text');
     const clip: EditorClip = {
       id: createClipId(),
       name: `Sub: ${cleanText.slice(0, 18)}`,
@@ -2559,7 +2502,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     setClips((current) => {
       endHistoryTransaction();
       pushHistorySnapshot(current);
-      return [...current, clip].sort(sortClips);
+      return insertClipsWithoutOverlap(current, [clip]);
     });
     setSelectedClipId(clip.id);
     setActiveSidebarSection('captions');
@@ -2622,6 +2565,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
           if (patch.trimEnd !== undefined) {
             nextClip.trimEnd = constrainTrimEndWithinTrack(current, nextClip, nextClip.trimEnd);
+            if (!isMediaClip(nextClip)) {
+              nextClip.duration = Math.max(nextClip.duration, nextClip.trimEnd);
+            }
           }
 
           return nextClip;
@@ -2673,42 +2619,24 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   }
 
   function splitClip(clipId: string) {
+    const source = clips.find((clip) => clip.id === clipId);
+    if (!source) {
+      return;
+    }
+
+    const pieces = splitClipAt(source, currentTime, createClipId());
+    if (!pieces) {
+      ensureToast('Mueve el cabezal dentro del clip para poder cortarlo.');
+      return;
+    }
+
     setClips((current) => {
-      const source = current.find((clip) => clip.id === clipId);
-      if (!source) {
-        return current;
-      }
-
-      if (currentTime <= source.startTime + MIN_CLIP_DURATION || currentTime >= clipEnd(source) - MIN_CLIP_DURATION) {
-        ensureToast('Mueve el cabezal dentro del clip para poder cortarlo.');
-        return current;
-      }
-
-      const offset = currentTime - source.startTime;
-      const splitTrim = source.reversed ? source.trimEnd - offset : source.trimStart + offset;
       endHistoryTransaction();
       pushHistorySnapshot(current);
-      const left: EditorClip = source.reversed ? { ...source, trimStart: splitTrim } : { ...source, trimEnd: splitTrim };
-      const right: EditorClip = source.reversed
-        ? {
-            ...source,
-            id: createClipId(),
-            name: `${source.name} B`,
-            startTime: currentTime,
-            trimEnd: splitTrim,
-          }
-        : {
-            ...source,
-            id: createClipId(),
-            name: `${source.name} B`,
-            startTime: currentTime,
-            trimStart: splitTrim,
-          };
-
-      setSelectedClipId(right.id);
-      ensureToast('Clip dividido en el cabezal actual.');
-      return current.flatMap((clip) => (clip.id === clipId ? [left, right] : clip)).sort(sortClips);
+      return current.flatMap((clip) => (clip.id === clipId ? pieces : clip)).sort(sortClips);
     });
+    setSelectedClipId(pieces[1].id);
+    ensureToast('Clip dividido en el cabezal actual.');
   }
 
   function nudgeClip(clipId: string, amount: number) {
@@ -2721,19 +2649,18 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   }
 
   function duplicateClip(clipId: string) {
+    const source = clips.find((clip) => clip.id === clipId);
+    if (!source || isTrackLocked(source.trackId)) {
+      return;
+    }
+
+    const clone = cloneClipForInsertion(source, clipEnd(source));
     setClips((current) => {
       endHistoryTransaction();
       pushHistorySnapshot(current);
-      const source = current.find((clip) => clip.id === clipId);
-      if (!source) {
-        return current;
-      }
-
-      const clone = cloneClipForInsertion(source, clipEnd(source) + 0.2);
-
-      setSelectedClipId(clone.id);
-      return [...current, clone].sort(sortClips);
+      return insertClipsWithoutOverlap(current, [clone]);
     });
+    setSelectedClipId(clone.id);
   }
 
   function duplicateSelectedClips() {
@@ -2758,7 +2685,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     setClips((current) => {
       endHistoryTransaction();
       pushHistorySnapshot(current);
-      return [...current, ...clones].sort(sortClips);
+      return insertClipsWithoutOverlap(current, clones);
     });
     setSelectedClipIds(nextSelection);
     setSelectedClipId(clones[0]?.id ?? null);
@@ -2782,13 +2709,19 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       return;
     }
 
+    const trackId = resolveInsertTrackId(source.kind, source.trackId);
+    if (isTrackLocked(trackId)) {
+      ensureToast('El track de destino esta bloqueado.');
+      return;
+    }
+
+    const clone = { ...cloneClipForInsertion(source, Math.max(0, currentTime)), trackId };
     setClips((current) => {
       endHistoryTransaction();
       pushHistorySnapshot(current);
-      const clone = cloneClipForInsertion(source, Math.max(0, currentTime));
-      setSelectedClipId(clone.id);
-      return [...current, clone].sort(sortClips);
+      return insertClipsWithoutOverlap(current, [clone]);
     });
+    setSelectedClipId(clone.id);
     ensureToast('Clip pegado en el playhead.');
   }
 
@@ -3857,7 +3790,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                 <input
                   type="range"
                   min={selectedClip.trimStart + MIN_CLIP_DURATION}
-                  max={selectedClip.duration}
+                  max={isMediaClip(selectedClip) ? selectedClip.duration : Math.max(60, selectedClip.trimEnd + 30)}
                   step="0.01"
                   value={selectedClip.trimEnd}
                   onPointerDown={() => beginHistoryTransaction(clips)}

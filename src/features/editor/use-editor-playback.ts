@@ -27,6 +27,11 @@ export function useEditorPlayback({
   callbacksRef.current = { syncMediaPlayback, renderPreview, onEnd, onTick };
 
   useEffect(() => {
+    // Paused: the editor renders on demand (state changes, media events), not every frame.
+    if (!isPlaying) {
+      return;
+    }
+
     let frame = 0;
     let lastTimestamp: number | null = null;
 
@@ -36,7 +41,7 @@ export function useEditorPlayback({
       lastTimestamp = timestamp;
 
       setCurrentTime((time) => {
-        if (!isPlaying || totalDuration <= 0) {
+        if (totalDuration <= 0) {
           return time;
         }
 

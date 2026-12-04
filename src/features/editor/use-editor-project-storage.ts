@@ -29,7 +29,7 @@ interface UseEditorProjectStorageOptions {
   setIsPlaying: Dispatch<SetStateAction<boolean>>;
   setCurrentTime: Dispatch<SetStateAction<number>>;
   pushHistorySnapshot: (clips: EditorClip[]) => void;
-  clearHistory: () => void;
+  clearHistory: (nextClips?: EditorClip[]) => void;
   revokeClipResources: (clips: EditorClip[], remaining?: EditorClip[]) => void;
   skipHistoryRef: RefObject<boolean>;
   refreshProjects: () => Promise<void>;
@@ -142,7 +142,7 @@ export function useEditorProjectStorage({
       setCollapsedTrackIds(new Set(snapshot.project.collapsedTrackIds ?? []));
       setClips(nextClips);
       setSelectedClipId(nextClips[0]?.id ?? null);
-      clearHistory();
+      clearHistory(nextClips);
       skipHistoryRef.current = false;
       notify(
         missingMedia > 0
