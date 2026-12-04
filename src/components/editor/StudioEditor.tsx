@@ -21,6 +21,8 @@ import type { StudioFormat } from '../../core/compositor/stream-compositor';
 import { transcodeWebmToMp4, type ExportQuality } from '../../core/export/mp4-transcoder';
 import { RecorderPipeline } from '../../core/recorder/recorder-pipeline';
 import { studioStorage, type ProjectRecord } from '../../core/storage/studio-storage';
+import { describeStorageError, mediaStore } from '../../core/storage/media-store';
+import { draftIdFor, isDraftProject } from '../../features/editor/project-drafts';
 import { EDITOR_TRACKS } from '../../features/editor/tracks';
 import type { EditorAsset, EditorClip, EditorTrackDefinition, EditorTrackId } from '../../features/editor/types';
 import { useEditorSelection } from '../../features/editor/use-editor-selection';
@@ -66,7 +68,6 @@ const DEFAULT_ZOOM = 84;
 const MIN_CLIP_DURATION = 0.25;
 const SNAP_PIXELS = 14;
 const TIMELINE_LABEL_WIDTH = 124;
-const AUTO_SAVE_PROJECT_ID = 'project-autosave-draft';
 
 function getFormatDimensions(format: StudioFormat) {
   if (format === '9:16') {
@@ -979,6 +980,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     revokeClipResources,
     skipHistoryRef,
     refreshProjects,
+    ensureClipAssets,
     notify: ensureToast,
   });
 
@@ -1094,10 +1096,11 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     void refreshProjects();
   }, []);
 
+  const latestDraft = useMemo(() => projects.find(isDraftProject) ?? null, [projects]);
+
   useEffect(() => {
-    const hasDraft = projects.some((project) => project.id === AUTO_SAVE_PROJECT_ID);
-    setRecoveryPromptVisible(Boolean(hasDraft && clips.length === 0 && !initialAsset));
-  }, [projects, clips.length, initialAsset]);
+    setRecoveryPromptVisible(Boolean(latestDraft && clips.length === 0 && !initialAsset));
+  }, [latestDraft, clips.length, initialAsset]);
 
   useEffect(() => {
     if (clips.length === 0) {
@@ -1220,7 +1223,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     setCurrentProjectId(null);
     setProjectFormat(initialAsset.format);
     setProjectName(initialAsset.name.replace(/\.[^.]+$/, '') || 'Proyecto sin titulo');
-    void importBlobAsClip(initialAsset.blob, initialAsset.name, 'video', true, initialAsset.durationSeconds);
+    void importBlobAsClip(initialAsset.blob, initialAsset.name, 'video', true, initialAsset.durationSeconds, initialAsset.assetId);
   }, [initialAsset, sessionKey]);
 
   useEffect(() => {
@@ -2328,7 +2331,22 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     });
   }
 
-  async function createClipFromBlob(blob: Blob, name: string, kind: 'video' | 'audio' | 'image', insertAtStart = false, knownDuration?: number) {
+  /** Copies imported media into the local media store so projects and drafts can reference it. */
+  async function registerAsset(blob: Blob, name: string, knownAssetId?: string) {
+    if (knownAssetId) {
+      return knownAssetId;
+    }
+
+    try {
+      return (await mediaStore.putBlob(blob, { name })).id;
+    } catch (error) {
+      ensureToast(`El clip se usara, pero no se pudo guardar localmente: ${describeStorageError(error)}`);
+      return undefined;
+    }
+  }
+
+  async function createClipFromBlob(blob: Blob, name: string, kind: 'video' | 'audio' | 'image', insertAtStart = false, knownDuration?: number, knownAssetId?: string) {
+    const assetId = await registerAsset(blob, name, knownAssetId);
     const url = URL.createObjectURL(blob);
 
     if (kind === 'image') {
@@ -2346,6 +2364,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         muted: false,
         fontSize: undefined,
         blob,
+        assetId,
         url,
         x: 0.5,
         y: 0.5,
@@ -2395,6 +2414,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       muted: false,
       fontSize: undefined,
       blob,
+      assetId,
       url,
       x: kind === 'video' ? 0.5 : undefined,
       y: kind === 'video' ? 0.5 : undefined,
@@ -2405,9 +2425,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       } satisfies EditorClip;
   }
 
-  async function importBlobAsClip(blob: Blob, name: string, kind: 'video' | 'audio' | 'image', insertAtStart = false, knownDuration?: number) {
+  async function importBlobAsClip(blob: Blob, name: string, kind: 'video' | 'audio' | 'image', insertAtStart = false, knownDuration?: number, knownAssetId?: string) {
     try {
-      const clip = await createClipFromBlob(blob, name, kind, insertAtStart, knownDuration);
+      const clip = await createClipFromBlob(blob, name, kind, insertAtStart, knownDuration, knownAssetId);
       setClips((current) => {
         endHistoryTransaction();
         pushHistorySnapshot(current);
@@ -3015,30 +3035,53 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     };
   }
 
+  /** Copies media of clips that are not yet in the local media store (e.g. after a failed import copy). */
+  async function ensureClipAssets(currentClips: EditorClip[]) {
+    const assetIdByBlob = new Map<Blob, string>();
+    let changed = false;
+    const next: EditorClip[] = [];
+
+    for (const clip of currentClips) {
+      if (clip.assetId || !clip.blob) {
+        next.push(clip);
+        continue;
+      }
+
+      let assetId = assetIdByBlob.get(clip.blob);
+      if (!assetId) {
+        assetId = (await mediaStore.putBlob(clip.blob, { name: clip.name })).id;
+        assetIdByBlob.set(clip.blob, assetId);
+      }
+      next.push({ ...clip, assetId });
+      changed = true;
+    }
+
+    if (changed) {
+      const byClipId = new Map(next.map((clip) => [clip.id, clip.assetId]));
+      skipHistoryRef.current = true;
+      setClips((current) => current.map((clip) => (clip.assetId ? clip : { ...clip, assetId: byClipId.get(clip.id) })));
+      skipHistoryRef.current = false;
+    }
+
+    return next;
+  }
+
   async function autoSaveProject() {
     if (clips.length === 0 || savingProject) {
       return;
     }
 
-    const existingDraft = projects.find((project) => project.id === AUTO_SAVE_PROJECT_ID);
-    const record = createProjectRecord(
-      currentProjectId ?? AUTO_SAVE_PROJECT_ID,
-      currentProjectId ? projectName : `${projectName || 'Proyecto'} · borrador recuperable`,
-      currentProjectId ? projects.find((project) => project.id === currentProjectId)?.createdAt : existingDraft?.createdAt,
-    );
+    // Autosave writes a separate draft: it never overwrites the saved project.
+    const draftId = draftIdFor(currentProjectId);
+    const existingDraft = projects.find((project) => project.id === draftId);
+    const record: ProjectRecord = {
+      ...createProjectRecord(draftId, projectName || 'Proyecto sin titulo', existingDraft?.createdAt),
+      draftOf: currentProjectId,
+    };
 
     try {
-      await studioStorage.saveProject(
-        record,
-        clips
-          .filter((clip) => clip.blob)
-          .map((clip) => ({
-            projectId: record.id,
-            clipId: clip.id,
-            blob: clip.blob as Blob,
-            name: clip.name,
-          })),
-      );
+      // Only the project document is written; media already lives in the media store.
+      await studioStorage.saveProject(record);
       setProjects((current) => [record, ...current.filter((project) => project.id !== record.id)].sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt)));
     } catch {
       // Auto-save must not interrupt the editing workflow.
@@ -3303,9 +3346,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                     <div className="rounded-2xl border border-dashed border-white/10 bg-slate-950/25 px-4 py-8 text-sm text-slate-400">Aun no hay proyectos guardados en este navegador.</div>
                   ) : (
                     projects.map((project) => (
-                      <article key={project.id} className={[ 'rounded-2xl border bg-slate-950/35 p-4 text-sm text-slate-300', project.id === AUTO_SAVE_PROJECT_ID ? 'border-sky-300/35' : 'border-white/8' ].join(' ')}>
+                      <article key={project.id} className={[ 'rounded-2xl border bg-slate-950/35 p-4 text-sm text-slate-300', isDraftProject(project) ? 'border-sky-300/35' : 'border-white/8' ].join(' ')}>
                         <strong className="block text-white">{project.name}</strong>
-                        {project.id === AUTO_SAVE_PROJECT_ID ? <span className="mt-1 inline-block rounded-full border border-sky-300/25 bg-sky-400/10 px-2 py-1 text-[10px] uppercase tracking-[0.16em] text-sky-100">Borrador recuperable</span> : null}
+                        {isDraftProject(project) ? <span className="mt-1 inline-block rounded-full border border-sky-300/25 bg-sky-400/10 px-2 py-1 text-[10px] uppercase tracking-[0.16em] text-sky-100">Borrador recuperable</span> : null}
                         <p className="mt-2 text-xs text-slate-500">{new Date(project.updatedAt).toLocaleString()}</p>
                         <p className="mt-1 text-xs text-slate-500">{formatSeconds(project.duration)} · {project.format ?? '16:9'}</p>
                         <div className="mt-4 flex gap-2">
@@ -4170,7 +4213,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         <div className="fixed bottom-5 left-5 z-50 max-w-sm rounded-2xl border border-sky-300/30 bg-slate-950/95 px-4 py-4 text-sm text-sky-50 shadow-2xl backdrop-blur" role="dialog" aria-labelledby="recovery-title">
           <strong id="recovery-title" className="block">Hay un borrador recuperable</strong>
           <p className="mt-2 text-xs leading-5 text-slate-300">Encontramos una sesion guardada automaticamente en este navegador.</p>
-          <div className="mt-3 flex gap-2"><button type="button" className="rounded-full border border-sky-300/35 bg-sky-400/15 px-3 py-2 text-xs text-sky-50" onClick={() => { setRecoveryPromptVisible(false); void loadProject(AUTO_SAVE_PROJECT_ID); }}>Recuperar</button><button type="button" className="rounded-full border border-white/10 px-3 py-2 text-xs text-slate-300" onClick={() => setRecoveryPromptVisible(false)}>Ahora no</button></div>
+          <div className="mt-3 flex gap-2"><button type="button" className="rounded-full border border-sky-300/35 bg-sky-400/15 px-3 py-2 text-xs text-sky-50" onClick={() => { setRecoveryPromptVisible(false); if (latestDraft) void loadProject(latestDraft.id); }}>Recuperar</button><button type="button" className="rounded-full border border-white/10 px-3 py-2 text-xs text-slate-300" onClick={() => setRecoveryPromptVisible(false)}>Ahora no</button></div>
         </div>
       ) : null}
       {toast ? (

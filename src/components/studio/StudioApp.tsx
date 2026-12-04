@@ -12,6 +12,7 @@ import {
 } from '../../core/compositor/stream-compositor';
 import { RecorderPipeline, extensionForMime, pickMimeType } from '../../core/recorder/recorder-pipeline';
 import { studioStorage, type RecordingMeta } from '../../core/storage/studio-storage';
+import { describeStorageError, mediaStore, type AssetWriter, type StorageEstimateInfo } from '../../core/storage/media-store';
 import type { EditorAsset } from '../../features/editor/types';
 
 type RecorderState = 'inactive' | 'recording' | 'paused';
@@ -127,7 +128,11 @@ function formatBytes(bytes: number) {
     return `${(bytes / 1024).toFixed(0)} KB`;
   }
 
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 function detectMediaDuration(blob: Blob) {
@@ -150,6 +155,31 @@ function detectMediaDuration(blob: Blob) {
   });
 }
 
+function StorageMeter({ info, onRequestPersistence }: { info: StorageEstimateInfo; onRequestPersistence: () => void }) {
+  const ratio = Math.min(1, info.usageBytes / info.quotaBytes);
+  const tone = ratio > 0.9 ? 'bg-orange-400' : ratio > 0.7 ? 'bg-amber-300' : 'bg-emerald-400';
+
+  return (
+    <div className="mb-4 rounded-2xl border border-white/8 bg-slate-950/35 px-4 py-3 text-xs text-slate-400">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span>
+          Almacenamiento local: <strong className="text-slate-200">{formatBytes(info.usageBytes)}</strong> de {formatBytes(info.quotaBytes)} disponibles
+        </span>
+        {info.persisted ? (
+          <span className="text-emerald-300">Persistente</span>
+        ) : (
+          <button type="button" className="rounded-full border border-white/10 px-3 py-1 text-slate-200" onClick={onRequestPersistence}>
+            Evitar que el navegador lo borre
+          </button>
+        )}
+      </div>
+      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/8" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(ratio * 100)} aria-label="Uso de almacenamiento local">
+        <div className={`h-full ${tone}`} style={{ width: `${Math.max(1, ratio * 100)}%` }} />
+      </div>
+    </div>
+  );
+}
+
 export default function StudioApp() {
   const previewContainerRef = useRef<HTMLDivElement | null>(null);
   const captureRef = useRef<CaptureManager | null>(null);
@@ -160,6 +190,8 @@ export default function StudioApp() {
   const latestUrlRef = useRef<string | null>(null);
   const recordingStateRef = useRef<RecorderState>('inactive');
   const stoppingRef = useRef(false);
+  const activeRecordingRef = useRef<{ id: string; name: string; mimeType: string; format: StudioFormat; writer: AssetWriter | null } | null>(null);
+  const lastCheckpointRef = useRef(0);
   const hotkeyHandlersRef = useRef({
     startRecording: async () => {},
     stopRecording: async () => {},
@@ -196,6 +228,7 @@ export default function StudioApp() {
   const [deviceAccess, setDeviceAccess] = useState<DeviceAccessState>({ camera: 'unsupported', microphone: 'unsupported' });
   const [probingDevices, setProbingDevices] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [storageInfo, setStorageInfo] = useState<StorageEstimateInfo | null>(null);
 
   const activePositionLabel = useMemo(
     () => POSITION_PRESETS.find((entry) => entry.value === activePosition)?.label ?? 'Inferior derecha',
@@ -240,8 +273,19 @@ export default function StudioApp() {
     navigator.mediaDevices?.addEventListener?.('devicechange', onDeviceChange);
 
     void refreshDevices();
-    void refreshRecordings();
     void refreshDeviceAccess();
+    void (async () => {
+      try {
+        const recovered = await studioStorage.recoverInterruptedRecordings();
+        if (recovered.length > 0) {
+          addToast(`Se recupero ${recovered.length === 1 ? 'una grabacion interrumpida' : `${recovered.length} grabaciones interrumpidas`}.`, 'success');
+        }
+        await studioStorage.collectGarbage();
+      } catch {
+        // Recovery is best-effort.
+      }
+      await refreshRecordings();
+    })();
 
     return () => {
       navigator.mediaDevices?.removeEventListener?.('devicechange', onDeviceChange);
@@ -322,6 +366,13 @@ export default function StudioApp() {
     const timer = window.setInterval(() => {
       const elapsedMs = recorderRef.current?.getElapsedMs() ?? 0;
       setSecondsRecorded(Math.floor(elapsedMs / 1000));
+
+      // Persist progress so a crash can be recovered with a correct duration.
+      const writer = activeRecordingRef.current?.writer;
+      if (writer && performance.now() - lastCheckpointRef.current > 5000) {
+        lastCheckpointRef.current = performance.now();
+        void writer.checkpoint(Math.round(elapsedMs)).catch(() => undefined);
+      }
     }, 250);
 
     return () => {
@@ -486,6 +537,8 @@ export default function StudioApp() {
     } catch {
       addToast('No fue posible leer la biblioteca local.', 'error');
     }
+
+    setStorageInfo(await mediaStore.estimate().catch(() => null));
   }
 
   function addToast(message: string, tone: Toast['tone']) {
@@ -625,12 +678,33 @@ export default function StudioApp() {
       addToast('Audio de sistema no disponible en esta fuente. Se grabara el microfono si esta activo.', 'info');
     }
 
+    const mimeType = pickMimeType() || 'video/webm';
+    const recordingId = `rec-${Date.now()}`;
+    const recordingName = createDownloadName(mimeType);
+    let writer: AssetWriter | null = null;
+
+    try {
+      void mediaStore.requestPersistence();
+      // Stream chunks straight to disk: bounded memory and crash recovery.
+      writer = await mediaStore.createWriter({
+        name: recordingName,
+        mimeType,
+        extra: { kind: 'recording', recordingId, format },
+      });
+    } catch (error) {
+      addToast(`Grabando en memoria: no se pudo preparar el almacenamiento local (${describeStorageError(error)}).`, 'info');
+    }
+
     try {
       await mixer.resume();
+      activeRecordingRef.current = { id: recordingId, name: recordingName, mimeType, format, writer };
+      lastCheckpointRef.current = performance.now();
+      const activeWriter = writer;
       recorder.start(compositor.getStream(30), mixer.getMixedTrack(), {
         videoBitsPerSecond: VIDEO_BITRATE_BY_FORMAT[format],
         audioBitsPerSecond: 128_000,
         timesliceMs: 1000,
+        onChunk: activeWriter ? (chunk) => activeWriter.write(chunk) : undefined,
         onError: (error) => {
           addToast(`Error del grabador: ${error.message}. Guardando lo grabado...`, 'error');
           void hotkeyHandlersRef.current.stopRecording();
@@ -640,6 +714,8 @@ export default function StudioApp() {
       setRecordingState('recording');
       addToast('Grabacion iniciada.', 'success');
     } catch {
+      activeRecordingRef.current = null;
+      await writer?.abort().catch(() => undefined);
       addToast('No fue posible iniciar la grabacion.', 'error');
     }
   }
@@ -654,20 +730,47 @@ export default function StudioApp() {
       return;
     }
 
+    const active = activeRecordingRef.current;
+    if (!active) {
+      return;
+    }
+
     stoppingRef.current = true;
+    activeRecordingRef.current = null;
     let result: Awaited<ReturnType<RecorderPipeline['stop']>> = null;
     try {
       result = await recorder.stop();
     } catch (error) {
-      addToast(error instanceof Error ? error.message : 'La grabacion fallo al detenerse.', 'error');
+      addToast(`La grabacion tuvo un problema al guardarse: ${describeStorageError(error)}`, 'error');
     } finally {
       stoppingRef.current = false;
       setRecordingState('inactive');
     }
 
-    const blob = result?.blob;
-    if (!result || !blob) {
+    let durationMs = result?.durationMs ?? Math.round(recorder.getElapsedMs());
+    let blob: Blob | null = null;
+    let assetId: string | null = null;
+
+    try {
+      if (active.writer) {
+        const asset = await active.writer.finish({ durationMs });
+        assetId = asset.id;
+        blob = await mediaStore.getFile(asset.id);
+      } else if (result?.blob) {
+        blob = result.blob;
+        assetId = (await mediaStore.putBlob(blob, { name: active.name, durationMs, extra: { kind: 'recording', recordingId: active.id, format: active.format } })).id;
+      }
+    } catch (error) {
+      addToast(`No fue posible cerrar el archivo local: ${describeStorageError(error)}. Se intentara recuperar al recargar.`, 'error');
+      blob ??= result?.blob ?? null;
+    }
+
+    if (!blob) {
       return;
+    }
+
+    if (durationMs <= 0) {
+      durationMs = Math.round((await detectMediaDuration(blob)) * 1000);
     }
 
     if (latestUrlRef.current) {
@@ -677,30 +780,28 @@ export default function StudioApp() {
     const url = URL.createObjectURL(blob);
     latestUrlRef.current = url;
     setLatestRecordingUrl(url);
-    setLatestRecordingMime(blob.type || 'video/webm');
-
-    const recordingId = `rec-${Date.now()}`;
-    const recordingName = createDownloadName(blob.type);
-    const durationMs = result.durationMs > 0 ? result.durationMs : Math.round((await detectMediaDuration(blob)) * 1000);
+    setLatestRecordingMime(blob.type || active.mimeType);
     setSecondsRecorded(Math.floor(durationMs / 1000));
 
-    try {
-      await studioStorage.saveRecording({
-        id: recordingId,
-        name: recordingName,
-        createdAt: new Date().toISOString(),
-        durationMs,
-        mimeType: blob.type || 'video/webm',
-        sizeBytes: blob.size,
-        format,
-        blob,
-      });
-      await refreshRecordings();
-    } catch {
-      addToast('No fue posible guardar la grabacion en la biblioteca local.', 'error');
+    if (assetId) {
+      try {
+        await studioStorage.saveRecording({
+          id: active.id,
+          name: active.name,
+          createdAt: new Date().toISOString(),
+          durationMs,
+          mimeType: blob.type || active.mimeType,
+          sizeBytes: blob.size,
+          format: active.format,
+          assetId,
+        });
+        await refreshRecordings();
+      } catch (error) {
+        addToast(`No fue posible guardar la grabacion en la biblioteca local: ${describeStorageError(error)}`, 'error');
+      }
     }
 
-    setEditorAsset({ blob, name: recordingName, format, durationSeconds: durationMs / 1000 });
+    setEditorAsset({ blob, assetId: assetId ?? undefined, name: active.name, format: active.format, durationSeconds: durationMs / 1000 });
     setEditorSessionKey((current) => current + 1);
     addToast('Grabacion lista. Puedes revisarla o abrirla en el editor.', 'success');
   }
@@ -724,6 +825,7 @@ export default function StudioApp() {
       setLatestRecordingMime(recording.mimeType);
       setEditorAsset({
         blob: recording.blob,
+        assetId: recording.assetId,
         name: recording.name,
         format: recording.format ?? '16:9',
         durationSeconds: recording.durationMs / 1000,
@@ -755,6 +857,7 @@ export default function StudioApp() {
     try {
       await studioStorage.clearAll();
       setRecordings([]);
+      setStorageInfo(await mediaStore.estimate().catch(() => null));
       addToast('Biblioteca local borrada por completo.', 'success');
     } catch {
       addToast('No fue posible borrar los datos locales.', 'error');
@@ -1373,6 +1476,13 @@ export default function StudioApp() {
                 {recordings.length} guardadas
               </span>
             </div>
+            {storageInfo && storageInfo.quotaBytes > 0 ? (
+              <StorageMeter info={storageInfo} onRequestPersistence={async () => {
+                const granted = await mediaStore.requestPersistence();
+                addToast(granted ? 'El navegador conservara tus datos locales.' : 'El navegador no concedio almacenamiento persistente.', granted ? 'success' : 'info');
+                setStorageInfo(await mediaStore.estimate().catch(() => null));
+              }} />
+            ) : null}
 
             {recordings.length === 0 ? (
               <div className="rounded-[24px] border border-dashed border-white/12 bg-slate-950/20 px-4 py-8 text-sm text-slate-400">

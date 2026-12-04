@@ -2,6 +2,7 @@ import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { studioStorage, type ProjectRecord } from '../../core/storage/studio-storage';
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
 import { EDITOR_TRACKS } from './tracks';
+import { draftIdFor, isDraftProject } from './project-drafts';
 import type { EditorClip, EditorTrackDefinition } from './types';
 
 interface UseEditorProjectStorageOptions {
@@ -32,6 +33,8 @@ interface UseEditorProjectStorageOptions {
   revokeClipResources: (clips: EditorClip[], remaining?: EditorClip[]) => void;
   skipHistoryRef: RefObject<boolean>;
   refreshProjects: () => Promise<void>;
+  /** Copies media of clips without `assetId` into the local media store. */
+  ensureClipAssets: (clips: EditorClip[]) => Promise<EditorClip[]>;
   notify: (message: string) => void;
 }
 
@@ -63,6 +66,7 @@ export function useEditorProjectStorage({
   revokeClipResources,
   skipHistoryRef,
   refreshProjects,
+  ensureClipAssets,
   notify,
 }: UseEditorProjectStorageOptions) {
   async function saveProject() {
@@ -78,17 +82,18 @@ export function useEditorProjectStorage({
 
     const projectId = currentProjectId ?? `project-${Date.now()}`;
     const existingProject = currentProjectId ? projects.find((project) => project.id === currentProjectId) : null;
-    const record = createRecord(projectId, name, existingProject?.createdAt);
 
     try {
       setSavingProject(true);
       setProjectName(name);
-      await studioStorage.saveProject(record, clips.filter((clip) => clip.blob).map((clip) => ({
-        projectId,
-        clipId: clip.id,
-        blob: clip.blob as Blob,
-        name: clip.name,
-      })));
+      const persistedClips = await ensureClipAssets(clips);
+      const record = { ...createRecord(projectId, name, existingProject?.createdAt), clips: persistedClips.map(({ url: _url, blob: _blob, ...clip }) => clip) };
+      await studioStorage.saveProject(record);
+      // The saved project now owns the state: drop the autosave draft(s) for this session.
+      await studioStorage.deleteProject(draftIdFor(currentProjectId)).catch(() => undefined);
+      if (!currentProjectId) {
+        await studioStorage.deleteProject(draftIdFor(projectId)).catch(() => undefined);
+      }
       setCurrentProjectId(projectId);
       await refreshProjects();
       notify(currentProjectId ? 'Proyecto actualizado localmente.' : 'Proyecto guardado localmente.');
@@ -116,16 +121,16 @@ export function useEditorProjectStorage({
         return [];
       });
 
-      const assetsByClipId = new Map(snapshot.assets.map((asset) => [asset.clipId, asset]));
       skipHistoryRef.current = true;
       const nextClips: EditorClip[] = snapshot.project.clips.map((clip) => {
-        const asset = assetsByClipId.get(clip.id);
-        const blob = asset?.blob;
+        const blob = clip.assetId ? snapshot.files.get(clip.assetId) : undefined;
         return { ...clip, blob, url: blob ? URL.createObjectURL(blob) : undefined };
       });
+      const missingMedia = nextClips.filter((clip) => clip.kind !== 'text' && !clip.blob).length;
 
       setProjectFormat(snapshot.project.format ?? '16:9');
-      setCurrentProjectId(snapshot.project.id);
+      // A draft restores into the project it belongs to (or an unsaved session).
+      setCurrentProjectId(isDraftProject(snapshot.project) ? (snapshot.project.draftOf ?? null) : snapshot.project.id);
       setProjectName(snapshot.project.name);
       setTracks(snapshot.project.tracks?.length ? snapshot.project.tracks : [...EDITOR_TRACKS]);
       setTrackVolumes(snapshot.project.trackVolumes ?? {});
@@ -139,7 +144,11 @@ export function useEditorProjectStorage({
       setSelectedClipId(nextClips[0]?.id ?? null);
       clearHistory();
       skipHistoryRef.current = false;
-      notify(`Proyecto "${snapshot.project.name}" cargado.`);
+      notify(
+        missingMedia > 0
+          ? `Proyecto "${snapshot.project.name}" cargado, pero ${missingMedia} clip(s) no tienen su archivo local.`
+          : `Proyecto "${snapshot.project.name}" cargado.`,
+      );
     } catch {
       skipHistoryRef.current = false;
       notify('No fue posible cargar el proyecto.');

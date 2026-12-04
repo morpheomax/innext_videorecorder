@@ -1,22 +1,7 @@
 import type { EditorClip, EditorTrackDefinition } from '../../features/editor/types';
 import type { StudioFormat } from '../compositor/stream-compositor';
-
-const DB_NAME = 'studio-recorder-db';
-const DB_VERSION = 1;
-const RECORDINGS_STORE = 'recordings';
-const PROJECTS_STORE = 'projects';
-const PROJECT_ASSETS_STORE = 'project-assets';
-
-export interface RecordingEntry {
-  id: string;
-  name: string;
-  createdAt: string;
-  durationMs: number;
-  mimeType: string;
-  sizeBytes: number;
-  format?: StudioFormat;
-  blob: Blob;
-}
+import { getMeta, openDatabase, requestToPromise, setMeta, STORES, transactionDone } from './db';
+import { mediaStore, type AssetRecord } from './media-store';
 
 export interface RecordingMeta {
   id: string;
@@ -26,13 +11,12 @@ export interface RecordingMeta {
   mimeType: string;
   sizeBytes: number;
   format?: StudioFormat;
+  /** Media file in the media store. */
+  assetId: string;
 }
 
-export interface ProjectAssetRecord {
-  projectId: string;
-  clipId: string;
+export interface RecordingEntry extends RecordingMeta {
   blob: Blob;
-  name: string;
 }
 
 export interface ProjectRecord {
@@ -50,164 +34,284 @@ export interface ProjectRecord {
   lockedTrackIds?: string[];
   snapEnabled?: boolean;
   collapsedTrackIds?: string[];
+  /** Set on autosave drafts: the saved project this draft belongs to (if any). */
+  draftOf?: string | null;
   clips: Array<Omit<EditorClip, 'url' | 'blob'>>;
 }
 
-function requestToPromise<T>(request: IDBRequest<T>) {
-  return new Promise<T>((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('IndexedDB request failed.'));
-  });
+export interface ProjectSnapshot {
+  project: ProjectRecord;
+  /** Disk-backed media by asset id. Missing assets are absent from the map. */
+  files: Map<string, Blob>;
 }
 
-function transactionDone(transaction: IDBTransaction) {
-  return new Promise<void>((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error ?? new Error('IndexedDB transaction failed.'));
-    transaction.onabort = () => reject(transaction.error ?? new Error('IndexedDB transaction aborted.'));
-  });
+/** v1 recording rows stored the media inline. */
+type LegacyRecordingRow = Omit<RecordingMeta, 'assetId'> & { assetId?: string; blob?: Blob };
+type LegacyProjectAssetRow = { projectId: string; clipId: string; blob: Blob; name: string };
+
+const MIGRATION_KEY = 'migrated-v1-blobs';
+/** Unreferenced assets younger than this are kept (e.g. imported in an unsaved session). */
+const ORPHAN_GRACE_MS = 24 * 60 * 60 * 1000;
+
+function projectAssetIds(project: Pick<ProjectRecord, 'clips'>) {
+  return new Set(project.clips.map((clip) => clip.assetId).filter((id): id is string => Boolean(id)));
 }
 
 class StudioStorage {
-  private dbPromise: Promise<IDBDatabase> | null = null;
+  private ready: Promise<void> | null = null;
 
-  private open() {
-    if (this.dbPromise) {
-      return this.dbPromise;
-    }
-
-    this.dbPromise = new Promise((resolve, reject) => {
-      const request = indexedDB.open(DB_NAME, DB_VERSION);
-      request.onupgradeneeded = () => {
-        const db = request.result;
-
-        if (!db.objectStoreNames.contains(RECORDINGS_STORE)) {
-          db.createObjectStore(RECORDINGS_STORE, { keyPath: 'id' });
-        }
-
-        if (!db.objectStoreNames.contains(PROJECTS_STORE)) {
-          db.createObjectStore(PROJECTS_STORE, { keyPath: 'id' });
-        }
-
-        if (!db.objectStoreNames.contains(PROJECT_ASSETS_STORE)) {
-          db.createObjectStore(PROJECT_ASSETS_STORE, { keyPath: ['projectId', 'clipId'] });
-        }
-      };
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error ?? new Error('No fue posible abrir IndexedDB.'));
+  /** Opens the database and runs one-time migrations. */
+  private init() {
+    this.ready ??= this.migrateV1().catch((error) => {
+      console.warn('Migracion de almacenamiento incompleta', error);
     });
-
-    return this.dbPromise;
+    return this.ready;
   }
 
-  async saveRecording(entry: RecordingEntry) {
-    const db = await this.open();
-    const transaction = db.transaction(RECORDINGS_STORE, 'readwrite');
-    transaction.objectStore(RECORDINGS_STORE).put(entry);
+  /** Moves v1 inline blobs (recordings, project clips) into the media store. */
+  private async migrateV1() {
+    if (await getMeta<boolean>(MIGRATION_KEY)) {
+      return;
+    }
+
+    const db = await openDatabase();
+
+    // Recordings: read keys first and migrate one row at a time to bound memory.
+    const recordingKeys = await requestToPromise(
+      db.transaction(STORES.recordings, 'readonly').objectStore(STORES.recordings).getAllKeys(),
+    );
+    for (const key of recordingKeys) {
+      const row = await requestToPromise(
+        db.transaction(STORES.recordings, 'readonly').objectStore(STORES.recordings).get(key) as IDBRequest<LegacyRecordingRow | undefined>,
+      );
+      if (!row?.blob || row.assetId) {
+        continue;
+      }
+
+      const asset = await mediaStore.putBlob(row.blob, { name: row.name, durationMs: row.durationMs, extra: { format: row.format } });
+      const { blob: _blob, ...meta } = row;
+      const transaction = db.transaction(STORES.recordings, 'readwrite');
+      transaction.objectStore(STORES.recordings).put({ ...meta, assetId: asset.id } satisfies RecordingMeta);
+      await transactionDone(transaction);
+    }
+
+    // Project clip blobs: one asset per distinct (project, name, size, type) to undo split duplicates.
+    const legacyKeys = await requestToPromise(
+      db.transaction(STORES.legacyProjectAssets, 'readonly').objectStore(STORES.legacyProjectAssets).getAllKeys(),
+    );
+    const assetByProjectAndClip = new Map<string, string>();
+    const dedupe = new Map<string, string>();
+    for (const key of legacyKeys) {
+      const row = await requestToPromise(
+        db.transaction(STORES.legacyProjectAssets, 'readonly').objectStore(STORES.legacyProjectAssets).get(key) as IDBRequest<LegacyProjectAssetRow | undefined>,
+      );
+      if (!row?.blob) {
+        continue;
+      }
+
+      const signature = `${row.projectId}|${row.name}|${row.blob.size}|${row.blob.type}`;
+      let assetId = dedupe.get(signature);
+      if (!assetId) {
+        assetId = (await mediaStore.putBlob(row.blob, { name: row.name })).id;
+        dedupe.set(signature, assetId);
+      }
+      assetByProjectAndClip.set(`${row.projectId}|${row.clipId}`, assetId);
+    }
+
+    if (assetByProjectAndClip.size > 0) {
+      const projects = await requestToPromise(
+        db.transaction(STORES.projects, 'readonly').objectStore(STORES.projects).getAll() as IDBRequest<ProjectRecord[]>,
+      );
+      const transaction = db.transaction(STORES.projects, 'readwrite');
+      for (const project of projects) {
+        project.clips = project.clips.map((clip) => ({
+          ...clip,
+          assetId: clip.assetId ?? assetByProjectAndClip.get(`${project.id}|${clip.id}`),
+        }));
+        transaction.objectStore(STORES.projects).put(project);
+      }
+      await transactionDone(transaction);
+    }
+
+    const cleanup = db.transaction(STORES.legacyProjectAssets, 'readwrite');
+    cleanup.objectStore(STORES.legacyProjectAssets).clear();
+    await transactionDone(cleanup);
+    await setMeta(MIGRATION_KEY, true);
+  }
+
+  async saveRecording(meta: RecordingMeta) {
+    await this.init();
+    const db = await openDatabase();
+    const transaction = db.transaction(STORES.recordings, 'readwrite');
+    transaction.objectStore(STORES.recordings).put(meta);
     await transactionDone(transaction);
   }
 
   async listRecordings() {
-    const db = await this.open();
-    const transaction = db.transaction(RECORDINGS_STORE, 'readonly');
-    const records = await requestToPromise(transaction.objectStore(RECORDINGS_STORE).getAll() as IDBRequest<RecordingEntry[]>);
-    return records
-      .map<RecordingMeta>((record) => ({
-        id: record.id,
-        name: record.name,
-        createdAt: record.createdAt,
-        durationMs: record.durationMs,
-        mimeType: record.mimeType,
-        sizeBytes: record.sizeBytes,
-        format: record.format,
-      }))
-      .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
+    await this.init();
+    const db = await openDatabase();
+    const transaction = db.transaction(STORES.recordings, 'readonly');
+    const records = await requestToPromise(transaction.objectStore(STORES.recordings).getAll() as IDBRequest<RecordingMeta[]>);
+    return records.sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
   }
 
-  async getRecording(id: string) {
-    const db = await this.open();
-    const transaction = db.transaction(RECORDINGS_STORE, 'readonly');
-    return await requestToPromise(transaction.objectStore(RECORDINGS_STORE).get(id) as IDBRequest<RecordingEntry | undefined>);
+  async getRecording(id: string): Promise<RecordingEntry | null> {
+    await this.init();
+    const db = await openDatabase();
+    const transaction = db.transaction(STORES.recordings, 'readonly');
+    const meta = await requestToPromise(transaction.objectStore(STORES.recordings).get(id) as IDBRequest<RecordingMeta | undefined>);
+    if (!meta) {
+      return null;
+    }
+
+    const blob = await mediaStore.getFile(meta.assetId);
+    return blob ? { ...meta, blob } : null;
   }
 
   async deleteRecording(id: string) {
-    const db = await this.open();
-    const transaction = db.transaction(RECORDINGS_STORE, 'readwrite');
-    transaction.objectStore(RECORDINGS_STORE).delete(id);
+    await this.init();
+    const db = await openDatabase();
+    const read = db.transaction(STORES.recordings, 'readonly');
+    const meta = await requestToPromise(read.objectStore(STORES.recordings).get(id) as IDBRequest<RecordingMeta | undefined>);
+
+    const transaction = db.transaction(STORES.recordings, 'readwrite');
+    transaction.objectStore(STORES.recordings).delete(id);
     await transactionDone(transaction);
+
+    if (meta?.assetId) {
+      await this.deleteAssetsIfUnreferenced([meta.assetId]);
+    }
   }
 
-  async saveProject(record: ProjectRecord, assets: ProjectAssetRecord[]) {
-    const db = await this.open();
-    const transaction = db.transaction([PROJECTS_STORE, PROJECT_ASSETS_STORE], 'readwrite');
-    const projectsStore = transaction.objectStore(PROJECTS_STORE);
-    const assetsStore = transaction.objectStore(PROJECT_ASSETS_STORE);
-
-    projectsStore.put(record);
-
-    const existingAssets = await requestToPromise(
-      assetsStore.getAll() as IDBRequest<ProjectAssetRecord[]>,
-    );
-    existingAssets
-      .filter((asset) => asset.projectId === record.id)
-      .forEach((asset) => assetsStore.delete([asset.projectId, asset.clipId]));
-
-    assets.forEach((asset) => {
-      assetsStore.put(asset);
-    });
-
+  /** Saves the project document. Media must already be in the media store (clips carry `assetId`). */
+  async saveProject(record: ProjectRecord) {
+    await this.init();
+    const db = await openDatabase();
+    const transaction = db.transaction(STORES.projects, 'readwrite');
+    transaction.objectStore(STORES.projects).put(record);
     await transactionDone(transaction);
   }
 
   async listProjects() {
-    const db = await this.open();
-    const transaction = db.transaction(PROJECTS_STORE, 'readonly');
-    const projects = await requestToPromise(transaction.objectStore(PROJECTS_STORE).getAll() as IDBRequest<ProjectRecord[]>);
+    await this.init();
+    const db = await openDatabase();
+    const transaction = db.transaction(STORES.projects, 'readonly');
+    const projects = await requestToPromise(transaction.objectStore(STORES.projects).getAll() as IDBRequest<ProjectRecord[]>);
     return projects.sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt));
   }
 
-  async getProject(id: string) {
-    const db = await this.open();
-    const transaction = db.transaction([PROJECTS_STORE, PROJECT_ASSETS_STORE], 'readonly');
-    const project = await requestToPromise(
-      transaction.objectStore(PROJECTS_STORE).get(id) as IDBRequest<ProjectRecord | undefined>,
-    );
-    const assets = await requestToPromise(
-      transaction.objectStore(PROJECT_ASSETS_STORE).getAll() as IDBRequest<ProjectAssetRecord[]>,
-    );
-
+  async getProject(id: string): Promise<ProjectSnapshot | null> {
+    await this.init();
+    const db = await openDatabase();
+    const transaction = db.transaction(STORES.projects, 'readonly');
+    const project = await requestToPromise(transaction.objectStore(STORES.projects).get(id) as IDBRequest<ProjectRecord | undefined>);
     if (!project) {
       return null;
     }
 
-    return {
-      project,
-      assets: assets.filter((asset) => asset.projectId === id),
-    };
+    const files = new Map<string, Blob>();
+    for (const assetId of projectAssetIds(project)) {
+      const blob = await mediaStore.getFile(assetId);
+      if (blob) {
+        files.set(assetId, blob);
+      }
+    }
+
+    return { project, files };
   }
 
   async deleteProject(id: string) {
-    const db = await this.open();
-    const transaction = db.transaction([PROJECTS_STORE, PROJECT_ASSETS_STORE], 'readwrite');
-    transaction.objectStore(PROJECTS_STORE).delete(id);
+    await this.init();
+    const db = await openDatabase();
+    const read = db.transaction(STORES.projects, 'readonly');
+    const project = await requestToPromise(read.objectStore(STORES.projects).get(id) as IDBRequest<ProjectRecord | undefined>);
 
-    const assets = await requestToPromise(
-      transaction.objectStore(PROJECT_ASSETS_STORE).getAll() as IDBRequest<ProjectAssetRecord[]>,
-    );
-    assets
-      .filter((asset) => asset.projectId === id)
-      .forEach((asset) => transaction.objectStore(PROJECT_ASSETS_STORE).delete([asset.projectId, asset.clipId]));
-
+    const transaction = db.transaction(STORES.projects, 'readwrite');
+    transaction.objectStore(STORES.projects).delete(id);
     await transactionDone(transaction);
+
+    if (project) {
+      await this.deleteAssetsIfUnreferenced([...projectAssetIds(project)]);
+    }
+  }
+
+  private async collectReferencedAssetIds() {
+    const [recordings, projects] = await Promise.all([this.listRecordings(), this.listProjects()]);
+    const referenced = new Set<string>(recordings.map((recording) => recording.assetId));
+    projects.forEach((project) => projectAssetIds(project).forEach((assetId) => referenced.add(assetId)));
+    return referenced;
+  }
+
+  private async deleteAssetsIfUnreferenced(assetIds: string[]) {
+    const referenced = await this.collectReferencedAssetIds();
+    for (const assetId of assetIds) {
+      if (!referenced.has(assetId)) {
+        await mediaStore.deleteAsset(assetId);
+      }
+    }
+  }
+
+  /** Removes ready assets that no recording or project uses and are older than the grace period. */
+  async collectGarbage() {
+    await this.init();
+    const referenced = await this.collectReferencedAssetIds();
+    const assets = await mediaStore.listAssets();
+    const now = Date.now();
+    let removed = 0;
+
+    for (const asset of assets) {
+      if (asset.status !== 'ready' || referenced.has(asset.id)) {
+        continue;
+      }
+      if (now - Date.parse(asset.createdAt) < ORPHAN_GRACE_MS) {
+        continue;
+      }
+      await mediaStore.deleteAsset(asset.id);
+      removed += 1;
+    }
+
+    return removed;
+  }
+
+  /**
+   * Finalizes recordings interrupted by a crash or closed tab and lists them in the library.
+   */
+  async recoverInterruptedRecordings(): Promise<RecordingMeta[]> {
+    await this.init();
+    const assets: AssetRecord[] = await mediaStore.recoverInterruptedAssets();
+    const recovered: RecordingMeta[] = [];
+
+    for (const asset of assets) {
+      if (asset.extra?.kind !== 'recording') {
+        continue;
+      }
+
+      const meta: RecordingMeta = {
+        id: typeof asset.extra.recordingId === 'string' ? asset.extra.recordingId : `rec-${Date.now()}`,
+        name: asset.name,
+        createdAt: asset.createdAt,
+        durationMs: asset.durationMs,
+        mimeType: asset.mimeType,
+        sizeBytes: asset.sizeBytes,
+        format: asset.extra.format as StudioFormat | undefined,
+        assetId: asset.id,
+      };
+      await this.saveRecording(meta);
+      recovered.push(meta);
+    }
+
+    return recovered;
   }
 
   async clearAll() {
-    const db = await this.open();
-    const transaction = db.transaction([RECORDINGS_STORE, PROJECTS_STORE, PROJECT_ASSETS_STORE], 'readwrite');
-    transaction.objectStore(RECORDINGS_STORE).clear();
-    transaction.objectStore(PROJECTS_STORE).clear();
-    transaction.objectStore(PROJECT_ASSETS_STORE).clear();
+    await this.init();
+    const db = await openDatabase();
+    const transaction = db.transaction([STORES.recordings, STORES.projects, STORES.legacyProjectAssets], 'readwrite');
+    transaction.objectStore(STORES.recordings).clear();
+    transaction.objectStore(STORES.projects).clear();
+    transaction.objectStore(STORES.legacyProjectAssets).clear();
     await transactionDone(transaction);
+    await mediaStore.clearAll();
   }
 }
 

@@ -17,6 +17,8 @@ export interface EditorClip {
   muted: boolean;
   url?: string;
   blob?: Blob;
+  /** Media file in the local media store; shared by clips cut from the same source. */
+  assetId?: string;
   text?: string;
   fontSize?: number;
   color?: string;
@@ -34,6 +36,8 @@ export interface EditorClip {
 
 export interface EditorAsset {
   blob: Blob;
+  /** Present when the media is already in the local media store. */
+  assetId?: string;
   name: string;
   format: StudioFormat;
   durationSeconds?: number;
