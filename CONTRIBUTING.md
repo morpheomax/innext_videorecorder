@@ -34,7 +34,9 @@ npm run dev
 Run checks before opening a PR:
 
 ```bash
+npm run lint
 npm run check
+npm test
 npm run build
 ```
 
@@ -43,7 +45,7 @@ npm run build
 1. Fork the repository.
 2. Create a branch from your main branch.
 3. Make the smallest correct change.
-4. Validate with `npm run check` and `npm run build`.
+4. Validate with `npm run lint`, `npm run check`, `npm test` and `npm run build`.
 5. Open a pull request with a clear summary.
 
 ## What Makes A Good Pull Request
@@ -97,7 +99,9 @@ If a future contribution needs network access, it should be:
 
 Please verify:
 
+- `npm run lint` passes
 - `npm run check` passes
+- `npm test` passes
 - `npm run build` passes
 - recording flow still works
 - editor still opens correctly

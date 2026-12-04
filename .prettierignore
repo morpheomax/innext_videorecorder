@@ -1,0 +1,6 @@
+dist
+.astro
+legacy
+backups
+node_modules
+package-lock.json

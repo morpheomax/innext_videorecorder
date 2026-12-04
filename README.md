@@ -39,7 +39,7 @@ Studio Recorder aims to be a lightweight open source alternative for:
 - 16:9, 9:16 and 1:1 formats
 - Local WebM recording
 - Local recording library using IndexedDB
-- Multiptrack editor
+- Multitrack editor
 - Import video, audio and images
 - Text overlays
 - Timeline drag and drop
@@ -128,9 +128,10 @@ Studio route:
 
 ## Quality Checks
 
-Run type and diagnostics checks:
+Run lint and type/diagnostics checks:
 
 ```bash
+npm run lint
 npm run check
 ```
 
@@ -151,6 +152,14 @@ The static output is generated in:
 ```text
 dist/
 ```
+
+Set `PUBLIC_SITE_URL` at build time so canonical URLs, Open Graph tags and the sitemap point to your real domain (defaults to `https://studio-recorder.example.com`):
+
+```bash
+PUBLIC_SITE_URL=https://your-domain.com npm run build
+```
+
+CI (`.github/workflows/ci.yml`) runs lint, check, tests and build on every pull request. The project uses **npm** only.
 
 ## Project Structure
 
@@ -232,7 +241,7 @@ Suggested workflow:
 1. Fork the repository.
 2. Create a feature branch.
 3. Run `npm install`.
-4. Run `npm run check`.
+4. Run `npm run lint`, `npm run check` and `npm test`.
 5. Run `npm run build`.
 6. Open a pull request with a clear description.
 
