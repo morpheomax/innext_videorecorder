@@ -1,0 +1,15 @@
+---
+import SiteLayout from '../layouts/SiteLayout.astro';
+---
+
+<SiteLayout title="Pagina no encontrada | Studio Recorder" description="La pagina que buscas no existe.">
+  <main class="shell flex min-h-[70vh] flex-col items-center justify-center py-16 text-center">
+    <p class="text-sm uppercase tracking-[0.3em] text-emerald-300">Error 404</p>
+    <h1 class="mt-4 text-4xl font-semibold text-white">Esta pagina no existe</h1>
+    <p class="mt-3 text-slate-400">Puede que el enlace este mal escrito o que la pagina se haya movido.</p>
+    <div class="mt-8 flex gap-3">
+      <a href="/" class="ui-btn">Ir al inicio</a>
+      <a href="/studio/" class="ui-btn ui-btn-primary">Abrir el estudio</a>
+    </div>
+  </main>
+</SiteLayout>

@@ -1,0 +1,70 @@
+# Studio Recorder - configuracion para Apache (cPanel)
+# Sube este archivo junto con el resto del sitio a public_html (o a la carpeta del subdominio).
+
+Options -Indexes
+DirectoryIndex index.html
+
+# ---------------------------------------------------------------------------
+# HTTPS obligatorio: sin HTTPS el navegador bloquea camara, microfono,
+# captura de pantalla y el almacenamiento local (OPFS).
+# ---------------------------------------------------------------------------
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !=https
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+</IfModule>
+
+ErrorDocument 404 /404.html
+
+# ---------------------------------------------------------------------------
+# Tipos MIME: los workers deben servirse como JavaScript y el wasm como
+# application/wasm, o el navegador se niega a cargarlos.
+# ---------------------------------------------------------------------------
+<IfModule mod_mime.c>
+  AddType text/javascript .js .mjs
+  AddType application/wasm .wasm
+  AddType application/manifest+json .webmanifest
+  AddType image/svg+xml .svg
+  AddType application/json .json
+  AddCharset utf-8 .html .css .js .mjs .json .svg .txt .xml
+</IfModule>
+
+# ---------------------------------------------------------------------------
+# Cabeceras de seguridad y permisos
+# ---------------------------------------------------------------------------
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Strict-Transport-Security "max-age=31536000" env=HTTPS
+  # La app usa camara, microfono y captura de pantalla solo en este dominio.
+  Header always set Permissions-Policy "camera=(self), microphone=(self), display-capture=(self), fullscreen=(self), geolocation=(), payment=()"
+
+  # Archivos con hash en el nombre (/_astro/): cache de 1 ano.
+  <If "%{REQUEST_URI} =~ m#^/_astro/#">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </If>
+  # HTML: siempre revalidar para recibir la version nueva al actualizar el sitio.
+  <FilesMatch "\.(html)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>
+
+<IfModule mod_expires.c>
+  ExpiresActive On
+  ExpiresByType image/svg+xml "access plus 7 days"
+  ExpiresByType image/x-icon "access plus 7 days"
+</IfModule>
+
+# ---------------------------------------------------------------------------
+# Compresion (el wasm de ffmpeg pesa ~30 MB sin comprimir)
+# ---------------------------------------------------------------------------
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css text/javascript application/javascript application/json application/wasm image/svg+xml application/xml text/plain
+</IfModule>
+
+# No exponer archivos ocultos (excepto .well-known para certificados SSL).
+<IfModule mod_rewrite.c>
+  RewriteRule "(^|/)\.(?!well-known/)" - [F]
+</IfModule>

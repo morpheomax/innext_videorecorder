@@ -1,11 +1,26 @@
 # Estado de Sesion — Studio Recorder
 
-Fecha: 2026-09-30
+Fecha: 2026-12-04
 
 ## Fase actual
-- Fase 5-7: hardening, accesibilidad, responsive, export y pruebas.
-- Direccion visual: elegante, minimalista y profesional, inspirada en flujos de trabajo de DaVinci Resolve y Filmora sin copiar su identidad.
+- Roadmap por fases 0-5 completado en la rama `improvements/phase-0-1`.
+- Despliegue: sitio estatico en https://video.innext.cl (Apache/cPanel). `npm run build:hosting` genera `hosting/` listo para subir.
 - Grafo de memoria: `docs/PROJECT_MEMORY_GRAPH.md`.
+
+## Entregado en esta ronda (2026-12)
+- Fase 0: ESLint, Prettier, Vitest, CI, solo npm.
+- Fase 1: grabacion con reloj en worker (no se congela en segundo plano), escritura en streaming a OPFS con respaldo IndexedDB, recuperacion de grabaciones interrumpidas, WebM con duracion, borradores separados del proyecto guardado, correcciones de historial, insercion y waveforms.
+- Fase 2: pool de medios por archivo, archivos de proyecto `.srproj` (tar con project.json + medios), inspector y paneles laterales como componentes propios.
+- Fase 3: motor de composicion compartido por preview y exportacion (`src/core/engine/composition.ts`) y exportador WebCodecs con mediabunny (`src/core/engine/exporter.ts`): MP4/WebM, 720p-4K, 24/30/60 fps, mas rapido que tiempo real. Respaldo en tiempo real con MediaRecorder + ffmpeg.wasm (carga diferida).
+- Fase 4: keyframes con curvas, transiciones (incluida disolvencia cruzada), color y looks, velocidad 0.25x-4x, texto enriquecido con plantillas, subtitulos SRT/VTT.
+- Fase 5: `.htaccess` para Apache, pagina 404, pruebas e2e con Playwright (`npm run test:e2e`), README y ayuda actualizados, aviso en pantallas angostas.
+
+## Pendiente conocido
+- Undo/redo cubre clips, no pistas ni ajustes del proyecto.
+- El playhead sigue en estado de React (re-render por frame durante la reproduccion).
+- Timeline y logica de arrastre siguen dentro de `StudioEditor.tsx`.
+- Chroma key, mascaras, LUT y editor de curvas no implementados.
+- Los medios del pool que no se usan en la timeline no se guardan con el proyecto.
 
 ## Estado funcional
 - Sitio publico Astro en `/` con entrada a `/studio`.

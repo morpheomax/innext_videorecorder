@@ -17,3 +17,8 @@ pnpm-debug.log*
 .cursor/
 
 .agents/
+
+# Upload-ready build (npm run build:hosting)
+hosting/
+test-results/
+playwright-report/

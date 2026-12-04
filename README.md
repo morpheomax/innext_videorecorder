@@ -27,41 +27,32 @@ Studio Recorder aims to be a lightweight open source alternative for:
 
 ## Current Features
 
-- Screen capture
-- Camera capture
-- Microphone capture
-- Optional system or tab audio when supported by the browser
-- Real-time Canvas preview
-- Camera PiP with quick positions
-- Camera shapes: circle, square and vertical
-- Camera size controls including full-camera mode
-- Smooth camera transitions for size changes
+**Studio (recording)**
+
+- Screen, camera and microphone capture, with system or tab audio where the browser supports it
+- Real-time canvas composition: camera picture-in-picture (shapes, sizes, positions, smooth transitions)
 - 16:9, 9:16 and 1:1 formats
-- Local WebM recording
-- Local recording library using IndexedDB
-- Multitrack editor
-- Import video, audio and images
-- Text overlays
-- Timeline drag and drop
-- Track reordering
-- Clip trim, duplicate, copy/paste and split
-- Clip volume and mute
-- Track volume and pan
-- Undo and redo
-- Multi-clip selection with range selection and grouped movement/duplication
-- Track mute, solo and lock controls
-- Configurable timeline snapping
-- Project save/load in local browser storage
-- Automatic recovery draft saved locally while editing
-- Editor selection and timeline utilities extracted into reusable modules
-- Project state and refresh logic extracted into a reusable editor hook
-- Undo/redo history extracted into a reusable editor hook
-- Playback loop and seek controls extracted into a reusable editor hook
-- Manual project save/load/delete extracted into a reusable editor hook
-- Export WebM
-- Export MP4 using `ffmpeg.wasm`
-- Export quality presets and cancellable local MP4 conversion
-- Automatic recovery prompt for local drafts
+- Recording keeps running in background tabs (worker-driven frame clock)
+- Chunks stream to the origin private file system (OPFS) while recording: bounded memory, and interrupted recordings are recovered on the next visit
+- Seekable WebM output (duration patched), storage quota meter and clear errors when the disk is full
+
+**Editor**
+
+- Multitrack timeline: drag and drop, ripple insert, snapping, trim, split, duplicate, copy/paste, multi-select, undo/redo
+- Track volume, pan, mute, solo, lock and reordering
+- Media pool: each source file listed once, reusable after its clips are deleted
+- Keyframes for position, scale, rotation, opacity and volume with easing curves
+- Transitions: fade, cross-dissolve between touching clips, slides, wipes, zooms and blur
+- Color: brightness, contrast, saturation, temperature, hue, blur, vignette, presets and one-click looks
+- Speed from 0.25x to 4x and reverse playback
+- Rich text: fonts, weight, alignment, stroke, shadow, wrapping, plus title templates
+- Subtitles: type them, or import/export SRT and VTT
+- Projects saved in the browser with autosave drafts, and portable `.srproj` files (project + media) for backup or moving to another computer
+
+**Export**
+
+- WebCodecs engine (Chrome/Edge): frame-accurate, faster than real time, no editor overlays, MP4 (H.264/AAC) or WebM (VP9/Opus) at 720p, 1080p or 4K and 24/30/60 fps
+- Real-time fallback (MediaRecorder + optional `ffmpeg.wasm` MP4 conversion) for browsers without WebCodecs
 
 ## Privacy
 
@@ -91,16 +82,14 @@ See `docs/SECURITY.md` for the current privacy and security notes.
 
 ## Browser Support
 
-Recommended:
-- Chrome desktop
-- Edge desktop
+Recommended: Chrome or Edge desktop (full feature set, WebCodecs export).
 
-Secondary:
-- Firefox desktop, with possible limitations around codecs and system audio
+Reduced mode: Firefox and Safari record and edit; export runs in real time, and recording falls back to IndexedDB storage where OPFS writable streams are missing.
 
-Important notes:
-- system audio capture depends on browser, OS and the source being shared
-- MP4 export is local and heavier than WebM export
+Notes:
+
+- System audio capture depends on browser, OS and the source being shared.
+- Everything requires HTTPS (or `localhost`).
 
 ## Local Development
 
@@ -128,70 +117,75 @@ Studio route:
 
 ## Quality Checks
 
-Run lint and type/diagnostics checks:
-
 ```bash
-npm run lint
-npm run check
+npm run lint        # ESLint
+npm run check       # astro check (types)
+npm test            # unit tests (Vitest)
+npm run test:e2e    # end-to-end tests (Playwright, fake camera/mic/screen)
+npm run build       # production build in dist/
 ```
 
-Run automated tests:
-
-```bash
-npm test
-```
-
-Create a production build:
-
-```bash
-npm run build
-```
-
-The static output is generated in:
-
-```text
-dist/
-```
-
-Set `PUBLIC_SITE_URL` at build time so canonical URLs, Open Graph tags and the sitemap point to your real domain (defaults to `https://studio-recorder.example.com`):
-
-```bash
-PUBLIC_SITE_URL=https://your-domain.com npm run build
-```
+The first time, install the e2e browser with `npx playwright install chromium`.
 
 CI (`.github/workflows/ci.yml`) runs lint, check, tests and build on every pull request. The project uses **npm** only.
+
+## Deploy
+
+The app is a static site: no server code, no database. Any static host with HTTPS works.
+
+```bash
+npm run build:hosting
+```
+
+This builds for `https://video.innext.cl` (override with `PUBLIC_SITE_URL=https://other-domain npm run build:hosting`) and writes:
+
+```text
+hosting/
+  public_html/            contents to upload to the domain's web folder
+  studio-recorder.zip     the same, for cPanel File Manager "Extract"
+  LEEME.txt               step-by-step upload instructions (Spanish)
+```
+
+`public/.htaccess` (copied into the build) configures Apache: forces HTTPS (camera, microphone, screen capture and OPFS need a secure context), serves `.js`/`.mjs` as JavaScript and `.wasm` as `application/wasm`, sets long-term caching for hashed assets, `no-cache` for HTML, gzip, security headers and a `Permissions-Policy` that allows camera, microphone and display capture for the site itself.
+
+On other hosts, replicate those rules: HTTPS, correct MIME types for workers and wasm, and no `Permissions-Policy` that blocks `camera`, `microphone` or `display-capture`.
 
 ## Project Structure
 
 ```text
 src/
   components/
-    editor/
-    studio/
+    editor/        StudioEditor (orchestrator), ClipInspector, ExportDialog, SidebarPanels, top bar
+    studio/        StudioApp (recording studio and library)
+    ui/            shared icons
   core/
-    audio/
-    capture/
-    compositor/
-    export/
-    recorder/
-    storage/
+    audio/         mixer and waveform peaks (worker)
+    capture/       screen, camera and microphone
+    compositor/    live studio canvas
+    engine/        composition (shared by preview and export) and WebCodecs exporter
+    export/        ffmpeg.wasm fallback (lazy loaded)
+    platform/      capability detection
+    recorder/      MediaRecorder pipeline, WebM duration fix
+    storage/       OPFS media store, IndexedDB metadata, .srproj archives
+    timing/        worker frame ticker
   features/
-    editor/
+    editor/        timeline ops, history, playback, project hooks
+      model/       keyframes, subtitles (SRT/VTT), presets
   layouts/
   pages/
-docs/
-legacy/
+public/            static files, .htaccess
+scripts/           build-hosting
+tests/e2e/         Playwright specs
 ```
 
 ## Architecture Notes
 
-- Public pages are rendered with Astro.
-- `/studio` loads the interactive app in React.
-- Media processing remains in the browser.
-- Storage is local through IndexedDB.
-- The preview in the studio is intended to match the final composition.
+- Public pages are rendered with Astro; `/studio` loads the React app.
+- All media processing stays in the browser. Media files live in OPFS (IndexedDB fallback), metadata in IndexedDB.
+- `core/engine/composition.ts` resolves the layers of a frame (keyframes, transitions, effects, text) and draws them. The editor preview and the exporter both use it, so the export matches the preview.
+- The exporter decodes frames at exact media times with mediabunny (WebCodecs), mixes audio offline in 10-second segments and streams the file to OPFS.
 
-See `docs/ARCH.md` for the current architecture overview.
+See `docs/ARCH.md` for the architecture overview.
 
 ## Project Memory
 
@@ -205,22 +199,16 @@ implementation phase:
 
 ## Roadmap
 
-Near-term priorities:
+Done: robust recording, local media store, editor fixes, WebCodecs export, keyframes, transitions, color, speed, subtitles, media pool, `.srproj` projects, Apache deployment.
 
-- Evolve the editor toward an elegant professional NLE experience inspired by DaVinci Resolve and Filmora workflows
-- Split the large editor file into focused components and hooks
-- Improve timeline editing and multi-select workflows
-- Add project auto-save and recovery
-- Add real thumbnails for clips and projects
-- Improve visual resize and rotation handles in preview
-- Improve export quality options and performance messaging
-- Strengthen contributor documentation and project onboarding
+Next:
 
-Detailed next steps live in:
-
-- `docs/NEXT_IMPROVEMENTS.md`
-- `docs/ROADMAP.md`
-- `docs/HANDOFF_2026-05-17.md`
+- Move the timeline state to a single store with undo/redo for tracks and settings (today undo covers clips)
+- Keep the playhead outside React state to avoid re-rendering the editor on every frame
+- Split the remaining timeline code out of `StudioEditor.tsx`
+- Chroma key, masks and LUT import (WebGL compositor)
+- Graph editor for keyframe curves
+- Scenes/layouts in the studio
 
 ## Contributing
 
@@ -284,6 +272,4 @@ This project is licensed under the MIT License.
 
 ## Status
 
-Active early-stage project.
-
-Recording and editing are already functional, but the editor still needs refactoring before scaling into a larger community-driven codebase.
+Functional end to end: record, edit, export and move projects between computers, all inside the browser.

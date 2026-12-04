@@ -25,7 +25,7 @@ import { cleanupStaleExports, exportTimeline as runWebCodecsExport, supportsWebC
 import { getAssetPeaks, waveformKeyFor } from '../../core/audio/waveform-generator';
 import { slicePeaks } from '../../core/audio/waveform-peaks';
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
-import { transcodeWebmToMp4, type ExportQuality } from '../../core/export/mp4-transcoder';
+import type { ExportQuality } from '../../core/export/mp4-transcoder';
 import { RecorderPipeline } from '../../core/recorder/recorder-pipeline';
 import { studioStorage, type ProjectRecord } from '../../core/storage/studio-storage';
 import { describeStorageError, mediaStore } from '../../core/storage/media-store';
@@ -2280,6 +2280,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
           if (exportFormatRef.current === 'mp4') {
             setExportStage('Convirtiendo a MP4 en este navegador...');
             setExportProgress(0.92);
+            // ffmpeg.wasm (~30 MB) only loads in this fallback path.
+            const { transcodeWebmToMp4 } = await import('../../core/export/mp4-transcoder');
             const mp4Blob = await transcodeWebmToMp4(blob, (progress) => {
               setExportProgress(0.92 + progress * 0.08);
             }, exportQuality, exportAbortControllerRef.current?.signal);
@@ -3312,6 +3314,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       onDrop={handleEditorDrop}
     >
       <input ref={fileInputRef} type="file" accept="video/*,audio/*,image/*" multiple className="hidden" onChange={handleImportFiles} />
+      <div role="note" className="fixed inset-x-3 bottom-3 z-[55] rounded-lg border border-amber-300/25 bg-[#1a1710]/95 px-4 py-3 text-xs leading-5 text-amber-100 shadow-xl backdrop-blur md:hidden">
+        El editor esta pensado para pantallas de escritorio. En el telefono puedes revisar y exportar, pero editar es mas comodo con mouse y una pantalla grande.
+      </div>
       <ExportDialog
         open={exportDialogOpen}
         settings={exportSettings}

@@ -4,7 +4,7 @@ import react from '@astrojs/react';
 import sitemap from '@astrojs/sitemap';
 import tailwindcss from '@tailwindcss/vite';
 
-const site = process.env.PUBLIC_SITE_URL || 'https://studio-recorder.example.com';
+const site = process.env.PUBLIC_SITE_URL || 'https://video.innext.cl';
 
 export default defineConfig({
   site,

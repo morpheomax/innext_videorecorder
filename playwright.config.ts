@@ -1,0 +1,40 @@
+import { defineConfig, devices } from '@playwright/test';
+
+/**
+ * End-to-end tests against the production build (`astro preview`).
+ * Chromium uses fake camera, microphone and screen so recording works headless.
+ * First run: `npx playwright install chromium`.
+ */
+export default defineConfig({
+  testDir: 'tests/e2e',
+  timeout: 120_000,
+  fullyParallel: false,
+  retries: process.env.CI ? 1 : 0,
+  reporter: process.env.CI ? 'github' : 'list',
+  use: {
+    baseURL: 'http://127.0.0.1:4329',
+    acceptDownloads: true,
+    viewport: { width: 1440, height: 900 },
+    trace: 'retain-on-failure',
+  },
+  projects: [
+    {
+      name: 'chromium',
+      use: {
+        ...devices['Desktop Chrome'],
+        viewport: { width: 1440, height: 900 },
+        launchOptions: {
+          // Optional: point to an already installed Chromium/Chrome instead of downloading one.
+          executablePath: process.env.PW_CHROMIUM_PATH || undefined,
+          args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--auto-select-desktop-capture-source=Entire screen', '--enable-usermedia-screen-capturing'],
+        },
+      },
+    },
+  ],
+  webServer: {
+    command: 'npm run build && npx astro preview --ignore-lock --host 127.0.0.1 --port 4329',
+    url: 'http://127.0.0.1:4329/studio/',
+    reuseExistingServer: !process.env.CI,
+    timeout: 180_000,
+  },
+});
