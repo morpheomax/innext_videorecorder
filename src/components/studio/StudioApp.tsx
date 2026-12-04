@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AudioMixer } from '../../core/audio/audio-mixer';
 import StudioEditor from '../editor/StudioEditor';
 import { CaptureManager, type DeviceAccessState, type MediaDeviceOption } from '../../core/capture/capture-manager';
@@ -10,7 +10,7 @@ import {
   type StudioFormat,
   StreamCompositor,
 } from '../../core/compositor/stream-compositor';
-import { RecorderPipeline } from '../../core/recorder/recorder-pipeline';
+import { RecorderPipeline, extensionForMime, pickMimeType } from '../../core/recorder/recorder-pipeline';
 import { studioStorage, type RecordingMeta } from '../../core/storage/studio-storage';
 import type { EditorAsset } from '../../features/editor/types';
 
@@ -96,9 +96,18 @@ function CameraSizeIcon({ preset }: { preset: CameraSizePreset }) {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>;
 }
 
-function createDownloadName() {
-  return `studio-recorder-${new Date().toISOString().replace(/[:.]/g, '-')}.webm`;
+function createDownloadName(mimeType = pickMimeType() || 'video/webm') {
+  return `studio-recorder-${new Date().toISOString().replace(/[:.]/g, '-')}.${extensionForMime(mimeType)}`;
 }
+
+const PREVIEW_CANVAS_CLASS = 'h-full w-full rounded-[24px] bg-slate-950 object-contain';
+
+// Bitrate tuned per output size; keeps 1h recordings around 1.5-2.5 GB.
+const VIDEO_BITRATE_BY_FORMAT: Record<StudioFormat, number> = {
+  '16:9': 4_000_000,
+  '9:16': 4_000_000,
+  '1:1': 4_500_000,
+};
 
 function formatSeconds(seconds: number) {
   const hrs = Math.floor(seconds / 3600)
@@ -142,13 +151,21 @@ function detectMediaDuration(blob: Blob) {
 }
 
 export default function StudioApp() {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const previewContainerRef = useRef<HTMLDivElement | null>(null);
   const captureRef = useRef<CaptureManager | null>(null);
   const mixerRef = useRef<AudioMixer | null>(null);
   const compositorRef = useRef<StreamCompositor | null>(null);
   const recorderRef = useRef<RecorderPipeline | null>(null);
   const toastIdRef = useRef(0);
   const latestUrlRef = useRef<string | null>(null);
+  const recordingStateRef = useRef<RecorderState>('inactive');
+  const stoppingRef = useRef(false);
+  const hotkeyHandlersRef = useRef({
+    startRecording: async () => {},
+    stopRecording: async () => {},
+    togglePause: (_notify: boolean) => {},
+    moveCameraTo: (_position: PositionPreset) => {},
+  });
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [cameras, setCameras] = useState<MediaDeviceOption[]>([]);
@@ -185,14 +202,18 @@ export default function StudioApp() {
     [activePosition],
   );
 
-  useEffect(() => {
-    if (!canvasRef.current) {
-      return;
+  // The compositor canvas lives outside React so it survives studio <-> editor switches.
+  const mountPreview = useCallback((node: HTMLDivElement | null) => {
+    previewContainerRef.current = node;
+    if (node) {
+      compositorRef.current?.mount(node, PREVIEW_CANVAS_CLASS);
     }
+  }, []);
 
+  useEffect(() => {
     const capture = new CaptureManager();
     const mixer = new AudioMixer();
-    const compositor = new StreamCompositor(canvasRef.current);
+    const compositor = new StreamCompositor();
     const recorder = new RecorderPipeline();
 
     captureRef.current = capture;
@@ -208,12 +229,22 @@ export default function StudioApp() {
     compositor.setCameraScale(1);
     compositor.setCameraDisplayMode('pip');
     compositor.setCameraBackground('none', cameraBackgroundColor);
+    compositor.getCanvas().setAttribute('aria-label', 'Vista previa de la composicion');
+    if (previewContainerRef.current) {
+      compositor.mount(previewContainerRef.current, PREVIEW_CANVAS_CLASS);
+    }
+
+    const onDeviceChange = () => {
+      void refreshDevices();
+    };
+    navigator.mediaDevices?.addEventListener?.('devicechange', onDeviceChange);
 
     void refreshDevices();
     void refreshRecordings();
     void refreshDeviceAccess();
 
     return () => {
+      navigator.mediaDevices?.removeEventListener?.('devicechange', onDeviceChange);
       capture.stopAll();
       mixer.dispose();
       compositor.dispose();
@@ -224,11 +255,17 @@ export default function StudioApp() {
         latestUrlRef.current = null;
       }
     };
+    // Mount-once: engines are created a single time; later changes flow through the effects below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     const compositor = compositorRef.current;
     if (!compositor) {
+      return;
+    }
+
+    if (recorderRef.current?.state !== 'inactive' && recorderRef.current?.state !== undefined) {
       return;
     }
 
@@ -281,9 +318,11 @@ export default function StudioApp() {
       return;
     }
 
+    // Read the real elapsed time from the recorder; interval drift does not accumulate.
     const timer = window.setInterval(() => {
-      setSecondsRecorded((current) => current + 1);
-    }, 1000);
+      const elapsedMs = recorderRef.current?.getElapsedMs() ?? 0;
+      setSecondsRecorded(Math.floor(elapsedMs / 1000));
+    }, 250);
 
     return () => {
       window.clearInterval(timer);
@@ -291,7 +330,23 @@ export default function StudioApp() {
   }, [recordingState]);
 
   useEffect(() => {
+    recordingStateRef.current = recordingState;
+    if (recordingState === 'inactive') {
+      return;
+    }
+
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [recordingState]);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      const { startRecording, stopRecording, togglePause, moveCameraTo } = hotkeyHandlersRef.current;
+      const recordingState = recordingStateRef.current;
       const target = event.target as HTMLElement | null;
       const isEditable =
         target instanceof HTMLInputElement ||
@@ -308,22 +363,16 @@ export default function StudioApp() {
         }
       }
 
-      if (event.key === 'Tab') {
+      // Only toggle the panel when nothing is focused, so Tab keeps working for keyboard navigation.
+      const nothingFocused = !target || target === document.body || target === document.documentElement;
+      if (event.key === 'Tab' && nothingFocused) {
         event.preventDefault();
         setSidebarOpen((current) => !current);
       }
 
       if (!isEditable && event.code === 'Space' && recordingState !== 'inactive') {
         event.preventDefault();
-        if (recordingState === 'recording') {
-          recorderRef.current?.pause();
-          setRecordingState('paused');
-          addToast('Grabacion en pausa.', 'info');
-        } else if (recordingState === 'paused') {
-          recorderRef.current?.resume();
-          setRecordingState('recording');
-          addToast('Grabacion reanudada.', 'success');
-        }
+        togglePause(true);
       }
 
       if (event.altKey) {
@@ -337,7 +386,7 @@ export default function StudioApp() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [recordingState]);
+  }, []);
 
   async function refreshDevices() {
     try {
@@ -475,6 +524,13 @@ export default function StudioApp() {
         compositor.setScreenStream(null);
         mixer.setSystemStream(null);
         setHasSystemAudio(false);
+
+        if (recordingStateRef.current !== 'inactive') {
+          addToast('Se dejo de compartir la pantalla. Guardando la grabacion...', 'info');
+          void hotkeyHandlersRef.current.stopRecording();
+          return;
+        }
+
         addToast('La captura de pantalla se detuvo.', 'info');
       });
 
@@ -570,7 +626,16 @@ export default function StudioApp() {
     }
 
     try {
-      recorder.start(compositor.getStream(30), mixer.getMixedTrack());
+      await mixer.resume();
+      recorder.start(compositor.getStream(30), mixer.getMixedTrack(), {
+        videoBitsPerSecond: VIDEO_BITRATE_BY_FORMAT[format],
+        audioBitsPerSecond: 128_000,
+        timesliceMs: 1000,
+        onError: (error) => {
+          addToast(`Error del grabador: ${error.message}. Guardando lo grabado...`, 'error');
+          void hotkeyHandlersRef.current.stopRecording();
+        },
+      });
       setSecondsRecorded(0);
       setRecordingState('recording');
       addToast('Grabacion iniciada.', 'success');
@@ -585,10 +650,23 @@ export default function StudioApp() {
       return;
     }
 
-    const blob = await recorder.stop();
-    setRecordingState('inactive');
+    if (stoppingRef.current) {
+      return;
+    }
 
-    if (!blob) {
+    stoppingRef.current = true;
+    let result: Awaited<ReturnType<RecorderPipeline['stop']>> = null;
+    try {
+      result = await recorder.stop();
+    } catch (error) {
+      addToast(error instanceof Error ? error.message : 'La grabacion fallo al detenerse.', 'error');
+    } finally {
+      stoppingRef.current = false;
+      setRecordingState('inactive');
+    }
+
+    const blob = result?.blob;
+    if (!result || !blob) {
       return;
     }
 
@@ -602,9 +680,9 @@ export default function StudioApp() {
     setLatestRecordingMime(blob.type || 'video/webm');
 
     const recordingId = `rec-${Date.now()}`;
-    const recordingName = createDownloadName();
-    const detectedDuration = await detectMediaDuration(blob);
-    const durationMs = detectedDuration > 0 ? Math.round(detectedDuration * 1000) : secondsRecorded * 1000;
+    const recordingName = createDownloadName(blob.type);
+    const durationMs = result.durationMs > 0 ? result.durationMs : Math.round((await detectMediaDuration(blob)) * 1000);
+    setSecondsRecorded(Math.floor(durationMs / 1000));
 
     try {
       await studioStorage.saveRecording({
@@ -682,6 +760,26 @@ export default function StudioApp() {
       addToast('No fue posible borrar los datos locales.', 'error');
     }
   }
+
+  function togglePause(notify: boolean) {
+    const recorder = recorderRef.current;
+    if (!recorder) {
+      return;
+    }
+
+    if (recorder.state === 'recording') {
+      recorder.pause();
+      setRecordingState('paused');
+      if (notify) addToast('Grabacion en pausa.', 'info');
+    } else if (recorder.state === 'paused') {
+      recorder.resume();
+      setRecordingState('recording');
+      if (notify) addToast('Grabacion reanudada.', 'success');
+    }
+  }
+
+  // Window listeners read the latest handlers through this ref (no stale closures).
+  hotkeyHandlersRef.current = { startRecording, stopRecording, togglePause, moveCameraTo };
 
   const recordButtonLabel =
     recordingState === 'inactive' ? 'Grabar' : recordingState === 'recording' ? 'Detener' : 'Detener';
@@ -874,8 +972,10 @@ export default function StudioApp() {
                     key={option.value}
                     type="button"
                     onClick={() => setFormat(option.value)}
+                    disabled={recordingState !== 'inactive'}
+                    title={recordingState !== 'inactive' ? 'No se puede cambiar el formato durante la grabacion' : undefined}
                     className={[
-                      'rounded-2xl border px-3 py-3 text-left text-sm transition',
+                      'rounded-2xl border px-3 py-3 text-left text-sm transition disabled:cursor-not-allowed disabled:opacity-50',
                       format === option.value
                         ? 'border-emerald-300/60 bg-emerald-400/12 text-white'
                         : 'border-white/10 bg-slate-950/35 text-slate-300 hover:border-white/20',
@@ -1058,15 +1158,7 @@ export default function StudioApp() {
                 type="button"
                 className="rounded-full border border-white/10 px-4 py-3 text-sm font-semibold text-slate-200 disabled:opacity-40"
                 disabled={recordingState === 'inactive'}
-                onClick={() => {
-                  if (recordingState === 'recording') {
-                    recorderRef.current?.pause();
-                    setRecordingState('paused');
-                  } else if (recordingState === 'paused') {
-                    recorderRef.current?.resume();
-                    setRecordingState('recording');
-                  }
-                }}
+                onClick={() => togglePause(false)}
               >
                 {recordingState === 'paused' ? 'Reanudar' : 'Pausar'}
               </button>
@@ -1074,7 +1166,7 @@ export default function StudioApp() {
           </div>
 
           <div className="overflow-hidden rounded-[28px] border border-white/8 bg-[#020617] p-3 shadow-[0_25px_120px_rgba(0,0,0,0.45)]">
-            <canvas ref={canvasRef} className="aspect-video w-full rounded-[24px] bg-slate-950 object-contain" />
+            <div ref={mountPreview} className="aspect-video w-full" />
           </div>
 
           <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,1.15fr)_minmax(280px,0.85fr)]">
@@ -1259,7 +1351,7 @@ export default function StudioApp() {
                 <p className="mt-3">Se genero localmente en el navegador. No se envio a ningun servidor.</p>
                 <p className="mt-2 text-slate-400">Formato detectado: {latestRecordingMime}</p>
                 <div className="mt-4 flex flex-wrap gap-3">
-                  <a href={latestRecordingUrl} download={createDownloadName()} className="btn-primary">
+                  <a href={latestRecordingUrl} download={createDownloadName(latestRecordingMime)} className="btn-primary">
                     Descargar de nuevo
                   </a>
                   <button type="button" className="btn-secondary" onClick={() => setView('editor')}>

@@ -1,3 +1,5 @@
+import { FrameTicker } from '../timing/frame-ticker';
+
 export type StudioFormat = '16:9' | '9:16' | '1:1';
 export type CameraShape = 'circle' | 'square' | 'vertical';
 export type PositionPreset =
@@ -31,7 +33,8 @@ export class StreamCompositor {
   private ctx: CanvasRenderingContext2D;
   private screenVideo: HTMLVideoElement;
   private cameraVideo: HTMLVideoElement;
-  private animationFrameId = 0;
+  private ticker: FrameTicker;
+  private removePointerListeners: (() => void) | null = null;
   private format: StudioFormat = '16:9';
   private shape: CameraShape = 'circle';
   private mirrorCamera = true;
@@ -54,7 +57,11 @@ export class StreamCompositor {
   private baseWidth = 1280;
   private baseHeight = 720;
 
-  constructor(canvas: HTMLCanvasElement) {
+  /**
+   * The compositor owns its canvas so that it survives React view changes
+   * (studio <-> editor). Use `mount()` to show it inside a container.
+   */
+  constructor(canvas: HTMLCanvasElement = document.createElement('canvas'), fps = 30) {
     const context = canvas.getContext('2d', { alpha: false });
     if (!context) {
       throw new Error('No fue posible crear el contexto 2D del canvas.');
@@ -72,7 +79,26 @@ export class StreamCompositor {
 
     this.setFormat(this.format);
     this.setupPointerEvents();
-    this.loop();
+    this.ticker = new FrameTicker(() => this.draw(), fps);
+    this.ticker.start();
+  }
+
+  getCanvas() {
+    return this.canvas;
+  }
+
+  /** Appends the compositor canvas to `container` (moving it if already mounted elsewhere). */
+  mount(container: HTMLElement, className?: string) {
+    if (className) {
+      this.canvas.className = className;
+    }
+    if (this.canvas.parentElement !== container) {
+      container.appendChild(this.canvas);
+    }
+  }
+
+  unmount() {
+    this.canvas.remove();
   }
 
   setFormat(format: StudioFormat) {
@@ -152,7 +178,10 @@ export class StreamCompositor {
   }
 
   dispose() {
-    cancelAnimationFrame(this.animationFrameId);
+    this.ticker.stop();
+    this.removePointerListeners?.();
+    this.removePointerListeners = null;
+    this.canvas.remove();
     this.screenVideo.srcObject = null;
     this.cameraVideo.srcObject = null;
   }
@@ -294,13 +323,17 @@ export class StreamCompositor {
   private setupPointerEvents() {
     const getCanvasPoint = (event: MouseEvent | TouchEvent): Point => {
       const rect = this.canvas.getBoundingClientRect();
-      const source = 'touches' in event ? event.touches[0] : event;
-      const scaleX = this.canvas.width / rect.width;
-      const scaleY = this.canvas.height / rect.height;
+      const source = 'touches' in event ? (event.touches[0] ?? event.changedTouches[0]) : event;
+      // The canvas is shown with `object-fit: contain`, so account for letterboxing.
+      const displayScale = Math.min(rect.width / this.canvas.width, rect.height / this.canvas.height) || 1;
+      const contentWidth = this.canvas.width * displayScale;
+      const contentHeight = this.canvas.height * displayScale;
+      const offsetX = (rect.width - contentWidth) / 2;
+      const offsetY = (rect.height - contentHeight) / 2;
 
       return {
-        x: (source.clientX - rect.left) * scaleX,
-        y: (source.clientY - rect.top) * scaleY,
+        x: (source.clientX - rect.left - offsetX) / displayScale,
+        y: (source.clientY - rect.top - offsetY) / displayScale,
       };
     };
 
@@ -366,12 +399,34 @@ export class StreamCompositor {
       this.syncCameraTarget(true);
     };
 
-    this.canvas.addEventListener('mousedown', onPointerDown);
-    this.canvas.addEventListener('touchstart', onPointerDown, { passive: false });
+    const canvas = this.canvas;
+    canvas.addEventListener('mousedown', onPointerDown);
+    canvas.addEventListener('touchstart', onPointerDown, { passive: false });
     window.addEventListener('mousemove', onPointerMove);
     window.addEventListener('touchmove', onPointerMove, { passive: false });
     window.addEventListener('mouseup', onPointerUp);
     window.addEventListener('touchend', onPointerUp);
+
+    this.removePointerListeners = () => {
+      canvas.removeEventListener('mousedown', onPointerDown);
+      canvas.removeEventListener('touchstart', onPointerDown);
+      window.removeEventListener('mousemove', onPointerMove);
+      window.removeEventListener('touchmove', onPointerMove);
+      window.removeEventListener('mouseup', onPointerUp);
+      window.removeEventListener('touchend', onPointerUp);
+    };
+  }
+
+  private traceCameraShape(rect: Rect) {
+    const radius = Math.min(rect.width, rect.height) / 2;
+    this.ctx.beginPath();
+    if (this.shape === 'circle') {
+      this.ctx.arc(rect.x + rect.width / 2, rect.y + rect.height / 2, radius, 0, Math.PI * 2);
+    } else if (this.shape === 'vertical') {
+      this.ctx.roundRect(rect.x, rect.y, rect.width, rect.height, 32);
+    } else {
+      this.ctx.roundRect(rect.x, rect.y, rect.width, rect.height, 24);
+    }
   }
 
   private getClosestPreset(point: Point) {
@@ -446,7 +501,6 @@ export class StreamCompositor {
     }
 
     const isFullCamera = mode === 'full' && rect.width >= this.baseWidth - 1 && rect.height >= this.baseHeight - 1;
-    const radius = Math.min(rect.width, rect.height) / 2;
     const fullModeScale = this.getFullModeScale(mode);
 
     if (isFullCamera && this.cameraBackgroundMode !== 'none') {
@@ -455,24 +509,25 @@ export class StreamCompositor {
       return;
     }
 
+    if (!isFullCamera) {
+      // Shadow must be painted before clipping, otherwise the clip removes it.
+      this.ctx.save();
+      this.ctx.globalAlpha = alpha;
+      this.ctx.shadowColor = 'rgba(15, 23, 42, 0.45)';
+      this.ctx.shadowBlur = 34;
+      this.ctx.shadowOffsetY = 14;
+      this.ctx.fillStyle = '#0f172a';
+      this.traceCameraShape(rect);
+      this.ctx.fill();
+      this.ctx.restore();
+    }
+
     this.ctx.save();
     this.ctx.globalAlpha = alpha;
     if (!isFullCamera) {
-      this.ctx.beginPath();
-
-      if (this.shape === 'circle') {
-        this.ctx.arc(rect.x + rect.width / 2, rect.y + rect.height / 2, radius, 0, Math.PI * 2);
-      } else if (this.shape === 'vertical') {
-        this.ctx.roundRect(rect.x, rect.y, rect.width, rect.height, 32);
-      } else {
-        this.ctx.roundRect(rect.x, rect.y, rect.width, rect.height, 24);
-      }
-
+      this.traceCameraShape(rect);
       this.ctx.clip();
     }
-    this.ctx.shadowColor = 'rgba(15, 23, 42, 0.45)';
-    this.ctx.shadowBlur = 34;
-    this.ctx.shadowOffsetY = 14;
 
     const videoWidth = this.cameraVideo.videoWidth;
     const videoHeight = this.cameraVideo.videoHeight;
@@ -496,14 +551,8 @@ export class StreamCompositor {
       this.ctx.save();
       this.ctx.lineWidth = 6;
       this.ctx.strokeStyle = this.borderColor;
-      this.ctx.beginPath();
-      if (this.shape === 'circle') {
-        this.ctx.arc(rect.x + rect.width / 2, rect.y + rect.height / 2, radius, 0, Math.PI * 2);
-      } else if (this.shape === 'vertical') {
-        this.ctx.roundRect(rect.x, rect.y, rect.width, rect.height, 32);
-      } else {
-        this.ctx.roundRect(rect.x, rect.y, rect.width, rect.height, 24);
-      }
+      this.ctx.globalAlpha = alpha;
+      this.traceCameraShape(rect);
       this.ctx.stroke();
       this.ctx.restore();
     }
@@ -535,6 +584,14 @@ export class StreamCompositor {
     this.ctx.shadowColor = 'rgba(2, 6, 23, 0.42)';
     this.ctx.shadowBlur = 42;
     this.ctx.shadowOffsetY = 18;
+    this.ctx.fillStyle = '#020617';
+    this.ctx.beginPath();
+    this.ctx.roundRect(rect.x, rect.y, rect.width, rect.height, 42);
+    this.ctx.fill();
+    this.ctx.restore();
+
+    this.ctx.save();
+    this.ctx.globalAlpha = alpha;
     this.ctx.beginPath();
     this.ctx.roundRect(rect.x, rect.y, rect.width, rect.height, 42);
     this.ctx.clip();
@@ -609,7 +666,7 @@ export class StreamCompositor {
     this.drawCameraFrame(rect, this.cameraDisplayMode, 1);
   }
 
-  private loop = () => {
+  private draw() {
     this.updateAnimatedCameraRect();
 
     if (this.screenVideo.srcObject && this.screenVideo.readyState >= 2) {
@@ -619,6 +676,5 @@ export class StreamCompositor {
     }
 
     this.drawCamera();
-    this.animationFrameId = requestAnimationFrame(this.loop);
-  };
+  }
 }

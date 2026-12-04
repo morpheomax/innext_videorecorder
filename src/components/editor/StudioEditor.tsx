@@ -2266,7 +2266,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     if (exportRecorderRef.current) {
       const recorder = exportRecorderRef.current;
       exportRecorderRef.current = null;
-      void recorder.stop().then(async (blob) => {
+      void recorder.stop().catch(() => null).then(async (result) => {
+        const blob = result?.blob ?? null;
         if (!blob) {
           exportAbortControllerRef.current = null;
           setExporting(false);

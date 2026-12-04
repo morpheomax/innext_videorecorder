@@ -19,6 +19,13 @@ export class AudioMixer {
     this.systemGainNode.connect(this.destination);
   }
 
+  /** Resume the context; must be awaited from a user gesture before recording. */
+  async resume() {
+    if (this.context.state === 'suspended') {
+      await this.context.resume();
+    }
+  }
+
   private ensureRunning() {
     if (this.context.state === 'suspended') {
       void this.context.resume();
