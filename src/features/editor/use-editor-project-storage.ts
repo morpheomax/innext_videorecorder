@@ -1,5 +1,7 @@
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { studioStorage, type ProjectRecord } from '../../core/storage/studio-storage';
+import { mediaStore } from '../../core/storage/media-store';
+import { ARCHIVE_EXTENSION, buildProjectArchive, parseProjectArchive, type ArchiveAsset } from '../../core/storage/project-archive';
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
 import { EDITOR_TRACKS } from './tracks';
 import { draftIdFor, isDraftProject } from './project-drafts';
@@ -155,6 +157,66 @@ export function useEditorProjectStorage({
     }
   }
 
+  /** Downloads the current timeline and its media as one portable .srproj file. */
+  async function exportProjectFile() {
+    if (clips.length === 0) {
+      notify('No hay clips para exportar como proyecto.');
+      return;
+    }
+    try {
+      setSavingProject(true);
+      const persistedClips = await ensureClipAssets(clips);
+      const name = projectName.trim() || 'Proyecto';
+      const record = { ...createRecord(currentProjectId ?? `project-${Date.now()}`, name), clips: persistedClips.map(({ url: _url, blob: _blob, ...clip }) => clip) };
+      const assets = new Map<string, ArchiveAsset>();
+      persistedClips.forEach((clip) => {
+        if (clip.assetId && clip.blob && !assets.has(clip.assetId)) {
+          assets.set(clip.assetId, { assetId: clip.assetId, name: clip.name, mimeType: clip.blob.type || 'application/octet-stream', blob: clip.blob });
+        }
+      });
+      const archive = buildProjectArchive(record, [...assets.values()]);
+      const url = URL.createObjectURL(archive);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${name.replace(/[^a-z0-9-_ ]/gi, '').replace(/\s+/g, '-').toLowerCase() || 'proyecto'}.${ARCHIVE_EXTENSION}`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      notify(`Proyecto exportado con ${assets.size} medio(s).`);
+    } catch (error) {
+      notify(`No fue posible exportar el proyecto: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setSavingProject(false);
+    }
+  }
+
+  /** Copies the media of a .srproj into this browser, saves it as a new project and opens it. */
+  async function importProjectFile(file: File) {
+    try {
+      setSavingProject(true);
+      const { project, assets } = await parseProjectArchive(file);
+      const idMap = new Map<string, string>();
+      for (const asset of assets) {
+        const stored = await mediaStore.putBlob(asset.blob, { name: asset.name });
+        idMap.set(asset.assetId, stored.id);
+      }
+      const now = new Date().toISOString();
+      const record: ProjectRecord = {
+        ...project,
+        id: `project-${Date.now()}`,
+        draftOf: undefined,
+        updatedAt: now,
+        clips: project.clips.map((clip) => ({ ...clip, assetId: clip.assetId ? (idMap.get(clip.assetId) ?? clip.assetId) : undefined })),
+      };
+      await studioStorage.saveProject(record);
+      await refreshProjects();
+      await loadProject(record.id);
+    } catch (error) {
+      notify(`No fue posible importar el proyecto: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setSavingProject(false);
+    }
+  }
+
   async function deleteProject(projectId: string) {
     try {
       await studioStorage.deleteProject(projectId);
@@ -168,5 +230,5 @@ export function useEditorProjectStorage({
     }
   }
 
-  return { saveProject, loadProject, deleteProject };
+  return { saveProject, loadProject, deleteProject, exportProjectFile, importProjectFile };
 }

@@ -96,6 +96,31 @@ type ClipDragMetrics = {
   pointerOffsetPx: number;
 };
 
+const POOL_PREFIX = 'pool:';
+
+interface MediaPoolEntry {
+  /** Asset id, or a per-session id for media not yet in the store. */
+  key: string;
+  /** Full-length clip used as the source when inserting. Not on the timeline. */
+  template: EditorClip;
+}
+
+const blobKeys = new WeakMap<Blob, string>();
+let blobKeyCounter = 0;
+
+function poolKeyFor(clip: EditorClip) {
+  if (clip.kind === 'text' || !clip.blob) {
+    return null;
+  }
+  // Keyed by the Blob object so a clip that gets its asset id later keeps the same entry.
+  let key = blobKeys.get(clip.blob);
+  if (!key) {
+    key = clip.assetId ?? `blob-${(blobKeyCounter += 1)}`;
+    blobKeys.set(clip.blob, key);
+  }
+  return key;
+}
+
 const DEFAULT_ZOOM = 84;
 const SNAP_PIXELS = 14;
 const TIMELINE_LABEL_WIDTH = 168;
@@ -400,7 +425,8 @@ interface TimelineTrackRowProps {
   dropIndicator: DropIndicator | null;
   clearDropIndicator: () => void;
   draggedLibraryClipIdRef: { current: string | null };
-  clips: EditorClip[];
+  /** Media pool entry or timeline clip being dragged from the library. */
+  resolveLibraryClip: (id: string) => EditorClip | null;
   getCompatibleTrackIds: (kind: EditorClip['kind']) => EditorTrackId[];
   updateLibraryDropIndicator: (sourceClipId: string, trackId: EditorTrackId, clientX: number, laneElement: HTMLDivElement) => void;
   insertLibraryClipIntoTrack: (sourceClipId: string, trackId: EditorTrackId, proposedStartTime: number) => void;
@@ -439,7 +465,7 @@ function TimelineTrackRow({
   dropIndicator,
   clearDropIndicator,
   draggedLibraryClipIdRef,
-  clips,
+  resolveLibraryClip,
   getCompatibleTrackIds,
   updateLibraryDropIndicator,
   insertLibraryClipIntoTrack,
@@ -573,7 +599,7 @@ function TimelineTrackRow({
         }}
         onDragOver={(event) => {
           const draggedClipId = draggedLibraryClipIdRef.current;
-          const draggedClip = draggedClipId ? clips.find((clip) => clip.id === draggedClipId) : null;
+          const draggedClip = draggedClipId ? resolveLibraryClip(draggedClipId) : null;
           if (!draggedClip) {
             clearDropIndicator();
             return;
@@ -605,7 +631,7 @@ function TimelineTrackRow({
             return;
           }
 
-          const draggedClip = clips.find((clip) => clip.id === draggedClipId);
+          const draggedClip = resolveLibraryClip(draggedClipId);
            if (!draggedClip || !getCompatibleTrackIds(draggedClip.kind).includes(track.id)) {
             draggedLibraryClipIdRef.current = null;
             clearDropIndicator();
@@ -688,6 +714,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const externalPreviewWindowRef = useRef<Window | null>(null);
   const externalPreviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const projectFileInputRef = useRef<HTMLInputElement | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const audioDestinationRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const mediaNodesRef = useRef<
@@ -726,6 +753,54 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const [clips, setClips] = useState<EditorClip[]>([]);
   // Latest committed clips for callbacks that outlive a render (history, window listeners).
   const clipsRef = useRef<EditorClip[]>(clips);
+  const [mediaPool, setMediaPool] = useState<MediaPoolEntry[]>([]);
+  const mediaPoolRef = useRef<MediaPoolEntry[]>([]);
+  mediaPoolRef.current = mediaPool;
+  /** Entries the user removed: not re-added while their clips are gone. */
+  const removedPoolKeysRef = useRef<Set<string>>(new Set());
+
+  // Every media file used on the timeline gets one pool entry; entries outlive their clips.
+  useEffect(() => {
+    const known = new Set(mediaPool.map((entry) => entry.key));
+    const additions: MediaPoolEntry[] = [];
+    for (const clip of clips) {
+      const key = poolKeyFor(clip);
+      if (!key || known.has(key) || !clip.blob) {
+        continue;
+      }
+      known.add(key);
+      removedPoolKeysRef.current.delete(key);
+      const media = isMediaClip(clip);
+      additions.push({
+        key,
+        template: {
+          id: `${POOL_PREFIX}${key}`,
+          name: clip.name.replace(/( copia| B)+$/g, ''),
+          kind: clip.kind,
+          trackId: clip.trackId,
+          startTime: 0,
+          trimStart: 0,
+          trimEnd: media ? clip.duration : Math.max(5, clipDuration(clip)),
+          duration: clip.duration,
+          volume: 1,
+          muted: false,
+          blob: clip.blob,
+          assetId: clip.assetId,
+          url: URL.createObjectURL(clip.blob),
+        },
+      });
+    }
+    if (additions.length > 0) {
+      setMediaPool((current) => [...current, ...additions]);
+    }
+  }, [clips, mediaPool]);
+
+  useEffect(
+    () => () => {
+      mediaPoolRef.current.forEach((entry) => entry.template.url && URL.revokeObjectURL(entry.template.url));
+    },
+    [],
+  );
   const keyDownHandlerRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
   const pointerMoveHandlerRef = useRef<(event: PointerEvent) => void>(() => undefined);
   clipsRef.current = clips;
@@ -942,7 +1017,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     },
     notifyEmpty: () => ensureToast('Importa o graba primero un clip para reproducir.'),
   });
-  const { saveProject, loadProject, deleteProject } = useEditorProjectStorage({
+  const { saveProject, loadProject, deleteProject, exportProjectFile, importProjectFile } = useEditorProjectStorage({
     clips,
     projectName,
     currentProjectId,
@@ -1453,25 +1528,50 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   }
 
   function insertLibraryClipIntoTrack(sourceClipId: string, trackId: EditorTrackId, proposedStartTime: number) {
+    const source = findLibraryClip(sourceClipId);
+    if (!source) {
+      return;
+    }
+    const fromPool = source.id.startsWith(POOL_PREFIX);
+    const clone = cloneClipForInsertion(source, Math.max(0, proposedStartTime));
+    clone.trackId = trackId;
+    if (fromPool) {
+      clone.name = source.name;
+    }
+
+    endHistoryTransaction();
+    pushHistorySnapshot(clips);
     setClips((current) => {
-      const source = current.find((clip) => clip.id === sourceClipId);
-      if (!source) {
-        return current;
-      }
-
-      endHistoryTransaction();
-      pushHistorySnapshot(current);
-
-      const clone = cloneClipForInsertion(source, Math.max(0, proposedStartTime));
-      clone.trackId = trackId;
-
-      const snappedStart = getSnappedTime(current, clone.id, trackId, clone.startTime, clipDuration(clone));
-      clone.startTime = snappedStart;
-
-      setSelectedClipId(clone.id);
-      ensureToast(`Clip agregado a ${getTrackDefinition(trackId).label}.`);
+      clone.startTime = getSnappedTime(current, clone.id, trackId, clone.startTime, clipDuration(clone));
       return insertClipWithRipple(current, clone).sort(sortClips);
     });
+    setSelectedClipId(clone.id);
+    ensureToast(`Clip agregado a ${getTrackDefinition(trackId).label}.`);
+  }
+
+  function findLibraryClip(id: string) {
+    return mediaPool.find((entry) => entry.template.id === id)?.template ?? clips.find((clip) => clip.id === id) ?? null;
+  }
+
+  function insertPoolEntryAtPlayhead(entry: MediaPoolEntry) {
+    const trackId = getDefaultTrackId(entry.template.kind);
+    if (isTrackLocked(trackId)) {
+      ensureToast('La pista de destino esta bloqueada.');
+      return;
+    }
+    insertLibraryClipIntoTrack(entry.template.id, trackId, currentTime);
+  }
+
+  function removePoolEntry(entry: MediaPoolEntry) {
+    if (clips.some((clip) => poolKeyFor(clip) === entry.key)) {
+      ensureToast('Este medio se usa en la timeline. Elimina sus clips primero.');
+      return;
+    }
+    removedPoolKeysRef.current.add(entry.key);
+    if (entry.template.url) {
+      URL.revokeObjectURL(entry.template.url);
+    }
+    setMediaPool((current) => current.filter((candidate) => candidate.key !== entry.key));
   }
 
   function reorderTrack(activeTrackId: EditorTrackId, overTrackId: EditorTrackId) {
@@ -1826,7 +1926,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   }
 
   function updateLibraryDropIndicator(sourceClipId: string, trackId: EditorTrackId, clientX: number, laneElement: HTMLDivElement) {
-    const sourceClip = clips.find((clip) => clip.id === sourceClipId);
+    const sourceClip = findLibraryClip(sourceClipId);
     if (!sourceClip) {
       clearDropIndicator();
       return;
@@ -3188,7 +3288,13 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     { id: 'effects', label: 'Efectos', shortLabel: 'Fx', hint: 'Looks de color y filtros' },
     { id: 'projects', label: 'Proyectos', shortLabel: 'P', hint: 'Guardados en este navegador' },
   ];
-  const mediaLibrary = clips.filter((clip) => clip.kind !== 'text');
+  const poolUsage = new Map<string, EditorClip[]>();
+  clips.forEach((clip) => {
+    const key = poolKeyFor(clip);
+    if (key) {
+      poolUsage.set(key, [...(poolUsage.get(key) ?? []), clip]);
+    }
+  });
   const timelineContentWidth = Math.max(totalDuration * zoom + 400, 2400 - TIMELINE_LABEL_WIDTH);
   const timelineWidth = TIMELINE_LABEL_WIDTH + timelineContentWidth;
 
@@ -3302,26 +3408,43 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                     <span className="text-[11px] text-zinc-500">Video, audio o imagen · o suelta archivos aqui</span>
                   </button>
 
-                  {mediaLibrary.length === 0 ? (
+                  {mediaPool.length === 0 ? (
                     <p className="px-1 text-xs leading-5 text-zinc-500">Aun no hay medios. Importa archivos para comenzar.</p>
                   ) : (
                     <div className="space-y-2">
-                      <p className="px-1 text-[11px] text-zinc-500">Clic para seleccionar · arrastra a la timeline para insertar</p>
+                      <p className="px-1 text-[11px] text-zinc-500">Arrastra a la timeline o usa + para insertar en el playhead</p>
                       <div className="grid grid-cols-2 gap-2">
-                      {mediaLibrary.map((clip) => (
-                        <button
-                          key={clip.id}
-                          type="button"
+                      {mediaPool.map((entry) => {
+                        const template = entry.template;
+                        const usage = poolUsage.get(entry.key) ?? [];
+                        const selected = usage.some((clip) => selectedClipIds.has(clip.id));
+                        return (
+                        <div
+                          key={entry.key}
                           draggable
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`${template.name}, ${usage.length} usos en la timeline`}
                           className={[
-                            'group min-w-0 overflow-hidden rounded-lg border bg-[#181b20] text-left transition-colors',
-                            selectedClipIds.has(clip.id) ? 'border-emerald-400/50' : 'border-white/[0.07] hover:border-white/20',
+                            'group relative min-w-0 cursor-grab overflow-hidden rounded-lg border bg-[#181b20] text-left transition-colors active:cursor-grabbing',
+                            selected ? 'border-emerald-400/50' : 'border-white/[0.07] hover:border-white/20',
                           ].join(' ')}
-                          onClick={() => { setSelectedClipId(clip.id); seekTo(clip.startTime); }}
+                          onClick={() => {
+                            const first = usage[0];
+                            if (first) {
+                              setSelectedClipId(first.id);
+                              seekTo(first.startTime);
+                            }
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter') {
+                              insertPoolEntryAtPlayhead(entry);
+                            }
+                          }}
                           onDragStart={(event) => {
-                            draggedLibraryClipIdRef.current = clip.id;
+                            draggedLibraryClipIdRef.current = template.id;
                             event.dataTransfer.effectAllowed = 'copy';
-                            event.dataTransfer.setData('text/plain', clip.id);
+                            event.dataTransfer.setData('text/plain', template.id);
                           }}
                           onDragEnd={() => {
                             draggedLibraryClipIdRef.current = null;
@@ -3329,23 +3452,30 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                           }}
                         >
                           <div className="relative aspect-video overflow-hidden bg-black">
-                            {clip.kind === 'image' && clip.url ? (
-                              <img src={clip.url} alt={clip.name} className="h-full w-full object-cover" />
-                            ) : clip.kind === 'video' && clip.url ? (
-                              <video src={clip.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+                            {template.kind === 'image' && template.url ? (
+                              <img src={template.url} alt="" className="h-full w-full object-cover" draggable={false} />
+                            ) : template.kind === 'video' && template.url ? (
+                              <video src={`${template.url}#t=0.5`} muted playsInline preload="metadata" className="pointer-events-none h-full w-full object-cover" />
                             ) : (
                               <div className="flex h-full items-center justify-center bg-gradient-to-br from-teal-900/40 to-zinc-900 text-zinc-400">
                                 <Icon name="volume" className="h-6 w-6" />
                               </div>
                             )}
-                            <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 font-mono text-[10px] text-zinc-200">{clipDuration(clip).toFixed(1)}s</span>
+                            <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 font-mono text-[10px] text-zinc-200">{clipDuration(template).toFixed(1)}s</span>
+                            <div className="absolute right-1 top-1 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                              <button type="button" className="flex h-6 w-6 items-center justify-center rounded bg-black/75 text-sm text-white hover:bg-emerald-500 hover:text-black" title="Insertar en el playhead" aria-label={`Insertar ${template.name} en el playhead`} onClick={(event) => { event.stopPropagation(); insertPoolEntryAtPlayhead(entry); }}>+</button>
+                              {usage.length === 0 ? (
+                                <button type="button" className="flex h-6 w-6 items-center justify-center rounded bg-black/75 text-white hover:bg-rose-500" title="Quitar del proyecto" aria-label={`Quitar ${template.name} del proyecto`} onClick={(event) => { event.stopPropagation(); removePoolEntry(entry); }}><Icon name="x" className="h-3 w-3" /></button>
+                              ) : null}
+                            </div>
                           </div>
                           <div className="min-w-0 px-2 py-1.5">
-                            <strong className="block truncate text-xs font-medium text-zinc-100" title={clip.name}>{clip.name}</strong>
-                            <span className="block truncate text-[11px] text-zinc-500">{getTrackDefinition(clip.trackId).label}</span>
+                            <strong className="block truncate text-xs font-medium text-zinc-100" title={template.name}>{template.name}</strong>
+                            <span className="block truncate text-[11px] text-zinc-500">{usage.length === 0 ? 'Sin usar' : usage.length === 1 ? '1 clip en timeline' : `${usage.length} clips en timeline`}</span>
                           </div>
-                        </button>
-                      ))}
+                        </div>
+                        );
+                      })}
                       </div>
                     </div>
                   )}
@@ -3390,9 +3520,30 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                     <p className="text-sm font-semibold text-white">Proyectos locales</p>
                     <span className="rounded-full border border-white/10 bg-white/[0.02] px-3 py-1 text-xs text-slate-400">{projects.length}</span>
                   </div>
-                  <div className="rounded-lg border border-sky-300/20 bg-sky-400/8 px-4 py-3 text-xs leading-5 text-sky-100">
-                    El editor guarda un borrador recuperable automaticamente mientras trabajas.
+                  <input
+                    ref={projectFileInputRef}
+                    type="file"
+                    accept=".srproj,application/x-tar"
+                    className="hidden"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      if (file) {
+                        void importProjectFile(file);
+                      }
+                      event.target.value = '';
+                    }}
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <button type="button" className="ui-btn" onClick={() => void exportProjectFile()} disabled={savingProject || clips.length === 0} title="Descarga el proyecto con todos sus medios para abrirlo en otro equipo">
+                      <Icon name="download" />
+                      Exportar .srproj
+                    </button>
+                    <button type="button" className="ui-btn" onClick={() => projectFileInputRef.current?.click()} disabled={savingProject} title="Abre un proyecto exportado desde otro navegador o equipo">
+                      <Icon name="upload" />
+                      Importar
+                    </button>
                   </div>
+                  <p className="ui-hint">Todo se guarda en este navegador. Exporta un archivo .srproj como respaldo o para moverlo a otro equipo. El borrador se guarda solo mientras trabajas.</p>
                   {projects.length === 0 ? (
                     <div className="rounded-lg border border-dashed border-white/10 bg-slate-950/25 px-4 py-8 text-sm text-slate-400">Aun no hay proyectos guardados en este navegador.</div>
                   ) : (
@@ -3787,7 +3938,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                         dropIndicator={dropIndicator}
                         clearDropIndicator={clearDropIndicator}
                         draggedLibraryClipIdRef={draggedLibraryClipIdRef}
-                        clips={clips}
+                        resolveLibraryClip={findLibraryClip}
                         getCompatibleTrackIds={getCompatibleTrackIds}
                         updateLibraryDropIndicator={updateLibraryDropIndicator}
                         insertLibraryClipIntoTrack={insertLibraryClipIntoTrack}
