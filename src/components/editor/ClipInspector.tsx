@@ -1,0 +1,512 @@
+import type { ReactNode } from 'react';
+import { FILTER_PRESETS, TRANSITION_TYPES } from '../../core/engine/composition';
+import { clearKeyframes, hasKeyframes, keyframeAt, keyframeTimes, removeKeyframe, setKeyframe, setKeyframeEasing, valueAt } from '../../features/editor/model/keyframes';
+import { MIN_CLIP_DURATION } from '../../features/editor/timeline-ops';
+import { clamp, clipDuration, clipSpeed, isMediaClip, isVisualClip, MAX_SPEED, MIN_SPEED } from '../../features/editor/timeline-utils';
+import type { ClipAdjustments, ClipTransition, EditorClip, EditorTrackDefinition, KeyframeEasing, KeyframeProperty, TextStyle, TransitionType } from '../../features/editor/types';
+import { Icon } from '../ui/Icon';
+import { ToolbarIcon } from './EditorIcons';
+
+export interface ClipInspectorProps {
+  clip: EditorClip;
+  tracks: EditorTrackDefinition[];
+  currentTime: number;
+  /** Applies a patch. `commitHistory: false` while a slider is being dragged inside a transaction. */
+  onUpdate: (patch: Partial<EditorClip>, options?: { commitHistory?: boolean }) => void;
+  onBeginEdit: () => void;
+  onEndEdit: () => void;
+  onSeek: (time: number) => void;
+  onSplit: () => void;
+  onCopy: () => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
+  onNudge: (amount: number) => void;
+  onToggleReverse: () => void;
+}
+
+const FONT_OPTIONS = [
+  { value: 'Inter, system-ui, sans-serif', label: 'Inter' },
+  { value: 'Georgia, "Times New Roman", serif', label: 'Serif' },
+  { value: '"Courier New", ui-monospace, monospace', label: 'Mono' },
+  { value: 'Impact, "Arial Black", sans-serif', label: 'Impact' },
+  { value: '"Trebuchet MS", Verdana, sans-serif', label: 'Humanista' },
+];
+
+const EASING_OPTIONS: Array<{ value: KeyframeEasing; label: string }> = [
+  { value: 'linear', label: 'Lineal' },
+  { value: 'ease-in-out', label: 'Suave' },
+  { value: 'ease-in', label: 'Acelerar' },
+  { value: 'ease-out', label: 'Frenar' },
+  { value: 'hold', label: 'Mantener' },
+];
+
+const SPEED_PRESETS = [0.25, 0.5, 1, 1.5, 2, 4];
+
+function Section({ title, children, defaultOpen = true, badge }: { title: string; children: ReactNode; defaultOpen?: boolean; badge?: ReactNode }) {
+  return (
+    <details open={defaultOpen} className="group rounded-lg border border-white/[0.07] bg-white/[0.02]">
+      <summary className="flex cursor-pointer select-none list-none items-center justify-between gap-2 px-3 py-2.5 text-[12px] font-semibold text-zinc-200 [&::-webkit-details-marker]:hidden">
+        <span className="flex items-center gap-2">
+          {title}
+          {badge}
+        </span>
+        <span className="text-zinc-500 transition-transform group-open:rotate-90" aria-hidden="true">
+          ›
+        </span>
+      </summary>
+      <div className="space-y-3 border-t border-white/[0.05] px-3 py-3">{children}</div>
+    </details>
+  );
+}
+
+interface SliderProps {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  format: (value: number) => string;
+  onChange: (value: number) => void;
+  onBegin: () => void;
+  onEnd: () => void;
+  keyframe?: { active: boolean; animated: boolean; onToggle: () => void };
+}
+
+function Slider({ label, value, min, max, step, format, onChange, onBegin, onEnd, keyframe }: SliderProps) {
+  return (
+    <label className="block min-w-0">
+      <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
+        <span className="flex items-center gap-1.5 text-zinc-400">
+          {keyframe ? (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.preventDefault();
+                keyframe.onToggle();
+              }}
+              className={[
+                'flex h-5 w-5 items-center justify-center rounded transition-colors',
+                keyframe.active ? 'text-amber-300' : keyframe.animated ? 'text-amber-300/50 hover:text-amber-300' : 'text-zinc-600 hover:text-zinc-300',
+              ].join(' ')}
+              title={keyframe.active ? 'Quitar keyframe en el playhead' : 'Agregar keyframe en el playhead'}
+              aria-label={`${keyframe.active ? 'Quitar' : 'Agregar'} keyframe de ${label}`}
+              aria-pressed={keyframe.active}
+            >
+              <svg viewBox="0 0 24 24" className="h-3 w-3" fill={keyframe.active ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.2">
+                <path d="M12 3.5 20.5 12 12 20.5 3.5 12Z" />
+              </svg>
+            </button>
+          ) : null}
+          {label}
+        </span>
+        <span className="font-mono tabular-nums text-zinc-300">{format(value)}</span>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={clamp(value, min, max)}
+        onPointerDown={onBegin}
+        onPointerUp={onEnd}
+        onKeyDown={onBegin}
+        onKeyUp={onEnd}
+        onChange={(event) => onChange(Number(event.target.value))}
+        className="w-full accent-emerald-400"
+      />
+    </label>
+  );
+}
+
+function TransitionEditor({ label, value, maxDuration, onChange }: { label: string; value: ClipTransition | undefined; maxDuration: number; onChange: (value: ClipTransition | undefined) => void }) {
+  return (
+    <div className="grid grid-cols-[1fr_88px] items-end gap-2">
+      <label className="block min-w-0">
+        <span className="ui-label mb-1.5 block">{label}</span>
+        <select
+          className="ui-select h-8 w-full text-xs"
+          value={value?.type ?? ''}
+          onChange={(event) => {
+            const type = event.target.value as TransitionType | '';
+            onChange(type ? { type, duration: value?.duration ?? Math.min(0.6, maxDuration) } : undefined);
+          }}
+        >
+          <option value="">Ninguna</option>
+          {TRANSITION_TYPES.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="block">
+        <span className="ui-label mb-1.5 block">Duracion</span>
+        <input
+          type="number"
+          className="ui-input h-8 w-full text-xs"
+          min={0.1}
+          max={maxDuration}
+          step={0.1}
+          disabled={!value}
+          value={value ? Number(value.duration.toFixed(2)) : ''}
+          onChange={(event) => value && onChange({ ...value, duration: clamp(Number(event.target.value) || 0.1, 0.1, maxDuration) })}
+          aria-label={`Duracion de ${label.toLowerCase()} en segundos`}
+        />
+      </label>
+    </div>
+  );
+}
+
+export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit, onEndEdit, onSeek, onSplit, onCopy, onDuplicate, onDelete, onNudge, onToggleReverse }: ClipInspectorProps) {
+  const duration = clipDuration(clip);
+  const localTime = clamp(currentTime - clip.startTime, 0, duration);
+  const playheadInside = currentTime >= clip.startTime && currentTime <= clip.startTime + duration;
+  const visual = isVisualClip(clip);
+  const media = isMediaClip(clip);
+  const speed = clipSpeed(clip);
+  const adjustments = clip.adjustments ?? {};
+  const style = clip.textStyle ?? {};
+  const compatibleTracks = tracks.filter((track) => (clip.kind === 'audio' ? track.kind === 'audio' : clip.kind === 'text' ? track.kind === 'overlay' : track.kind === 'video'));
+  const times = keyframeTimes(clip);
+  const easingAtPlayhead = (['x', 'y', 'scale', 'rotation', 'opacity', 'volume'] as KeyframeProperty[]).map((property) => keyframeAt(clip, property, localTime)).find(Boolean)?.easing;
+
+  /** Live edit: inside a slider transaction, no history step per tick. */
+  const live = (patch: Partial<EditorClip>) => onUpdate(patch, { commitHistory: false });
+
+  function animated(property: KeyframeProperty, value: number) {
+    if (hasKeyframes(clip, property)) {
+      live({ keyframes: setKeyframe(clip, property, localTime, value) });
+    } else {
+      live({ [property]: value } as Partial<EditorClip>);
+    }
+  }
+
+  function keyframeToggle(property: KeyframeProperty) {
+    return {
+      active: Boolean(keyframeAt(clip, property, localTime)),
+      animated: hasKeyframes(clip, property),
+      onToggle: () => {
+        if (!playheadInside) {
+          onSeek(clip.startTime);
+        }
+        const existing = keyframeAt(clip, property, localTime);
+        onUpdate({ keyframes: existing ? removeKeyframe(clip, property, localTime) : setKeyframe(clip, property, localTime, valueAt(clip, property, localTime)) });
+      },
+    };
+  }
+
+  function setAdjustment(key: keyof ClipAdjustments, value: number) {
+    live({ adjustments: { ...adjustments, [key]: value } });
+  }
+
+  function setStyle(patch: Partial<TextStyle>) {
+    onUpdate({ textStyle: { ...style, ...patch } });
+  }
+
+  const slider = (props: Omit<SliderProps, 'onBegin' | 'onEnd'>) => <Slider {...props} onBegin={onBeginEdit} onEnd={onEndEdit} />;
+  const percent = (value: number) => `${Math.round(value * 100)}%`;
+  const signed = (value: number) => `${value > 0 ? '+' : ''}${Math.round(value * 100)}`;
+
+  return (
+    <div className="min-w-0 space-y-2.5 text-sm text-zinc-300">
+      <div className="ui-card p-3">
+        <strong className="block truncate text-sm text-white" title={clip.name}>
+          {clip.name}
+        </strong>
+        <p className="mt-0.5 text-xs text-zinc-500">
+          {tracks.find((track) => track.id === clip.trackId)?.label ?? clip.trackId} · {duration.toFixed(2)} s{speed !== 1 ? ` · ${speed}x` : ''}
+        </p>
+        <div className="mt-3 flex flex-wrap gap-1">
+          <button type="button" title="Cortar en el playhead (S)" aria-label="Cortar en el playhead" className="ui-btn ui-btn-sm ui-icon-btn" onClick={onSplit}>
+            <ToolbarIcon name="cut" />
+          </button>
+          <button type="button" title="Copiar (Ctrl+C)" aria-label="Copiar clip" className="ui-btn ui-btn-sm ui-icon-btn" onClick={onCopy}>
+            <ToolbarIcon name="copy" />
+          </button>
+          <button type="button" title="Duplicar" aria-label="Duplicar clip" className="ui-btn ui-btn-sm ui-icon-btn" onClick={onDuplicate}>
+            <ToolbarIcon name="duplicate" />
+          </button>
+          <button type="button" title="Mover -0.25 s" aria-label="Mover a la izquierda" className="ui-btn ui-btn-sm ui-icon-btn" onClick={() => onNudge(-0.25)}>
+            <ToolbarIcon name="rewind-small" />
+          </button>
+          <button type="button" title="Mover +0.25 s" aria-label="Mover a la derecha" className="ui-btn ui-btn-sm ui-icon-btn" onClick={() => onNudge(0.25)}>
+            <ToolbarIcon name="forward-small" />
+          </button>
+          <button type="button" title="Eliminar (Supr)" aria-label="Eliminar clip" className="ui-btn ui-btn-sm ui-icon-btn ml-auto text-rose-300" onClick={onDelete}>
+            <Icon name="trash" />
+          </button>
+        </div>
+      </div>
+
+      {clip.kind === 'text' ? (
+        <Section title="Texto">
+          <label className="block">
+            <span className="ui-label mb-1.5 block">Contenido</span>
+            <textarea
+              value={clip.text ?? ''}
+              onFocus={onBeginEdit}
+              onBlur={onEndEdit}
+              onChange={(event) => live({ text: event.target.value, name: event.target.value.split('\n')[0].slice(0, 24) || 'Texto' })}
+              rows={3}
+              className="ui-input min-h-[72px] w-full resize-y py-2 text-sm"
+            />
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block">
+              <span className="ui-label mb-1.5 block">Fuente</span>
+              <select className="ui-select h-8 w-full text-xs" value={style.fontFamily ?? FONT_OPTIONS[0].value} onChange={(event) => setStyle({ fontFamily: event.target.value })}>
+                {FONT_OPTIONS.map((font) => (
+                  <option key={font.label} value={font.value}>
+                    {font.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="ui-label mb-1.5 block">Peso</span>
+              <select className="ui-select h-8 w-full text-xs" value={style.fontWeight ?? 600} onChange={(event) => setStyle({ fontWeight: Number(event.target.value) })}>
+                <option value={400}>Normal</option>
+                <option value={600}>Semi</option>
+                <option value={800}>Negrita</option>
+              </select>
+            </label>
+          </div>
+          {slider({ label: 'Tamano', value: clip.fontSize ?? 42, min: 12, max: 160, step: 1, format: (value) => `${Math.round(value)} px`, onChange: (value) => live({ fontSize: value }) })}
+          <div className="ui-segmented w-full" role="radiogroup" aria-label="Alineacion">
+            {(['left', 'center', 'right'] as const).map((align) => (
+              <button key={align} type="button" role="radio" aria-checked={(style.align ?? 'center') === align} className="ui-segment flex-1" data-active={(style.align ?? 'center') === align} onClick={() => setStyle({ align })}>
+                {align === 'left' ? 'Izquierda' : align === 'center' ? 'Centro' : 'Derecha'}
+              </button>
+            ))}
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <label className="block">
+              <span className="ui-label mb-1.5 block">Color</span>
+              <input type="color" value={clip.color ?? '#ffffff'} onChange={(event) => onUpdate({ color: event.target.value })} className="h-8 w-full cursor-pointer rounded-md border border-white/10 bg-transparent p-0.5" />
+            </label>
+            <label className="block">
+              <span className="ui-label mb-1.5 block">Fondo</span>
+              <input
+                type="color"
+                value={(clip.background && clip.background !== 'transparent' ? clip.background : '#020617').slice(0, 7)}
+                onChange={(event) => onUpdate({ background: `${event.target.value}cc`, textStyle: { ...style, box: true } })}
+                className="h-8 w-full cursor-pointer rounded-md border border-white/10 bg-transparent p-0.5"
+              />
+            </label>
+            <label className="block">
+              <span className="ui-label mb-1.5 block">Borde</span>
+              <input type="color" value={style.strokeColor ?? '#000000'} onChange={(event) => setStyle({ strokeColor: event.target.value, strokeWidth: style.strokeWidth || 0.08 })} className="h-8 w-full cursor-pointer rounded-md border border-white/10 bg-transparent p-0.5" />
+            </label>
+          </div>
+          {slider({ label: 'Grosor del borde', value: style.strokeWidth ?? 0, min: 0, max: 0.3, step: 0.01, format: percent, onChange: (value) => live({ textStyle: { ...style, strokeWidth: value } }) })}
+          {slider({ label: 'Ancho maximo', value: style.maxWidth ?? 0.86, min: 0.2, max: 1, step: 0.01, format: percent, onChange: (value) => live({ textStyle: { ...style, maxWidth: value } }) })}
+          <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" className="h-3.5 w-3.5 accent-emerald-400" checked={style.box !== false} onChange={(event) => setStyle({ box: event.target.checked })} />
+              Caja de fondo
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" className="h-3.5 w-3.5 accent-emerald-400" checked={Boolean(style.shadow)} onChange={(event) => setStyle({ shadow: event.target.checked })} />
+              Sombra
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" className="h-3.5 w-3.5 accent-emerald-400" checked={Boolean(clip.caption)} onChange={(event) => onUpdate({ caption: event.target.checked })} />
+              Es subtitulo
+            </label>
+          </div>
+        </Section>
+      ) : null}
+
+      {visual ? (
+        <Section
+          title="Transformar"
+          badge={times.length > 0 ? <span className="rounded bg-amber-300/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">{times.length} keyframes</span> : null}
+        >
+          <p className="ui-hint -mt-1">
+            El rombo crea un keyframe en el playhead. Con keyframes, mover el clip en el preview anima la propiedad.
+          </p>
+          {slider({ label: 'Posicion X', value: valueAt(clip, 'x', localTime), min: -0.5, max: 1.5, step: 0.005, format: percent, onChange: (value) => animated('x', value), keyframe: keyframeToggle('x') })}
+          {slider({ label: 'Posicion Y', value: valueAt(clip, 'y', localTime), min: -0.5, max: 1.5, step: 0.005, format: percent, onChange: (value) => animated('y', value), keyframe: keyframeToggle('y') })}
+          {slider({ label: 'Escala', value: valueAt(clip, 'scale', localTime), min: 0.05, max: 4, step: 0.01, format: (value) => `${value.toFixed(2)}x`, onChange: (value) => animated('scale', value), keyframe: keyframeToggle('scale') })}
+          {slider({ label: 'Rotacion', value: valueAt(clip, 'rotation', localTime), min: -360, max: 360, step: 1, format: (value) => `${Math.round(value)}°`, onChange: (value) => animated('rotation', value), keyframe: keyframeToggle('rotation') })}
+          {slider({ label: 'Opacidad', value: valueAt(clip, 'opacity', localTime), min: 0, max: 1, step: 0.01, format: percent, onChange: (value) => animated('opacity', value), keyframe: keyframeToggle('opacity') })}
+          {clip.kind !== 'text' ? (
+            <label className="block">
+              <span className="ui-label mb-1.5 block">Ajuste al cuadro</span>
+              <select className="ui-select h-8 w-full text-xs" value={clip.fit ?? (clip.trackId === 'video-1' ? 'cover' : 'contain')} onChange={(event) => onUpdate({ fit: event.target.value as 'cover' | 'contain' })}>
+                <option value="cover">Llenar (recorta los bordes)</option>
+                <option value="contain">Ajustar (muestra todo)</option>
+              </select>
+            </label>
+          ) : null}
+          {times.length > 0 ? (
+            <div className="space-y-2 rounded-md border border-amber-300/15 bg-amber-300/[0.04] p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-zinc-400">Interpolacion en el playhead</span>
+                <select
+                  className="ui-select h-7 w-auto text-xs"
+                  value={easingAtPlayhead ?? ''}
+                  disabled={!easingAtPlayhead}
+                  onChange={(event) => {
+                    let keyframes = clip.keyframes;
+                    (Object.keys(keyframes ?? {}) as KeyframeProperty[]).forEach((property) => {
+                      if (keyframeAt({ ...clip, keyframes }, property, localTime)) {
+                        keyframes = setKeyframeEasing({ ...clip, keyframes }, property, localTime, event.target.value as KeyframeEasing);
+                      }
+                    });
+                    onUpdate({ keyframes });
+                  }}
+                >
+                  {!easingAtPlayhead ? <option value="">Sin keyframe aqui</option> : null}
+                  {EASING_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                {times.map((time) => (
+                  <button
+                    key={time}
+                    type="button"
+                    className="ui-btn ui-btn-sm h-6 px-1.5 font-mono text-[10px]"
+                    data-active={Math.abs(time - localTime) < 0.01}
+                    onClick={() => onSeek(clip.startTime + time)}
+                    title="Ir a este keyframe"
+                  >
+                    {time.toFixed(2)}s
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-ghost ui-btn-sm ml-auto h-6 px-1.5 text-[10px] text-rose-300"
+                  onClick={() => {
+                    let next: EditorClip = clip;
+                    (['x', 'y', 'scale', 'rotation', 'opacity'] as KeyframeProperty[]).forEach((property) => {
+                      next = { ...next, [property]: valueAt(next, property, localTime), keyframes: clearKeyframes(next, property) };
+                    });
+                    onUpdate({ keyframes: next.keyframes, x: next.x, y: next.y, scale: next.scale, rotation: next.rotation, opacity: next.opacity });
+                  }}
+                >
+                  Quitar animacion
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </Section>
+      ) : null}
+
+      {media ? (
+        <Section title="Audio">
+          {slider({ label: 'Volumen', value: valueAt(clip, 'volume', localTime), min: 0, max: 2, step: 0.01, format: percent, onChange: (value) => animated('volume', value), keyframe: keyframeToggle('volume') })}
+          <label className="flex items-center justify-between text-xs">
+            <span className="text-zinc-400">Silenciar clip</span>
+            <input type="checkbox" checked={clip.muted} onChange={(event) => onUpdate({ muted: event.target.checked })} className="h-3.5 w-3.5 accent-emerald-400" />
+          </label>
+        </Section>
+      ) : null}
+
+      <Section title="Tiempo y velocidad" defaultOpen={false}>
+        <label className="block">
+          <span className="ui-label mb-1.5 block">Pista</span>
+          <select className="ui-select h-8 w-full text-xs" value={clip.trackId} onChange={(event) => onUpdate({ trackId: event.target.value })}>
+            {compatibleTracks.map((track) => (
+              <option key={track.id} value={track.id}>
+                {track.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {media ? (
+          <>
+            {slider({
+              label: 'Velocidad',
+              value: speed,
+              min: MIN_SPEED,
+              max: MAX_SPEED,
+              step: 0.05,
+              format: (value) => `${value.toFixed(2)}x`,
+              onChange: (value) => live({ speed: value }),
+            })}
+            <div className="flex flex-wrap gap-1">
+              {SPEED_PRESETS.map((preset) => (
+                <button key={preset} type="button" className="ui-btn ui-btn-sm h-6 px-2 text-[11px]" data-active={speed === preset} onClick={() => onUpdate({ speed: preset })}>
+                  {preset}x
+                </button>
+              ))}
+            </div>
+            <label className="flex items-center justify-between text-xs">
+              <span className="text-zinc-400">Reproducir en reversa (sin audio)</span>
+              <input type="checkbox" checked={Boolean(clip.reversed)} onChange={onToggleReverse} className="h-3.5 w-3.5 accent-emerald-400" />
+            </label>
+          </>
+        ) : null}
+        {slider({
+          label: 'Inicio en timeline',
+          value: clip.startTime,
+          min: 0,
+          max: Math.max(clip.startTime + 30, 60),
+          step: 0.01,
+          format: (value) => `${value.toFixed(2)} s`,
+          onChange: (value) => live({ startTime: value }),
+        })}
+        {slider({
+          label: media ? 'Recorte inicio (fuente)' : 'Recorte inicio',
+          value: clip.trimStart,
+          min: 0,
+          max: Math.max(0, clip.trimEnd - MIN_CLIP_DURATION * speed),
+          step: 0.01,
+          format: (value) => `${value.toFixed(2)} s`,
+          onChange: (value) => live({ trimStart: value }),
+        })}
+        {slider({
+          label: media ? 'Recorte fin (fuente)' : 'Duracion',
+          value: clip.trimEnd,
+          min: clip.trimStart + MIN_CLIP_DURATION * speed,
+          max: media ? clip.duration : Math.max(60, clip.trimEnd + 30),
+          step: 0.01,
+          format: (value) => `${value.toFixed(2)} s`,
+          onChange: (value) => live({ trimEnd: value }),
+        })}
+      </Section>
+
+      {visual ? (
+        <Section title="Transiciones" defaultOpen={false}>
+          <TransitionEditor label="Entrada" value={clip.transitionIn} maxDuration={Math.max(0.1, duration / 2)} onChange={(value) => onUpdate({ transitionIn: value })} />
+          <TransitionEditor label="Salida" value={clip.transitionOut} maxDuration={Math.max(0.1, duration / 2)} onChange={(value) => onUpdate({ transitionOut: value })} />
+          <p className="ui-hint">La disolvencia cruzada mezcla este clip con el anterior de la misma pista cuando estan pegados.</p>
+          {slider({ label: 'Fundido de entrada', value: clip.fadeIn ?? 0, min: 0, max: Math.max(0, duration - MIN_CLIP_DURATION), step: 0.01, format: (value) => `${value.toFixed(2)} s`, onChange: (value) => live({ fadeIn: value }) })}
+          {slider({ label: 'Fundido de salida', value: clip.fadeOut ?? 0, min: 0, max: Math.max(0, duration - MIN_CLIP_DURATION), step: 0.01, format: (value) => `${value.toFixed(2)} s`, onChange: (value) => live({ fadeOut: value }) })}
+        </Section>
+      ) : media ? (
+        <Section title="Fundidos" defaultOpen={false}>
+          {slider({ label: 'Fundido de entrada', value: clip.fadeIn ?? 0, min: 0, max: Math.max(0, duration - MIN_CLIP_DURATION), step: 0.01, format: (value) => `${value.toFixed(2)} s`, onChange: (value) => live({ fadeIn: value }) })}
+          {slider({ label: 'Fundido de salida', value: clip.fadeOut ?? 0, min: 0, max: Math.max(0, duration - MIN_CLIP_DURATION), step: 0.01, format: (value) => `${value.toFixed(2)} s`, onChange: (value) => live({ fadeOut: value }) })}
+        </Section>
+      ) : null}
+
+      {visual ? (
+        <Section title="Color y efectos" defaultOpen={false}>
+          <div className="flex flex-wrap gap-1">
+            {FILTER_PRESETS.map((preset) => (
+              <button key={preset.value} type="button" className="ui-btn ui-btn-sm h-6 px-2 text-[11px]" data-active={(clip.filter ?? 'none') === preset.value} onClick={() => onUpdate({ filter: preset.value })}>
+                {preset.label}
+              </button>
+            ))}
+          </div>
+          {slider({ label: 'Brillo', value: adjustments.brightness ?? 0, min: -1, max: 1, step: 0.01, format: signed, onChange: (value) => setAdjustment('brightness', value) })}
+          {slider({ label: 'Contraste', value: adjustments.contrast ?? 0, min: -1, max: 1, step: 0.01, format: signed, onChange: (value) => setAdjustment('contrast', value) })}
+          {slider({ label: 'Saturacion', value: adjustments.saturation ?? 0, min: -1, max: 1, step: 0.01, format: signed, onChange: (value) => setAdjustment('saturation', value) })}
+          {slider({ label: 'Temperatura', value: adjustments.temperature ?? 0, min: -1, max: 1, step: 0.01, format: signed, onChange: (value) => setAdjustment('temperature', value) })}
+          {slider({ label: 'Tono', value: adjustments.hue ?? 0, min: -180, max: 180, step: 1, format: (value) => `${Math.round(value)}°`, onChange: (value) => setAdjustment('hue', value) })}
+          {slider({ label: 'Desenfoque', value: adjustments.blur ?? 0, min: 0, max: 40, step: 0.5, format: (value) => `${value.toFixed(1)} px`, onChange: (value) => setAdjustment('blur', value) })}
+          {slider({ label: 'Vineta', value: adjustments.vignette ?? 0, min: 0, max: 1, step: 0.01, format: percent, onChange: (value) => setAdjustment('vignette', value) })}
+          <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm w-full" onClick={() => onUpdate({ adjustments: undefined, filter: 'none' })} disabled={!clip.adjustments && (clip.filter ?? 'none') === 'none'}>
+            Restablecer color
+          </button>
+        </Section>
+      ) : null}
+    </div>
+  );
+}

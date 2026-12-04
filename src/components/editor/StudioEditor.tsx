@@ -17,6 +17,10 @@ import { CSS } from '@dnd-kit/utilities';
 import { SidebarSectionIcon, ToolbarIcon, getTimelineClipDecoration, type SidebarSection } from './EditorIcons';
 import { EditorTopBar } from './EditorTopBar';
 import { ExportDialog, type ExportSettings } from './ExportDialog';
+import { ClipInspector } from './ClipInspector';
+import { CaptionsPanel, EffectsPanel, TextPanel, TransitionsPanel } from './SidebarPanels';
+import { parseSubtitles, toSrt, toVtt } from '../../features/editor/model/subtitles';
+import { CAPTION_STYLE } from '../../features/editor/model/presets';
 import { cleanupStaleExports, exportTimeline as runWebCodecsExport, supportsWebCodecsExport } from '../../core/engine/exporter';
 import { getAssetPeaks, waveformKeyFor } from '../../core/audio/waveform-generator';
 import { slicePeaks } from '../../core/audio/waveform-peaks';
@@ -47,11 +51,10 @@ import {
 } from '../../features/editor/timeline-ops';
 import { useEditorProjectStorage } from '../../features/editor/use-editor-project-storage';
 import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isVisualClip, sortClips } from '../../features/editor/timeline-utils';
-import { hasKeyframes, setKeyframe, shiftKeyframes } from '../../features/editor/model/keyframes';
+import { hasKeyframes, keyframeTimes, setKeyframe, shiftKeyframes } from '../../features/editor/model/keyframes';
 import {
   clipAudioGain,
   drawFrame,
-  FILTER_PRESETS,
   getLayerBounds,
   isClipActive,
   mediaTimeAt,
@@ -116,7 +119,6 @@ const EDITOR_FORMAT_OPTIONS: Array<{ value: StudioFormat; label: string }> = [
 ];
 
 type ExportFormat = 'webm' | 'mp4';
-type VisualFilter = NonNullable<EditorClip['filter']>;
 type TimelineTool = 'select' | 'hand';
 
 function formatSeconds(seconds: number) {
@@ -327,9 +329,39 @@ function TimelineClipItem({
           </div>
         )}
       </div> : null}
+      {clip.transitionIn ? (
+        <span
+          className="pointer-events-none absolute inset-y-0 left-0 z-0 bg-gradient-to-r from-white/35 to-transparent"
+          style={{ width: Math.min(width / 2, (Math.min(clip.transitionIn.duration, clipDuration(clip) / 2) / Math.max(clipDuration(clip), 0.001)) * width) }}
+          aria-hidden="true"
+        />
+      ) : null}
+      {clip.transitionOut ? (
+        <span
+          className="pointer-events-none absolute inset-y-0 right-0 z-0 bg-gradient-to-l from-white/35 to-transparent"
+          style={{ width: Math.min(width / 2, (Math.min(clip.transitionOut.duration, clipDuration(clip) / 2) / Math.max(clipDuration(clip), 0.001)) * width) }}
+          aria-hidden="true"
+        />
+      ) : null}
+      {keyframeTimes(clip).map((time) => (
+        <span
+          key={time}
+          className="pointer-events-none absolute bottom-0.5 z-10 h-2 w-2 -translate-x-1/2 rotate-45 rounded-[1px] border border-black/40 bg-amber-300"
+          style={{ left: (time / Math.max(clipDuration(clip), 0.001)) * width }}
+          aria-hidden="true"
+        />
+      ))}
       <div className="relative z-10 flex items-baseline gap-2">
-        <span className="truncate text-[11px] font-medium">{clip.reversed ? '↺ ' : ''}{clip.name}</span>
-        {!isTrackCollapsed ? <span className="shrink-0 font-mono text-[10px] opacity-70">{clipDuration(clip).toFixed(1)}s</span> : null}
+        <span className="truncate text-[11px] font-medium">
+          {clip.reversed ? '↺ ' : ''}
+          {clip.caption ? 'CC · ' : ''}
+          {clip.name}
+        </span>
+        {!isTrackCollapsed ? (
+          <span className="shrink-0 font-mono text-[10px] opacity-70">
+            {clipDuration(clip).toFixed(1)}s{clipSpeed(clip) !== 1 ? ` · ${clipSpeed(clip)}x` : ''}
+          </span>
+        ) : null}
       </div>
     </div>
   );
@@ -701,7 +733,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const [projectName, setProjectName] = useState(initialAsset?.name.replace(/\.[^.]+$/, '') ?? 'Proyecto sin titulo');
   const [activeSidebarSection, setActiveSidebarSection] = useState<SidebarSection>('media');
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
   const [projectFormat, setProjectFormat] = useState<StudioFormat>(initialAsset?.format ?? '16:9');
   const [textDraft, setTextDraft] = useState('Nuevo texto');
   const [captionDraft, setCaptionDraft] = useState('Escribe un subtitulo');
@@ -2317,15 +2349,15 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     void importFiles(files);
   }
 
-  function addTextClip() {
+  function addTextClip(templatePatch?: Partial<EditorClip>, sample?: string) {
     const trackId = getDefaultTrackId('text');
-    const cleanText = sanitizeText(textDraft) || 'Nuevo texto';
+    const cleanText = sample ?? (sanitizeText(textDraft) || 'Nuevo texto');
     const clip: EditorClip = {
       id: createClipId(),
-      name: cleanText.slice(0, 20) || 'Texto',
+      name: cleanText.split('\n')[0].slice(0, 24) || 'Texto',
       kind: 'text',
       trackId,
-      startTime: getTrackEnd(trackId),
+      startTime: currentTime,
       trimStart: 0,
       trimEnd: 4,
       duration: 4,
@@ -2340,15 +2372,117 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       scale: 1,
       opacity: 1,
       rotation: 0,
+      ...templatePatch,
     };
 
-    setClips((current) => {
-      endHistoryTransaction();
-      pushHistorySnapshot(current);
-      return insertClipsWithoutOverlap(current, [clip]);
-    });
+    if (isTrackLocked(trackId)) {
+      ensureToast('La pista de texto esta bloqueada.');
+      return;
+    }
+    endHistoryTransaction();
+    pushHistorySnapshot(clips);
+    setClips((current) => insertClipsWithoutOverlap(current, [clip]));
     setSelectedClipId(clip.id);
-    ensureToast('Overlay de texto agregado.');
+    ensureToast('Texto agregado en el playhead.');
+  }
+
+  /** Overlay track for subtitles: an existing empty "Subtitulos" track or a new one on top. */
+  function ensureSubtitleTrack(rangeStart: number, rangeEnd: number) {
+    const free = tracks.find(
+      (track) =>
+        track.kind === 'overlay' &&
+        track.label.startsWith('Subtitulos') &&
+        !clips.some((clip) => clip.trackId === track.id && clip.startTime < rangeEnd && clipEnd(clip) > rangeStart),
+    );
+    if (free) {
+      return free.id;
+    }
+    const count = tracks.filter((track) => track.label.startsWith('Subtitulos')).length;
+    const track: EditorTrackDefinition = { id: `overlay-sub-${Date.now()}`, label: count ? `Subtitulos ${count + 1}` : 'Subtitulos', kind: 'overlay' };
+    setTracks((current) => [track, ...current]);
+    return track.id;
+  }
+
+  async function importSubtitles(file: File) {
+    const cues = parseSubtitles(await file.text());
+    if (cues.length === 0) {
+      ensureToast('No se encontraron subtitulos validos en el archivo.');
+      return;
+    }
+    const trackId = ensureSubtitleTrack(cues[0].start, cues[cues.length - 1].end);
+    const imported = cues.map<EditorClip>((cue, index) => {
+      // Overlapping cues would stack on one track: cut each at the next cue.
+      const end = Math.min(cue.end, cues[index + 1]?.start ?? cue.end);
+      const length = Math.max(MIN_CLIP_DURATION, end - cue.start);
+      return {
+        ...(CAPTION_STYLE as EditorClip),
+        id: createClipId() + index,
+        name: cue.text.split('\n')[0].slice(0, 24),
+        kind: 'text',
+        trackId,
+        startTime: cue.start,
+        trimStart: 0,
+        trimEnd: length,
+        duration: length,
+        volume: 1,
+        muted: false,
+        text: cue.text,
+        scale: 1,
+        opacity: 1,
+        rotation: 0,
+      };
+    });
+    endHistoryTransaction();
+    pushHistorySnapshot(clips);
+    setClips((current) => [...current, ...imported].sort(sortClips));
+    setActiveSidebarSection('captions');
+    ensureToast(`${imported.length} subtitulos importados de ${file.name}.`);
+  }
+
+  function exportSubtitles(format: 'srt' | 'vtt') {
+    const cues = clips
+      .filter((clip) => clip.kind === 'text' && clip.caption && clip.text)
+      .sort(sortClips)
+      .map((clip) => ({ start: clip.startTime, end: clipEnd(clip), text: clip.text ?? '' }));
+    if (cues.length === 0) {
+      ensureToast('No hay subtitulos para exportar.');
+      return;
+    }
+    const content = format === 'srt' ? toSrt(cues) : toVtt(cues);
+    const url = URL.createObjectURL(new Blob([content], { type: format === 'srt' ? 'application/x-subrip' : 'text/vtt' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = exportFileName(format);
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function applyCaptionStyleToAll(source: EditorClip) {
+    endHistoryTransaction();
+    pushHistorySnapshot(clips);
+    setClips((current) =>
+      current.map((clip) =>
+        clip.kind === 'text' && clip.caption && clip.id !== source.id
+          ? { ...clip, fontSize: source.fontSize, color: source.color, background: source.background, x: source.x, y: source.y, scale: source.scale, textStyle: source.textStyle ? { ...source.textStyle } : undefined }
+          : clip,
+      ),
+    );
+    ensureToast('Estilo aplicado a todos los subtitulos.');
+  }
+
+  function applyDissolveToTrack(source: EditorClip, duration: number) {
+    const trackClips = clips.filter((clip) => clip.trackId === source.trackId).sort(sortClips);
+    const targets = new Set(trackClips.filter((clip, index) => index > 0 && Math.abs(clipEnd(trackClips[index - 1]) - clip.startTime) <= 0.05).map((clip) => clip.id));
+    if (targets.size === 0) {
+      ensureToast('No hay clips pegados en esta pista. Junta los clips para disolver entre ellos.');
+      return;
+    }
+    endHistoryTransaction();
+    pushHistorySnapshot(clips);
+    setClips((current) =>
+      current.map((clip) => (targets.has(clip.id) ? { ...clip, transitionIn: { type: 'dissolve', duration: Math.min(duration, clipDuration(clip) / 2) } } : clip)),
+    );
+    ensureToast(`Disolvencia aplicada en ${targets.size} cortes.`);
   }
 
   function addCaptionClip() {
@@ -2377,6 +2511,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       fadeIn: 0.12,
       fadeOut: 0.18,
       filter: 'none',
+      ...CAPTION_STYLE,
     };
 
     setClips((current) => {
@@ -2387,14 +2522,6 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     setSelectedClipId(clip.id);
     setActiveSidebarSection('captions');
     ensureToast('Subtitulo agregado en el playhead.');
-  }
-
-  function applyFadePreset(target: EditorClip, fadeIn: number, fadeOut: number) {
-    const maxFade = Math.max(0, clipDuration(target) - MIN_CLIP_DURATION);
-    updateClip(target.id, {
-      fadeIn: clamp(fadeIn, 0, maxFade),
-      fadeOut: clamp(fadeOut, 0, maxFade),
-    });
   }
 
   function toggleClipReverse(target: EditorClip) {
@@ -2451,6 +2578,15 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
           }
 
           return nextClip;
+        })
+        .map((clip, _index, updated) => {
+          // A slower clip gets longer: push the clips after it on the same track (ripple).
+          if (patch.speed === undefined || !target || clip.id === clipId || clip.trackId !== target.trackId || clip.startTime < clipEnd(target) - 0.001) {
+            return clip;
+          }
+          const changed = updated.find((candidate) => candidate.id === clipId);
+          const delta = changed ? clipEnd(changed) - clipEnd(target) : 0;
+          return delta > 0 ? { ...clip, startTime: clip.startTime + delta } : clip;
         })
         .sort(sortClips);
     });
@@ -3044,13 +3180,13 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   }
 
   const sidebarSections: Array<{ id: SidebarSection; label: string; shortLabel: string; hint: string }> = [
-    { id: 'media', label: 'Medios', shortLabel: 'M', hint: 'Videos, imagenes y assets del proyecto' },
-    { id: 'audio', label: 'Audio', shortLabel: 'A', hint: 'Musica, locucion y clips sonoros' },
-    { id: 'text', label: 'Texto', shortLabel: 'T', hint: 'Titulos y overlays rapidos' },
-    { id: 'captions', label: 'Subtitulos', shortLabel: 'CC', hint: 'Panel listo para subtitulos manuales' },
-    { id: 'transitions', label: 'Transiciones', shortLabel: 'Tr', hint: 'Panel listo para transiciones basicas' },
-    { id: 'effects', label: 'Efectos', shortLabel: 'Fx', hint: 'Panel listo para filtros y efectos' },
-    { id: 'projects', label: 'Proyectos', shortLabel: 'P', hint: 'Guardados locales del navegador' },
+    { id: 'media', label: 'Medios', shortLabel: 'M', hint: 'Videos, imagenes y audio del proyecto' },
+    { id: 'audio', label: 'Audio', shortLabel: 'A', hint: 'Musica, locucion y efectos de sonido' },
+    { id: 'text', label: 'Texto', shortLabel: 'T', hint: 'Plantillas de titulos y textos libres' },
+    { id: 'captions', label: 'Subtitulos', shortLabel: 'CC', hint: 'Escribe, importa o exporta SRT y VTT' },
+    { id: 'transitions', label: 'Transiciones', shortLabel: 'Tr', hint: 'Entradas, salidas y disolvencias' },
+    { id: 'effects', label: 'Efectos', shortLabel: 'Fx', hint: 'Looks de color y filtros' },
+    { id: 'projects', label: 'Proyectos', shortLabel: 'P', hint: 'Guardados en este navegador' },
   ];
   const mediaLibrary = clips.filter((clip) => clip.kind !== 'text');
   const timelineContentWidth = Math.max(totalDuration * zoom + 400, 2400 - TIMELINE_LABEL_WIDTH);
@@ -3235,24 +3371,17 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
               ) : null}
 
               {activeSidebarSection === 'text' ? (
-                <div className="space-y-4">
-                  <div className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4">
-                    <p className="text-sm font-semibold text-white">Titulos y overlays</p>
-                    <p className="mt-1 text-xs text-slate-500">Crea textos rapidos para V3 y ajustalos desde el inspector.</p>
-                    <div className="mt-4 space-y-3">
-                      <input type="text" value={textDraft} onChange={(event) => setTextDraft(event.target.value)} className="ui-input" placeholder="Escribe un titulo" />
-                      <button type="button" className="ui-btn ui-btn-primary w-full" onClick={addTextClip}>Agregar texto a timeline</button>
-                    </div>
-                  </div>
-                  <div className="grid gap-3">
-                    {clips.filter((clip) => clip.kind === 'text').map((clip) => (
-                      <button key={clip.id} type="button" className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4 text-left text-sm text-slate-300" onClick={() => setSelectedClipId(clip.id)}>
-                        <strong className="block text-white">{clip.name}</strong>
-                        <span className="mt-1 block text-xs text-slate-500">Overlay · {clipDuration(clip).toFixed(1)}s</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <TextPanel
+                  draft={textDraft}
+                  onDraftChange={setTextDraft}
+                  onAdd={addTextClip}
+                  clips={clips.filter((clip) => clip.kind === 'text' && !clip.caption)}
+                  selectedId={selectedClipId}
+                  onSelect={(clip) => {
+                    setSelectedClipId(clip.id);
+                    seekTo(clip.startTime);
+                  }}
+                />
               ) : null}
 
               {activeSidebarSection === 'projects' ? (
@@ -3284,108 +3413,32 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
               ) : null}
 
               {activeSidebarSection === 'captions' ? (
-                <div className="space-y-4">
-                  <div className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4">
-                    <p className="text-sm font-semibold text-white">Subtitulos manuales</p>
-                    <p className="mt-1 text-xs text-slate-500">Inserta subtitulos en el punto actual del playhead y editalos desde el inspector.</p>
-                    <div className="mt-4 space-y-3">
-                      <textarea
-                        value={captionDraft}
-                        onChange={(event) => setCaptionDraft(event.target.value)}
-                        className="ui-input h-24 py-2"
-                        placeholder="Escribe el subtitulo"
-                      />
-                      <button type="button" className="ui-btn ui-btn-primary w-full" onClick={addCaptionClip}>
-                        Insertar subtitulo en el playhead
-                      </button>
-                    </div>
-                  </div>
-                  <div className="grid gap-3">
-                    {clips.filter((clip) => clip.kind === 'text').map((clip) => (
-                      <button key={clip.id} type="button" className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4 text-left text-sm text-slate-300" onClick={() => { setSelectedClipId(clip.id); seekTo(clip.startTime); }}>
-                        <strong className="block truncate text-white">{clip.text ?? clip.name}</strong>
-                        <span className="mt-1 block text-xs text-slate-500">{clip.startTime.toFixed(1)}s · {clipDuration(clip).toFixed(1)}s</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <CaptionsPanel
+                  draft={captionDraft}
+                  onDraftChange={setCaptionDraft}
+                  onAdd={addCaptionClip}
+                  captions={clips.filter((clip) => clip.kind === 'text' && clip.caption).sort(sortClips)}
+                  selected={selectedClip}
+                  onSelect={(clip) => {
+                    setSelectedClipId(clip.id);
+                    seekTo(clip.startTime);
+                  }}
+                  onImport={(file) => void importSubtitles(file)}
+                  onExport={exportSubtitles}
+                  onApplyStyleToAll={applyCaptionStyleToAll}
+                />
               ) : null}
 
               {activeSidebarSection === 'transitions' ? (
-                <div className="space-y-4">
-                  <div className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4">
-                    <p className="text-sm font-semibold text-white">Transiciones basicas</p>
-                    <p className="mt-1 text-xs text-slate-500">Aplica fades rapidos al clip seleccionado para entrada, salida o ambos.</p>
-                    {selectedClip ? (
-                      <div className="mt-4 grid gap-2">
-                        <button type="button" className="rounded-md border border-white/10 px-3 py-1.5 text-[13px] text-slate-200" onClick={() => applyFadePreset(selectedClip, 0.3, selectedClip.fadeOut ?? 0)}>
-                          Fade in 0.3s
-                        </button>
-                        <button type="button" className="rounded-md border border-white/10 px-3 py-1.5 text-[13px] text-slate-200" onClick={() => applyFadePreset(selectedClip, selectedClip.fadeIn ?? 0, 0.3)}>
-                          Fade out 0.3s
-                        </button>
-                        <button type="button" className="rounded-md border border-white/10 px-3 py-1.5 text-[13px] text-slate-200" onClick={() => applyFadePreset(selectedClip, 0.3, 0.3)}>
-                          Fade in/out 0.3s
-                        </button>
-                        <button type="button" className="rounded-md border border-orange-300/20 px-3 py-1.5 text-[13px] text-orange-200" onClick={() => applyFadePreset(selectedClip, 0, 0)}>
-                          Quitar fades
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="mt-4 rounded-lg border border-dashed border-white/10 px-4 py-6 text-sm text-slate-400">
-                        Selecciona un clip para aplicar transiciones basicas.
-                      </div>
-                    )}
-                  </div>
-                </div>
+                <TransitionsPanel
+                  selected={selectedClip}
+                  onApply={(side, value) => selectedClip && updateClip(selectedClip.id, { [side]: value })}
+                  onDissolveTrack={applyDissolveToTrack}
+                />
               ) : null}
 
               {activeSidebarSection === 'effects' ? (
-                <div className="space-y-4">
-                  <div className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4">
-                    <p className="text-sm font-semibold text-white">Presets de efectos</p>
-                    <p className="mt-1 text-xs text-slate-500">Aplica correcciones visuales rapidas a imagenes y video.</p>
-                    {selectedClip && isVisualClip(selectedClip) ? (
-                      <>
-                        <div className="mt-4 grid grid-cols-2 gap-2">
-                          {FILTER_PRESETS.map((filter) => (
-                            <button
-                              key={filter.value}
-                              type="button"
-                              className={[
-                                'rounded-lg border px-3 py-3 text-sm transition',
-                                (selectedClip.filter ?? 'none') === filter.value
-                                  ? 'border-emerald-300/30 bg-emerald-400/10 text-white'
-                                  : 'border-white/10 bg-white/5 text-slate-300',
-                              ].join(' ')}
-                              onClick={() => updateClip(selectedClip.id, { filter: filter.value })}
-                            >
-                              {filter.label}
-                            </button>
-                          ))}
-                        </div>
-                        {isMediaClip(selectedClip) ? (
-                          <button
-                            type="button"
-                            className={[
-                              'mt-3 w-full rounded-lg border px-3 py-3 text-sm font-semibold transition',
-                              selectedClip.reversed
-                                ? 'border-fuchsia-300/40 bg-fuchsia-400/15 text-fuchsia-100'
-                                : 'border-white/10 bg-white/5 text-slate-300 hover:border-fuchsia-300/30',
-                            ].join(' ')}
-                            onClick={() => toggleClipReverse(selectedClip)}
-                          >
-                            {selectedClip.reversed ? 'Quitar reversa' : 'Poner clip en reversa'}
-                          </button>
-                        ) : null}
-                      </>
-                    ) : (
-                      <div className="mt-4 rounded-lg border border-dashed border-white/10 px-4 py-6 text-sm text-slate-400">
-                        Selecciona un clip visual para aplicar efectos.
-                      </div>
-                    )}
-                  </div>
-                </div>
+                <EffectsPanel selected={selectedClip} onUpdate={(patch) => selectedClip && updateClip(selectedClip.id, patch)} onToggleReverse={() => selectedClip && toggleClipReverse(selectedClip)} />
               ) : null}
 
                   </div>
@@ -3504,337 +3557,27 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                       </div>
                       <div className="flex shrink-0 gap-1">
                         <button type="button" title="Cerrar inspector" className="rounded-md border border-white/10 p-1.5 text-xs text-slate-200" onClick={() => setInspectorOpen(false)}><ToolbarIcon name="close" /></button>
-                        {selectedClip ? (
-                          <>
-                            <button type="button" title="Duplicar seleccion" className="rounded-md border border-white/10 p-1.5 text-xs text-slate-200" onClick={duplicateSelectedClips}><ToolbarIcon name="duplicate" /></button>
-                            <button type="button" title="Eliminar clip" className="rounded-md border border-orange-300/20 p-1.5 text-xs text-orange-200" onClick={() => deleteClip(selectedClip.id)}><ToolbarIcon name="trash" /></button>
-                          </>
-                        ) : null}
                       </div>
                     </div>
 
                     {selectedClip ? (
-                      <div className="mt-4 min-h-0 min-w-0 space-y-3 overflow-y-auto pr-1 text-sm text-slate-300">
-              <div className="min-w-0 rounded-lg border border-white/[0.07] bg-white/[0.02] p-3">
-                <strong className="block truncate text-sm text-white">{selectedClip.name}</strong>
-                <p className="mt-1 text-slate-400">{getTrackDefinition(selectedClip.trackId).label} · {selectedClip.kind}</p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button type="button" title="Cortar en playhead" className="rounded-md border border-white/10 p-1.5 text-xs text-slate-200" onClick={() => splitClip(selectedClip.id)}><ToolbarIcon name="cut" /></button>
-                  <button type="button" title="Copiar clip" className="rounded-md border border-white/10 p-1.5 text-xs text-slate-200" onClick={() => copyClip(selectedClip.id)}><ToolbarIcon name="copy" /></button>
-                  <button type="button" title="Mover -0.25s" className="rounded-md border border-white/10 p-1.5 text-xs text-slate-200" onClick={() => nudgeClip(selectedClip.id, -0.25)}><ToolbarIcon name="rewind-small" /></button>
-                  <button type="button" title="Mover +0.25s" className="rounded-md border border-white/10 p-1.5 text-xs text-slate-200" onClick={() => nudgeClip(selectedClip.id, 0.25)}><ToolbarIcon name="forward-small" /></button>
-                </div>
-              </div>
-
-              {isMediaClip(selectedClip) ? (
-                <div className="min-w-0 rounded-lg border border-fuchsia-300/15 bg-fuchsia-400/8 p-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <p className="text-sm font-semibold text-white">Reversa</p>
-                      <p className="mt-1 text-xs text-slate-400">Invierte la reproduccion visual del clip. El audio se silencia en este modo.</p>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={Boolean(selectedClip.reversed)}
-                      onChange={() => toggleClipReverse(selectedClip)}
-                      className="h-4 w-4 accent-fuchsia-400"
-                    />
-                  </div>
-                </div>
-              ) : null}
-
-                <label className="block min-w-0">
-                  <span className="mb-2 block">Pista</span>
-                  <select
-                  value={selectedClip.trackId}
-                  onChange={(event) => updateClip(selectedClip.id, { trackId: event.target.value as EditorTrackId })}
-                   className="min-w-0 w-full rounded-lg border border-white/10 bg-black/30 px-3 py-3 text-white"
-                >
-                  {tracks.filter((track) => {
-                    if (selectedClip.kind === 'audio') return track.kind === 'audio';
-                    if (selectedClip.kind === 'text') return track.kind === 'overlay';
-                    return track.kind === 'video';
-                  }).map((track) => (
-                    <option key={track.id} value={track.id}>{track.label}</option>
-                  ))}
-                  </select>
-                </label>
-
-                {isVisualClip(selectedClip) ? (
-                  <div className="min-w-0 space-y-4 rounded-lg border border-white/[0.07] bg-slate-950/30 p-3">
-                    <div>
-                      <p className="text-xs uppercase tracking-[0.08em] text-slate-500">Transformar</p>
-                      <h4 className="mt-1 text-sm font-semibold text-white">Posicion y apariencia</h4>
-                    </div>
-
-                    <label className="block min-w-0">
-                      <div className="mb-2 flex items-center justify-between">
-                        <span>Posicion X</span>
-                        <span>{Math.round((selectedClip.x ?? 0.5) * 100)}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min="0.05"
-                        max="0.95"
-                        step="0.01"
-                        value={selectedClip.x ?? 0.5}
-                        onPointerDown={() => beginHistoryTransaction(clips)}
-                        onPointerUp={endHistoryTransaction}
-                        onChange={(event) => updateClip(selectedClip.id, { x: Number(event.target.value) }, { commitHistory: false })}
-                        className="w-full accent-sky-400"
-                      />
-                    </label>
-
-                    <label className="block min-w-0">
-                      <div className="mb-2 flex items-center justify-between">
-                        <span>Posicion Y</span>
-                        <span>{Math.round((selectedClip.y ?? 0.5) * 100)}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min="0.05"
-                        max="0.95"
-                        step="0.01"
-                        value={selectedClip.y ?? 0.5}
-                        onPointerDown={() => beginHistoryTransaction(clips)}
-                        onPointerUp={endHistoryTransaction}
-                        onChange={(event) => updateClip(selectedClip.id, { y: Number(event.target.value) }, { commitHistory: false })}
-                        className="w-full accent-sky-400"
-                      />
-                    </label>
-
-                    <label className="block">
-                      <div className="mb-2 flex items-center justify-between">
-                        <span>Escala</span>
-                        <span>{(selectedClip.scale ?? 1).toFixed(2)}x</span>
-                      </div>
-                      <input
-                        type="range"
-                        min="0.35"
-                        max="2.4"
-                        step="0.01"
-                        value={selectedClip.scale ?? 1}
-                        onPointerDown={() => beginHistoryTransaction(clips)}
-                        onPointerUp={endHistoryTransaction}
-                        onChange={(event) => updateClip(selectedClip.id, { scale: Number(event.target.value) }, { commitHistory: false })}
-                        className="w-full accent-emerald-400"
-                      />
-                    </label>
-
-                    <label className="block">
-                      <div className="mb-2 flex items-center justify-between">
-                        <span>Opacidad</span>
-                        <span>{Math.round((selectedClip.opacity ?? 1) * 100)}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min="0.1"
-                        max="1"
-                        step="0.01"
-                        value={selectedClip.opacity ?? 1}
-                        onPointerDown={() => beginHistoryTransaction(clips)}
-                        onPointerUp={endHistoryTransaction}
-                        onChange={(event) => updateClip(selectedClip.id, { opacity: Number(event.target.value) }, { commitHistory: false })}
-                        className="w-full accent-fuchsia-400"
-                      />
-                    </label>
-
-                    <label className="block">
-                      <div className="mb-2 flex items-center justify-between">
-                        <span>Fade in</span>
-                        <span>{(selectedClip.fadeIn ?? 0).toFixed(2)}s</span>
-                      </div>
-                      <input
-                        type="range"
-                        min="0"
-                        max={Math.max(0, clipDuration(selectedClip) - MIN_CLIP_DURATION)}
-                        step="0.01"
-                        value={selectedClip.fadeIn ?? 0}
-                        onPointerDown={() => beginHistoryTransaction(clips)}
-                        onPointerUp={endHistoryTransaction}
-                        onChange={(event) => updateClip(selectedClip.id, { fadeIn: Number(event.target.value) }, { commitHistory: false })}
-                        className="w-full accent-cyan-400"
-                      />
-                    </label>
-
-                    <label className="block">
-                      <div className="mb-2 flex items-center justify-between">
-                        <span>Fade out</span>
-                        <span>{(selectedClip.fadeOut ?? 0).toFixed(2)}s</span>
-                      </div>
-                      <input
-                        type="range"
-                        min="0"
-                        max={Math.max(0, clipDuration(selectedClip) - MIN_CLIP_DURATION)}
-                        step="0.01"
-                        value={selectedClip.fadeOut ?? 0}
-                        onPointerDown={() => beginHistoryTransaction(clips)}
-                        onPointerUp={endHistoryTransaction}
-                        onChange={(event) => updateClip(selectedClip.id, { fadeOut: Number(event.target.value) }, { commitHistory: false })}
-                        className="w-full accent-cyan-400"
-                      />
-                    </label>
-
-                    <label className="block">
-                      <div className="mb-2 flex items-center justify-between">
-                        <span>Rotacion</span>
-                        <span>{Math.round(selectedClip.rotation ?? 0)}°</span>
-                      </div>
-                      <input
-                        type="range"
-                        min="-180"
-                        max="180"
-                        step="1"
-                        value={selectedClip.rotation ?? 0}
-                        onPointerDown={() => beginHistoryTransaction(clips)}
-                        onPointerUp={endHistoryTransaction}
-                        onChange={(event) => updateClip(selectedClip.id, { rotation: Number(event.target.value) }, { commitHistory: false })}
-                        className="w-full accent-amber-400"
-                      />
-                    </label>
-
-                    <label className="block">
-                      <span className="mb-2 block">Filtro</span>
-                      <select
-                        value={selectedClip.filter ?? 'none'}
-                        onChange={(event) => updateClip(selectedClip.id, { filter: event.target.value as VisualFilter })}
-                        className="w-full rounded-lg border border-white/10 bg-black/30 px-3 py-3 text-white"
-                      >
-                        {FILTER_PRESETS.map((filter) => (
-                          <option key={filter.value} value={filter.value}>{filter.label}</option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-                ) : null}
-
-                <label className="block min-w-0">
-                  <div className="mb-2 flex items-center justify-between">
-                  <span>Inicio en timeline</span>
-                  <span>{selectedClip.startTime.toFixed(2)}s</span>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max={Math.max(totalDuration + 5, selectedClip.startTime + 5)}
-                  step="0.01"
-                  value={selectedClip.startTime}
-                  onPointerDown={() => beginHistoryTransaction(clips)}
-                  onPointerUp={endHistoryTransaction}
-                  onChange={(event) => updateClip(selectedClip.id, { startTime: Number(event.target.value) }, { commitHistory: false })}
-                  className="w-full accent-sky-400"
-                />
-              </label>
-
-               <label className="block min-w-0">
-                <div className="mb-2 flex items-center justify-between">
-                  <span>Trim inicio</span>
-                  <span>{selectedClip.trimStart.toFixed(2)}s</span>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max={Math.max(0, selectedClip.trimEnd - MIN_CLIP_DURATION)}
-                  step="0.01"
-                  value={selectedClip.trimStart}
-                  onPointerDown={() => beginHistoryTransaction(clips)}
-                  onPointerUp={endHistoryTransaction}
-                  onChange={(event) => updateClip(selectedClip.id, { trimStart: Number(event.target.value) }, { commitHistory: false })}
-                  className="w-full accent-emerald-400"
-                />
-              </label>
-
-               <label className="block min-w-0">
-                <div className="mb-2 flex items-center justify-between">
-                  <span>Trim fin</span>
-                  <span>{selectedClip.trimEnd.toFixed(2)}s</span>
-                </div>
-                <input
-                  type="range"
-                  min={selectedClip.trimStart + MIN_CLIP_DURATION}
-                  max={isMediaClip(selectedClip) ? selectedClip.duration : Math.max(60, selectedClip.trimEnd + 30)}
-                  step="0.01"
-                  value={selectedClip.trimEnd}
-                  onPointerDown={() => beginHistoryTransaction(clips)}
-                  onPointerUp={endHistoryTransaction}
-                  onChange={(event) => updateClip(selectedClip.id, { trimEnd: Number(event.target.value) }, { commitHistory: false })}
-                  className="w-full accent-emerald-400"
-                />
-              </label>
-
-              {selectedClip.kind === 'audio' || selectedClip.kind === 'video' ? (
-                <label className="block min-w-0">
-                  <div className="mb-2 flex items-center justify-between">
-                    <span>Volumen</span>
-                    <span>{Math.round(selectedClip.volume * 100)}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="2"
-                    step="0.05"
-                    value={selectedClip.volume}
-                    onPointerDown={() => beginHistoryTransaction(clips)}
-                    onPointerUp={endHistoryTransaction}
-                    onChange={(event) => updateClip(selectedClip.id, { volume: Number(event.target.value) }, { commitHistory: false })}
-                    className="w-full accent-orange-400"
-                  />
-                </label>
-              ) : null}
-
-              {selectedClip.kind === 'audio' || selectedClip.kind === 'video' ? (
-                <label className="flex items-center justify-between rounded-lg border border-white/[0.07] bg-white/[0.02] px-3 py-3">
-                  <span>Mute</span>
-                  <input
-                    type="checkbox"
-                    checked={selectedClip.muted}
-                    onChange={(event) => updateClip(selectedClip.id, { muted: event.target.checked })}
-                    className="h-4 w-4 accent-emerald-400"
-                  />
-                </label>
-              ) : null}
-
-                {selectedClip.kind === 'text' ? (
-                  <>
-                    <label className="block">
-                      <div className="mb-2 flex items-center justify-between">
-                        <span>Tamano texto</span>
-                        <span>{Math.round(selectedClip.fontSize ?? 42)}px</span>
-                      </div>
-                      <input
-                        type="range"
-                        min="20"
-                        max="120"
-                        step="1"
-                        value={selectedClip.fontSize ?? 42}
-                        onPointerDown={() => beginHistoryTransaction(clips)}
-                        onPointerUp={endHistoryTransaction}
-                        onChange={(event) => updateClip(selectedClip.id, { fontSize: Number(event.target.value) }, { commitHistory: false })}
-                        className="w-full accent-fuchsia-400"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="mb-2 block">Texto</span>
-                      <textarea
-                      value={selectedClip.text ?? ''}
-                      onFocus={() => beginHistoryTransaction(clips)}
-                      onBlur={endHistoryTransaction}
-                      onChange={(event) => updateClip(selectedClip.id, { text: event.target.value, name: event.target.value.slice(0, 20) || 'Texto' }, { commitHistory: false })}
-                      className="h-28 min-w-0 w-full rounded-lg border border-white/10 bg-black/30 px-3 py-3 text-white"
-                    />
-                  </label>
-                  <div className="grid min-w-0 grid-cols-2 gap-3">
-                    <label className="block min-w-0">
-                      <span className="mb-2 block">Texto</span>
-                      <input type="color" value={selectedClip.color ?? '#ffffff'} onChange={(event) => updateClip(selectedClip.id, { color: event.target.value })} className="h-12 w-full rounded-lg border border-white/10 bg-black/30 p-2" />
-                    </label>
-                    <label className="block min-w-0">
-                      <span className="mb-2 block">Fondo</span>
-                      <input type="color" value={(selectedClip.background ?? '#020617').slice(0, 7)} onChange={(event) => updateClip(selectedClip.id, { background: `${event.target.value}cc` })} className="h-12 w-full rounded-lg border border-white/10 bg-black/30 p-2" />
-                    </label>
-                  </div>
-                </>
-              ) : null}
+                      <div className="ui-scroll mt-3 min-h-0 min-w-0 flex-1 overflow-y-auto pr-1">
+                        <ClipInspector
+                          key={selectedClip.id}
+                          clip={selectedClip}
+                          tracks={tracks}
+                          currentTime={currentTime}
+                          onUpdate={(patch, options) => updateClip(selectedClip.id, patch, options)}
+                          onBeginEdit={() => beginHistoryTransaction(clips)}
+                          onEndEdit={endHistoryTransaction}
+                          onSeek={seekTo}
+                          onSplit={() => splitClip(selectedClip.id)}
+                          onCopy={() => copyClip(selectedClip.id)}
+                          onDuplicate={duplicateSelectedClips}
+                          onDelete={() => deleteClip(selectedClip.id)}
+                          onNudge={(amount) => nudgeClip(selectedClip.id, amount)}
+                          onToggleReverse={() => toggleClipReverse(selectedClip)}
+                        />
                       </div>
                     ) : (
                       <div className="mt-5 rounded-lg border border-dashed border-white/12 bg-slate-950/20 px-4 py-10 text-sm text-slate-400">

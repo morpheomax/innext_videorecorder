@@ -1,0 +1,268 @@
+import { useRef, useState } from 'react';
+import { FILTER_PRESETS, TRANSITION_TYPES } from '../../core/engine/composition';
+import { COLOR_LOOKS, TEXT_TEMPLATES } from '../../features/editor/model/presets';
+import { clipDuration, isMediaClip, isVisualClip } from '../../features/editor/timeline-utils';
+import type { ClipTransition, EditorClip, TransitionType } from '../../features/editor/types';
+import { Icon } from '../ui/Icon';
+
+function formatClock(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60)
+    .toString()
+    .padStart(2, '0');
+  return `${minutes}:${secs}`;
+}
+
+function EmptyHint({ children }: { children: React.ReactNode }) {
+  return <p className="rounded-lg border border-dashed border-white/10 px-4 py-6 text-center text-xs leading-5 text-zinc-500">{children}</p>;
+}
+
+function ClipList({ clips, selectedId, onSelect, describe }: { clips: EditorClip[]; selectedId: string | null; onSelect: (clip: EditorClip) => void; describe: (clip: EditorClip) => string }) {
+  if (clips.length === 0) {
+    return null;
+  }
+  return (
+    <ul className="space-y-1">
+      {clips.map((clip) => (
+        <li key={clip.id}>
+          <button
+            type="button"
+            className={[
+              'w-full rounded-md border px-3 py-2 text-left transition-colors',
+              clip.id === selectedId ? 'border-emerald-400/40 bg-emerald-400/[0.07]' : 'border-white/[0.06] bg-white/[0.02] hover:bg-white/[0.05]',
+            ].join(' ')}
+            onClick={() => onSelect(clip)}
+          >
+            <span className="block truncate text-[13px] text-zinc-100">{(clip.text ?? clip.name).split('\n')[0]}</span>
+            <span className="mt-0.5 block font-mono text-[11px] text-zinc-500">{describe(clip)}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// ----- Text -----
+
+export function TextPanel({ draft, onDraftChange, onAdd, clips, selectedId, onSelect }: { draft: string; onDraftChange: (value: string) => void; onAdd: (patch?: Partial<EditorClip>, sample?: string) => void; clips: EditorClip[]; selectedId: string | null; onSelect: (clip: EditorClip) => void }) {
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2">
+        <p className="ui-section-title">Plantillas</p>
+        <div className="grid grid-cols-2 gap-2">
+          {TEXT_TEMPLATES.map((template) => (
+            <button
+              key={template.id}
+              type="button"
+              className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-3 text-left transition-colors hover:border-emerald-400/40 hover:bg-emerald-400/[0.04]"
+              onClick={() => onAdd(template.patch, template.sample)}
+              title={`Agregar ${template.label.toLowerCase()} en el playhead`}
+            >
+              <span className="block text-[13px] font-medium text-zinc-100">{template.label}</span>
+              <span className="block text-[11px] text-zinc-500">{template.hint}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="space-y-2">
+        <p className="ui-section-title">Texto libre</p>
+        <textarea value={draft} onChange={(event) => onDraftChange(event.target.value)} className="ui-input min-h-[64px] w-full resize-y py-2" placeholder="Escribe un titulo" rows={2} />
+        <button type="button" className="ui-btn ui-btn-primary w-full" onClick={() => onAdd()}>
+          Agregar texto en el playhead
+        </button>
+      </div>
+      <ClipList clips={clips} selectedId={selectedId} onSelect={onSelect} describe={(clip) => `${formatClock(clip.startTime)} · ${clipDuration(clip).toFixed(1)} s`} />
+    </div>
+  );
+}
+
+// ----- Captions -----
+
+interface CaptionsPanelProps {
+  draft: string;
+  onDraftChange: (value: string) => void;
+  onAdd: () => void;
+  captions: EditorClip[];
+  selected: EditorClip | null;
+  onSelect: (clip: EditorClip) => void;
+  onImport: (file: File) => void;
+  onExport: (format: 'srt' | 'vtt') => void;
+  onApplyStyleToAll: (source: EditorClip) => void;
+}
+
+export function CaptionsPanel({ draft, onDraftChange, onAdd, captions, selected, onSelect, onImport, onExport, onApplyStyleToAll }: CaptionsPanelProps) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const selectedCaption = selected?.caption ? selected : null;
+
+  return (
+    <div className="space-y-4">
+      <input
+        ref={inputRef}
+        type="file"
+        accept=".srt,.vtt,text/vtt,application/x-subrip"
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) {
+            onImport(file);
+          }
+          event.target.value = '';
+        }}
+      />
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" className="ui-btn col-span-2" onClick={() => inputRef.current?.click()}>
+          <Icon name="upload" />
+          Importar SRT o VTT
+        </button>
+        <button type="button" className="ui-btn" onClick={() => onExport('srt')} disabled={captions.length === 0}>
+          <Icon name="download" />
+          Exportar SRT
+        </button>
+        <button type="button" className="ui-btn" onClick={() => onExport('vtt')} disabled={captions.length === 0}>
+          <Icon name="download" />
+          Exportar VTT
+        </button>
+      </div>
+
+      <div className="space-y-2">
+        <p className="ui-section-title">Nuevo subtitulo</p>
+        <textarea value={draft} onChange={(event) => onDraftChange(event.target.value)} className="ui-input min-h-[64px] w-full resize-y py-2" placeholder="Escribe el subtitulo" rows={2} />
+        <button type="button" className="ui-btn ui-btn-primary w-full" onClick={onAdd}>
+          Insertar en el playhead
+        </button>
+      </div>
+
+      {selectedCaption ? (
+        <button type="button" className="ui-btn ui-btn-ghost w-full" onClick={() => onApplyStyleToAll(selectedCaption)}>
+          Usar el estilo de este subtitulo en todos
+        </button>
+      ) : null}
+
+      {captions.length === 0 ? (
+        <EmptyHint>Los subtitulos aparecen en el video exportado y tambien se pueden descargar como SRT o VTT.</EmptyHint>
+      ) : (
+        <div className="space-y-2">
+          <p className="ui-section-title">{captions.length} subtitulos</p>
+          <ClipList clips={captions} selectedId={selected?.id ?? null} onSelect={onSelect} describe={(clip) => `${formatClock(clip.startTime)} → ${formatClock(clip.startTime + clipDuration(clip))}`} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ----- Transitions -----
+
+interface TransitionsPanelProps {
+  selected: EditorClip | null;
+  onApply: (side: 'transitionIn' | 'transitionOut', value: ClipTransition | undefined) => void;
+  onDissolveTrack: (clip: EditorClip, duration: number) => void;
+}
+
+export function TransitionsPanel({ selected, onApply, onDissolveTrack }: TransitionsPanelProps) {
+  const [duration, setDuration] = useState(0.6);
+  const [side, setSide] = useState<'transitionIn' | 'transitionOut'>('transitionIn');
+
+  if (!selected || !isVisualClip(selected)) {
+    return <EmptyHint>Selecciona un clip de video, imagen o texto para aplicarle una transicion de entrada o salida.</EmptyHint>;
+  }
+
+  const current = selected[side];
+  const maxDuration = Math.max(0.1, clipDuration(selected) / 2);
+
+  return (
+    <div className="space-y-4">
+      <div className="ui-segmented w-full" role="radiogroup" aria-label="Aplicar a">
+        {(['transitionIn', 'transitionOut'] as const).map((value) => (
+          <button key={value} type="button" role="radio" aria-checked={side === value} className="ui-segment flex-1" data-active={side === value} onClick={() => setSide(value)}>
+            {value === 'transitionIn' ? 'Entrada' : 'Salida'}
+          </button>
+        ))}
+      </div>
+      <div className="space-y-1.5">
+        <p className="ui-label">Duracion</p>
+        <div className="ui-segmented w-full" role="radiogroup" aria-label="Duracion">
+          {[0.3, 0.6, 1, 1.5].map((value) => (
+            <button key={value} type="button" role="radio" aria-checked={duration === value} className="ui-segment flex-1" data-active={duration === value} onClick={() => setDuration(value)}>
+              {value}s
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        {TRANSITION_TYPES.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            className={[
+              'rounded-md border px-2.5 py-2 text-left text-xs transition-colors',
+              current?.type === option.value ? 'border-emerald-400/50 bg-emerald-400/10 text-white' : 'border-white/[0.07] bg-white/[0.02] text-zinc-300 hover:bg-white/[0.05]',
+            ].join(' ')}
+            onClick={() => onApply(side, { type: option.value as TransitionType, duration: Math.min(duration, maxDuration) })}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+      <div className="flex gap-2">
+        <button type="button" className="ui-btn ui-btn-ghost flex-1" onClick={() => onApply(side, undefined)} disabled={!current}>
+          Quitar {side === 'transitionIn' ? 'entrada' : 'salida'}
+        </button>
+      </div>
+      <div className="ui-card space-y-2 p-3">
+        <p className="text-[13px] font-medium text-zinc-100">Disolvencia en toda la pista</p>
+        <p className="ui-hint">Aplica una disolvencia cruzada en cada corte entre clips pegados de esta pista.</p>
+        <button type="button" className="ui-btn w-full" onClick={() => onDissolveTrack(selected, duration)}>
+          Aplicar en todos los cortes
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ----- Effects -----
+
+export function EffectsPanel({ selected, onUpdate, onToggleReverse }: { selected: EditorClip | null; onUpdate: (patch: Partial<EditorClip>) => void; onToggleReverse: () => void }) {
+  if (!selected || !isVisualClip(selected)) {
+    return <EmptyHint>Selecciona un clip de video, imagen o texto para aplicar looks de color y filtros.</EmptyHint>;
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2">
+        <p className="ui-section-title">Looks</p>
+        <div className="grid grid-cols-2 gap-2">
+          {COLOR_LOOKS.map((look) => (
+            <button
+              key={look.id}
+              type="button"
+              className="flex items-center gap-2 rounded-md border border-white/[0.07] bg-white/[0.02] p-2 text-left text-xs text-zinc-200 transition-colors hover:border-emerald-400/40"
+              onClick={() => onUpdate({ adjustments: { ...look.adjustments }, filter: look.filter ?? 'none' })}
+            >
+              <span className="h-7 w-7 shrink-0 rounded" style={{ background: look.swatch }} aria-hidden="true" />
+              {look.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="space-y-2">
+        <p className="ui-section-title">Filtros</p>
+        <div className="flex flex-wrap gap-1.5">
+          {FILTER_PRESETS.map((filter) => (
+            <button key={filter.value} type="button" className="ui-btn ui-btn-sm" data-active={(selected.filter ?? 'none') === filter.value} onClick={() => onUpdate({ filter: filter.value })}>
+              {filter.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <button type="button" className="ui-btn ui-btn-ghost w-full" onClick={() => onUpdate({ adjustments: undefined, filter: 'none' })}>
+        Restablecer color
+      </button>
+      {isMediaClip(selected) ? (
+        <button type="button" className="ui-btn w-full" data-active={Boolean(selected.reversed)} onClick={onToggleReverse}>
+          {selected.reversed ? 'Quitar reversa' : 'Reproducir en reversa'}
+        </button>
+      ) : null}
+      <p className="ui-hint">Los ajustes finos (brillo, contraste, temperatura, vineta) estan en el inspector, seccion Color y efectos.</p>
+    </div>
+  );
+}
