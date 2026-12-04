@@ -13,6 +13,8 @@ export interface RecordingMeta {
   format?: StudioFormat;
   /** Media file in the media store. */
   assetId: string;
+  /** Small JPEG data URL used as poster in the library. */
+  thumbnail?: string;
 }
 
 export interface RecordingEntry extends RecordingMeta {

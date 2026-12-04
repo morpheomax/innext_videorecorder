@@ -8,18 +8,8 @@ const description =
 ---
 
 <SiteLayout title={title} description={description}>
-  <main class="shell py-8 md:py-10">
-    <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
-      <div>
-        <a href="/" class="text-sm text-sky-300">Volver al sitio</a>
-        <h1 class="mt-3 text-3xl font-semibold text-white md:text-4xl">Studio Recorder</h1>
-        <p class="mt-2 max-w-3xl text-sm leading-7 text-slate-400">
-          Set profesional para grabar tutoriales estilo streaming con camara personalizable, mezcla de audio y base lista
-          para editar en timeline multipista dentro del mismo navegador.
-        </p>
-      </div>
-    </div>
-
+  <main class="app-root h-screen overflow-hidden">
+    <h1 class="sr-only">Studio Recorder: grabador de pantalla y editor en el navegador</h1>
     <StudioApp client:only="react" />
   </main>
 </SiteLayout>

@@ -14,11 +14,11 @@ import { RecorderPipeline, extensionForMime, pickMimeType } from '../../core/rec
 import { studioStorage, type RecordingMeta } from '../../core/storage/studio-storage';
 import { describeStorageError, mediaStore, type AssetWriter, type StorageEstimateInfo } from '../../core/storage/media-store';
 import type { EditorAsset } from '../../features/editor/types';
+import { Icon, type AppIconName } from '../ui/Icon';
 
 type RecorderState = 'inactive' | 'recording' | 'paused';
 type Toast = { id: number; message: string; tone: 'success' | 'error' | 'info' };
 type StudioView = 'studio' | 'editor';
-type DeviceStatusTone = 'ready' | 'warning' | 'idle';
 type AudioSourceMode = 'both' | 'mic' | 'system';
 type CameraSizePreset = 'small' | 'medium' | 'large' | 'full';
 
@@ -110,6 +110,25 @@ const VIDEO_BITRATE_BY_FORMAT: Record<StudioFormat, number> = {
   '1:1': 4_500_000,
 };
 
+/** Small JPEG data URL of the current composition, used as a library poster. */
+function captureThumbnail(source: HTMLCanvasElement | null) {
+  if (!source || source.width === 0) {
+    return null;
+  }
+
+  try {
+    const width = 320;
+    const height = Math.round((source.height / source.width) * width);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext('2d')?.drawImage(source, 0, 0, width, height);
+    return canvas.toDataURL('image/jpeg', 0.72);
+  } catch {
+    return null;
+  }
+}
+
 function formatSeconds(seconds: number) {
   const hrs = Math.floor(seconds / 3600)
     .toString()
@@ -199,7 +218,7 @@ export default function StudioApp() {
     moveCameraTo: (_position: PositionPreset) => {},
   });
 
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [cameras, setCameras] = useState<MediaDeviceOption[]>([]);
   const [mics, setMics] = useState<MediaDeviceOption[]>([]);
   const [selectedCamera, setSelectedCamera] = useState('');
@@ -222,6 +241,8 @@ export default function StudioApp() {
   const [latestRecordingUrl, setLatestRecordingUrl] = useState<string | null>(null);
   const [latestRecordingMime, setLatestRecordingMime] = useState('video/webm');
   const [view, setView] = useState<StudioView>('studio');
+  const [studioTab, setStudioTab] = useState<'set' | 'library'>('set');
+  const [screenReady, setScreenReady] = useState(false);
   const [editorAsset, setEditorAsset] = useState<EditorAsset | null>(null);
   const [editorSessionKey, setEditorSessionKey] = useState(0);
   const [recordings, setRecordings] = useState<RecordingMeta[]>([]);
@@ -230,10 +251,6 @@ export default function StudioApp() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [storageInfo, setStorageInfo] = useState<StorageEstimateInfo | null>(null);
 
-  const activePositionLabel = useMemo(
-    () => POSITION_PRESETS.find((entry) => entry.value === activePosition)?.label ?? 'Inferior derecha',
-    [activePosition],
-  );
 
   // The compositor canvas lives outside React so it survives studio <-> editor switches.
   const mountPreview = useCallback((node: HTMLDivElement | null) => {
@@ -570,6 +587,7 @@ export default function StudioApp() {
 
       const connectedSystemAudio = mixer.setSystemStream(stream);
       setHasSystemAudio(connectedSystemAudio);
+      setScreenReady(true);
 
       mixer.setSystemGain(audioSourceMode === 'mic' ? 0 : systemGain);
 
@@ -577,6 +595,7 @@ export default function StudioApp() {
         compositor.setScreenStream(null);
         mixer.setSystemStream(null);
         setHasSystemAudio(false);
+        setScreenReady(false);
 
         if (recordingStateRef.current !== 'inactive') {
           addToast('Se dejo de compartir la pantalla. Guardando la grabacion...', 'info');
@@ -747,6 +766,7 @@ export default function StudioApp() {
       setRecordingState('inactive');
     }
 
+    const thumbnail = captureThumbnail(compositorRef.current?.getCanvas() ?? null);
     let durationMs = result?.durationMs ?? Math.round(recorder.getElapsedMs());
     let blob: Blob | null = null;
     let assetId: string | null = null;
@@ -794,6 +814,7 @@ export default function StudioApp() {
           sizeBytes: blob.size,
           format: active.format,
           assetId,
+          thumbnail: thumbnail ?? undefined,
         });
         await refreshRecordings();
       } catch (error) {
@@ -803,7 +824,8 @@ export default function StudioApp() {
 
     setEditorAsset({ blob, assetId: assetId ?? undefined, name: active.name, format: active.format, durationSeconds: durationMs / 1000 });
     setEditorSessionKey((current) => current + 1);
-    addToast('Grabacion lista. Puedes revisarla o abrirla en el editor.', 'success');
+    setStudioTab('library');
+    addToast('Grabacion guardada. Revisala o abrela en el editor.', 'success');
   }
 
   async function openRecordingInEditor(recordingId: string) {
@@ -884,18 +906,7 @@ export default function StudioApp() {
   // Window listeners read the latest handlers through this ref (no stale closures).
   hotkeyHandlersRef.current = { startRecording, stopRecording, togglePause, moveCameraTo };
 
-  const recordButtonLabel =
-    recordingState === 'inactive' ? 'Grabar' : recordingState === 'recording' ? 'Detener' : 'Detener';
 
-  const deviceSummary = useMemo(() => {
-    const cameraReady = cameras.length > 0;
-    const micReady = mics.length > 0;
-    const tone: DeviceStatusTone = cameraReady || micReady ? 'ready' : probingDevices ? 'warning' : 'idle';
-    const text = cameraReady || micReady
-      ? `${cameras.length} camaras · ${mics.length} microfonos detectados`
-      : 'Autoriza camara y microfono para ver dispositivos reales';
-    return { tone, text };
-  }, [cameras.length, mics.length, probingDevices]);
 
   const permissionLabel = useMemo(() => {
     const parts = [
@@ -905,122 +916,155 @@ export default function StudioApp() {
     return parts.join(' · ');
   }, [deviceAccess]);
 
-  const audioModeLabel = useMemo(() => {
-    return audioSourceOptions.find((option) => option.value === audioSourceMode)?.label ?? 'Mic + sistema';
-  }, [audioSourceMode]);
 
-  const cameraSizeLabel = useMemo(() => {
-    return cameraSizeOptions.find((option) => option.value === cameraSize)?.label ?? 'Normal';
-  }, [cameraSize]);
+
+  const isRecording = recordingState !== 'inactive';
+  const audioReady = audioSourceMode === 'system' ? hasSystemAudio : Boolean(selectedMic) || hasSystemAudio;
+  const audioHint = hasSystemAudio
+    ? 'La fuente compartida entrega audio del sistema.'
+    : audioSourceMode === 'system'
+      ? 'La fuente actual no entrega audio del sistema. Comparte una pestana con audio.'
+      : 'Sin audio del sistema en esta fuente; se usara el microfono.';
+
+  const toastStack = (
+    <div className="pointer-events-none fixed bottom-4 right-4 z-50 flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2" role="status" aria-live="polite">
+      {toasts.map((toast) => (
+        <div
+          key={toast.id}
+          className={[
+            'flex items-start gap-2.5 rounded-lg border bg-[#181b20]/95 px-3.5 py-2.5 text-[13px] text-zinc-100 shadow-2xl shadow-black/40 backdrop-blur',
+            toast.tone === 'error' ? 'border-red-400/30' : 'border-white/10',
+          ].join(' ')}
+        >
+          <span
+            className={[
+              'mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full',
+              toast.tone === 'success' ? 'bg-emerald-400' : toast.tone === 'error' ? 'bg-red-400' : 'bg-sky-400',
+            ].join(' ')}
+          />
+          <span>{toast.message}</span>
+        </div>
+      ))}
+    </div>
+  );
 
   if (view === 'editor') {
     return (
       <>
         <StudioEditor initialAsset={editorAsset} sessionKey={editorSessionKey} onBackToStudio={() => setView('studio')} />
-
-        <div className="pointer-events-none fixed bottom-5 right-5 z-50 flex w-[min(360px,calc(100vw-2rem))] flex-col gap-3">
-          {toasts.map((toast) => (
-            <div
-              key={toast.id}
-              className={[
-                'rounded-2xl border px-4 py-3 text-sm shadow-xl backdrop-blur',
-                toast.tone === 'success'
-                  ? 'border-emerald-300/20 bg-emerald-400/14 text-emerald-50'
-                  : toast.tone === 'error'
-                    ? 'border-orange-300/25 bg-orange-400/14 text-orange-50'
-                    : 'border-sky-300/20 bg-sky-400/14 text-sky-50',
-              ].join(' ')}
-            >
-              {toast.message}
-            </div>
-          ))}
-        </div>
+        {toastStack}
       </>
     );
   }
 
+  async function downloadRecording(recordingId: string) {
+    const entry = await studioStorage.getRecording(recordingId);
+    if (!entry) {
+      addToast('La grabacion ya no existe.', 'error');
+      await refreshRecordings();
+      return;
+    }
+    const downloadUrl = URL.createObjectURL(entry.blob);
+    const link = document.createElement('a');
+    link.href = downloadUrl;
+    link.download = entry.name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+  }
+
   return (
-    <div className="relative grid min-h-[calc(100vh-8rem)] gap-5 lg:grid-cols-[330px_minmax(0,1fr)]">
-      <aside
-        className={[
-          'glass rounded-[28px] border px-5 py-5 transition duration-300',
-          sidebarOpen ? 'translate-x-0 opacity-100' : 'pointer-events-none -translate-x-6 opacity-0 lg:pointer-events-auto lg:translate-x-0 lg:opacity-100',
-        ].join(' ')}
-      >
-        <div className="mb-6 flex items-center justify-between gap-3">
-          <div>
-            <p className="text-xs uppercase tracking-[0.3em] text-emerald-300">Streaming Studio</p>
-            <h2 className="mt-2 text-xl font-semibold text-white">Set de grabacion local</h2>
+    <div className="app-root flex h-screen flex-col">
+      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-white/[0.07] bg-[#0e1013] px-3 sm:px-4">
+        <a href="/" className="flex items-center gap-2 text-sm font-semibold text-white" title="Volver al sitio">
+          <img src="/favicon.svg" alt="" className="h-5 w-5" />
+          <span className="hidden sm:inline">Studio Recorder</span>
+        </a>
+        <div className="ui-divider hidden sm:block" />
+        <nav className="ui-segmented" aria-label="Secciones">
+          <button type="button" className="ui-segment" data-active={studioTab === 'set'} onClick={() => setStudioTab('set')}>
+            <Icon name="layout" className="h-3.5 w-3.5" />
+            Estudio
+          </button>
+          <button type="button" className="ui-segment" data-active={studioTab === 'library'} onClick={() => setStudioTab('library')}>
+            <Icon name="library" className="h-3.5 w-3.5" />
+            Biblioteca
+            {recordings.length > 0 ? <span className="text-zinc-500">{recordings.length}</span> : null}
+          </button>
+          <button type="button" className="ui-segment" onClick={() => setView('editor')} disabled={isRecording}>
+            <Icon name="film" className="h-3.5 w-3.5" />
+            Editor
+          </button>
+        </nav>
+
+        <div className="ml-auto flex items-center gap-2 sm:gap-3">
+          <div className="hidden items-center gap-3 md:flex" aria-label="Estado de fuentes">
+            <StatusDot label="Pantalla" ready={screenReady} />
+            <StatusDot label="Camara" ready={Boolean(selectedCamera)} />
+            <StatusDot label="Audio" ready={audioReady} />
           </div>
+          <div className="ui-divider hidden md:block" />
+          <span
+            className={[
+              'inline-flex h-8 items-center gap-2 rounded-md px-2.5 font-mono text-[13px] tabular-nums',
+              recordingState === 'recording' ? 'bg-red-500/10 text-red-200' : recordingState === 'paused' ? 'bg-amber-400/10 text-amber-200' : 'text-zinc-400',
+            ].join(' ')}
+            aria-label="Tiempo grabado"
+          >
+            {recordingState === 'recording' ? <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" /> : null}
+            {formatSeconds(secondsRecorded)}
+          </span>
           <button
             type="button"
-            className="rounded-full border border-white/10 px-3 py-2 text-xs text-slate-200 lg:hidden"
-            onClick={() => setSidebarOpen(false)}
+            className="ui-btn ui-icon-btn"
+            disabled={!isRecording}
+            onClick={() => togglePause(false)}
+            aria-label={recordingState === 'paused' ? 'Reanudar grabacion' : 'Pausar grabacion'}
+            title={recordingState === 'paused' ? 'Reanudar (Espacio)' : 'Pausar (Espacio)'}
           >
-            Cerrar
+            <Icon name={recordingState === 'paused' ? 'play' : 'pause'} />
+          </button>
+          <button
+            type="button"
+            className={['ui-btn ui-btn-lg', isRecording ? '' : 'ui-btn-record'].join(' ')}
+            onClick={() => {
+              if (recordingState === 'inactive') {
+                void startRecording();
+              } else {
+                void stopRecording();
+              }
+            }}
+            title="Ctrl/Cmd + R"
+          >
+            <Icon name={isRecording ? 'stop' : 'record'} />
+            {isRecording ? 'Detener' : 'Grabar'}
           </button>
         </div>
+      </header>
 
-        <div className="space-y-5">
-          <section className="rounded-3xl border border-white/8 bg-white/3 p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-white">Fuentes</h3>
-              <span className="text-xs text-slate-400">3 pasos para grabar</span>
+      {studioTab === 'set' ? (
+        <div className="flex min-h-0 flex-1">
+          <aside
+            className={[
+              'ui-scroll w-full shrink-0 overflow-y-auto border-r border-white/[0.07] bg-[#0e1013] sm:w-80',
+              sidebarOpen ? 'block' : 'hidden lg:block',
+            ].join(' ')}
+            aria-label="Configuracion del set"
+          >
+            <div className="flex justify-end border-b border-white/[0.07] px-4 py-2 lg:hidden">
+              <button type="button" className="ui-btn ui-btn-sm" onClick={() => setSidebarOpen(false)}>
+                Ver vista previa
+              </button>
             </div>
-            <div className="grid gap-3">
-              <button type="button" className="btn-primary w-full" onClick={handleScreenSelection}>
-                Elegir pantalla
-              </button>
-              <button
-                type="button"
-                className="rounded-full border border-white/12 bg-slate-950/45 px-4 py-3 text-sm font-semibold text-slate-100 transition hover:border-sky-300/40 hover:text-white disabled:opacity-50"
-                onClick={() => void probeDevices()}
-                disabled={probingDevices}
-              >
-                {probingDevices ? 'Detectando dispositivos...' : 'Detectar camara y microfono'}
-              </button>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  className="rounded-full border border-white/10 bg-slate-950/35 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-emerald-300/40 disabled:opacity-50"
-                  onClick={() => void probeCameraOnly()}
-                  disabled={probingDevices}
-                >
-                  Solo camara
-                </button>
-                <button
-                  type="button"
-                  className="rounded-full border border-white/10 bg-slate-950/35 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-sky-300/40 disabled:opacity-50"
-                  onClick={() => void probeMicOnly()}
-                  disabled={probingDevices}
-                >
-                  Solo microfono
+            <PanelSection title="Fuentes">
+              <div className="flex items-center gap-2">
+                <button type="button" className={['ui-btn flex-1', screenReady ? '' : 'ui-btn-primary'].join(' ')} onClick={handleScreenSelection}>
+                  <Icon name="monitor" />
+                  {screenReady ? 'Cambiar pantalla' : 'Elegir pantalla'}
                 </button>
               </div>
-            </div>
-            <div
-              className={[
-                'mt-4 rounded-2xl border px-3 py-3 text-sm',
-                deviceSummary.tone === 'ready'
-                  ? 'border-emerald-300/20 bg-emerald-400/10 text-emerald-100'
-                  : deviceSummary.tone === 'warning'
-                    ? 'border-amber-300/20 bg-amber-400/10 text-amber-100'
-                    : 'border-white/8 bg-slate-950/35 text-slate-300',
-              ].join(' ')}
-            >
-              <strong className="block text-white">Estado de dispositivos</strong>
-              <span className="mt-1 block">{deviceSummary.text}</span>
-              <span className="mt-2 block text-xs text-slate-400">{permissionLabel}</span>
-            </div>
-            <div className="mt-4 space-y-4 text-sm">
-              <label className="block">
-                <span className="mb-2 block text-slate-300">Camara</span>
-                <select
-                  value={selectedCamera}
-                  onChange={(event) => void handleCameraChange(event.target.value)}
-                  disabled={cameras.length === 0}
-                  className="w-full rounded-2xl border border-white/10 bg-slate-950/70 px-3 py-3 text-slate-100 outline-none"
-                >
+
+              <Field label="Camara" icon="camera">
+                <select value={selectedCamera} onChange={(event) => void handleCameraChange(event.target.value)} disabled={cameras.length === 0} className="ui-select">
                   <option value="">Desactivada</option>
                   {cameras.map((camera) => (
                     <option key={camera.deviceId} value={camera.deviceId}>
@@ -1028,16 +1072,10 @@ export default function StudioApp() {
                     </option>
                   ))}
                 </select>
-              </label>
+              </Field>
 
-              <label className="block">
-                <span className="mb-2 block text-slate-300">Microfono</span>
-                <select
-                  value={selectedMic}
-                  onChange={(event) => void handleMicChange(event.target.value)}
-                  disabled={mics.length === 0}
-                  className="w-full rounded-2xl border border-white/10 bg-slate-950/70 px-3 py-3 text-slate-100 outline-none"
-                >
+              <Field label="Microfono" icon="mic">
+                <select value={selectedMic} onChange={(event) => void handleMicChange(event.target.value)} disabled={mics.length === 0} className="ui-select">
                   <option value="">Desactivado</option>
                   {mics.map((mic) => (
                     <option key={mic.deviceId} value={mic.deviceId}>
@@ -1045,509 +1083,348 @@ export default function StudioApp() {
                     </option>
                   ))}
                 </select>
-              </label>
+              </Field>
 
               {cameras.length === 0 || mics.length === 0 ? (
-                <p className="rounded-2xl border border-dashed border-white/10 bg-slate-950/20 px-3 py-3 text-xs leading-6 text-slate-400">
-                  Si no ves los nombres del equipo, pulsa <strong className="text-slate-200">Detectar camara y microfono</strong>.
-                  Algunos navegadores no exponen dispositivos hasta que autorizas permisos.
-                </p>
+                <div className="space-y-2 rounded-lg border border-dashed border-white/10 p-3">
+                  <p className="ui-hint">El navegador muestra tus dispositivos despues de autorizar el acceso.</p>
+                  <button type="button" className="ui-btn ui-btn-sm w-full" onClick={() => void probeDevices()} disabled={probingDevices}>
+                    {probingDevices ? 'Detectando...' : 'Permitir camara y microfono'}
+                  </button>
+                  <div className="flex gap-2">
+                    <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm flex-1" onClick={() => void probeCameraOnly()} disabled={probingDevices}>
+                      Solo camara
+                    </button>
+                    <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm flex-1" onClick={() => void probeMicOnly()} disabled={probingDevices}>
+                      Solo microfono
+                    </button>
+                  </div>
+                </div>
               ) : null}
+              <p className="ui-hint">{permissionLabel}</p>
+            </PanelSection>
 
-              <label className="flex items-center justify-between gap-3 rounded-2xl border border-white/8 bg-slate-950/35 px-3 py-3 text-slate-200">
-                <span>Espejo de camara</span>
-                <input
-                  type="checkbox"
-                  checked={mirrorCamera}
-                  onChange={(event) => setMirrorCamera(event.target.checked)}
-                  className="h-4 w-4 accent-emerald-400"
-                />
-              </label>
-            </div>
-          </section>
-
-          <section className="rounded-3xl border border-white/8 bg-white/3 p-4">
-            <h3 className="text-sm font-semibold text-white">Formato y estilo</h3>
-            <div className="mt-4 grid gap-3">
-              <div className="grid grid-cols-3 gap-2">
-                {formatOptions.map((option) => (
+            <PanelSection title="Audio">
+              <div className="ui-segmented flex w-full" role="radiogroup" aria-label="Fuente de audio">
+                {audioSourceOptions.map((option) => (
                   <button
                     key={option.value}
                     type="button"
-                    onClick={() => setFormat(option.value)}
-                    disabled={recordingState !== 'inactive'}
-                    title={recordingState !== 'inactive' ? 'No se puede cambiar el formato durante la grabacion' : undefined}
-                    className={[
-                      'rounded-2xl border px-3 py-3 text-left text-sm transition disabled:cursor-not-allowed disabled:opacity-50',
-                      format === option.value
-                        ? 'border-emerald-300/60 bg-emerald-400/12 text-white'
-                        : 'border-white/10 bg-slate-950/35 text-slate-300 hover:border-white/20',
-                    ].join(' ')}
+                    role="radio"
+                    aria-checked={audioSourceMode === option.value}
+                    className="ui-segment"
+                    data-active={audioSourceMode === option.value}
+                    title={option.hint}
+                    onClick={() => setAudioSourceMode(option.value)}
                   >
-                    <span className="block font-semibold">{option.label}</span>
-                    <span className="mt-1 block text-xs text-slate-400">{option.hint}</span>
+                    {option.value === 'both' ? 'Mic + sistema' : option.value === 'mic' ? 'Microfono' : 'Sistema'}
                   </button>
                 ))}
               </div>
+              <RangeField label="Microfono" value={micGain} onChange={setMicGain} disabled={audioSourceMode === 'system'} />
+              <RangeField label="Sistema" value={systemGain} onChange={setSystemGain} disabled={audioSourceMode === 'mic'} />
+              <p className={['text-xs leading-5', hasSystemAudio ? 'text-emerald-300/80' : 'text-zinc-500'].join(' ')}>{audioHint}</p>
+            </PanelSection>
 
-              <div className="grid grid-cols-3 gap-2">
-                {shapeOptions.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => setShape(option.value)}
-                    className={[
-                      'rounded-2xl border px-3 py-3 text-sm transition',
-                      shape === option.value
-                        ? 'border-sky-300/60 bg-sky-400/12 text-white'
-                        : 'border-white/10 bg-slate-950/35 text-slate-300 hover:border-white/20',
-                    ].join(' ')}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-
-              <label className="block">
-                <span className="mb-2 block text-sm text-slate-300">Color de borde</span>
+            <PanelSection title="Camara">
+              <Field label="Forma">
+                <div className="ui-segmented flex w-full">
+                  {shapeOptions.map((option) => (
+                    <button key={option.value} type="button" className="ui-segment" data-active={shape === option.value} onClick={() => setShape(option.value)}>
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </Field>
+              <div className="flex items-center justify-between gap-3">
+                <span className="ui-label">Color de borde</span>
                 <input
                   type="color"
                   value={borderColor}
                   onChange={(event) => setBorderColor(event.target.value)}
-                  className="h-12 w-full rounded-2xl border border-white/10 bg-slate-950/70 p-2"
+                  className="h-7 w-12 cursor-pointer rounded border border-white/10 bg-transparent p-0.5"
+                  aria-label="Color de borde de la camara"
                 />
+              </div>
+              <label className="flex cursor-pointer items-center justify-between gap-3">
+                <span className="ui-label">Espejo</span>
+                <input type="checkbox" checked={mirrorCamera} onChange={(event) => setMirrorCamera(event.target.checked)} className="h-4 w-4 accent-emerald-400" />
               </label>
-            </div>
-          </section>
+            </PanelSection>
 
-          <section className="rounded-3xl border border-white/8 bg-white/3 p-4">
-            <h3 className="text-sm font-semibold text-white">Audio y cursor</h3>
-            <div className="mt-4 space-y-3 text-sm">
-              <div>
-                <div className="mb-2 flex items-center justify-between gap-3">
-                  <span className="text-slate-300">Fuente de audio</span>
-                  <span className="text-[11px] text-slate-500">{audioModeLabel}</span>
+            <PanelSection title="Salida">
+              <Field label="Formato">
+                <div className="ui-segmented flex w-full">
+                  {formatOptions.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      className="ui-segment"
+                      data-active={format === option.value}
+                      onClick={() => setFormat(option.value)}
+                      disabled={isRecording}
+                      title={isRecording ? 'No se puede cambiar el formato durante la grabacion' : option.hint}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {audioSourceOptions.map((option) => {
-                    const unavailableSystemOnly = option.value === 'system' && !hasSystemAudio;
+                <p className="ui-hint mt-1.5">{formatOptions.find((option) => option.value === format)?.hint}</p>
+              </Field>
+              <Field label="Cursor" icon="cursor">
+                <select value={cursorMode} onChange={(event) => setCursorMode(event.target.value as 'always' | 'motion' | 'never')} className="ui-select">
+                  <option value="always">Siempre visible</option>
+                  <option value="motion">Solo al moverlo</option>
+                  <option value="never">Oculto</option>
+                </select>
+              </Field>
+            </PanelSection>
 
-                    return (
-                      <button
-                        key={option.value}
-                        type="button"
-                        onClick={() => setAudioSourceMode(option.value)}
-                        title={option.hint}
-                        className={[
-                          'rounded-2xl border px-2 py-2 text-center text-xs font-medium transition',
-                          audioSourceMode === option.value
-                            ? 'border-emerald-300/60 bg-emerald-400/12 text-white'
-                            : 'border-white/10 bg-slate-950/35 text-slate-300 hover:border-white/20',
-                          unavailableSystemOnly ? 'opacity-70' : '',
-                        ].join(' ')}
-                      >
-                        {option.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="rounded-2xl border border-white/8 bg-slate-950/35 px-3 py-3">
-                  <div className="mb-2 flex items-center justify-between text-xs text-slate-300">
-                    <span>Mic</span>
-                    <span>{Math.round(micGain * 100)}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="2"
-                    step="0.1"
-                    value={micGain}
-                    onChange={(event) => setMicGain(Number(event.target.value))}
-                    disabled={audioSourceMode === 'system'}
-                    className="w-full accent-emerald-400"
-                  />
-                </label>
-
-                <label className="rounded-2xl border border-white/8 bg-slate-950/35 px-3 py-3">
-                  <div className="mb-2 flex items-center justify-between text-xs text-slate-300">
-                    <span>Sistema</span>
-                    <span>{Math.round(systemGain * 100)}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min="0"
-                    max="2"
-                    step="0.1"
-                    value={systemGain}
-                    onChange={(event) => setSystemGain(Number(event.target.value))}
-                    disabled={audioSourceMode === 'mic'}
-                    className="w-full accent-sky-400"
-                  />
-                </label>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_180px]">
-                <div className="rounded-2xl border border-white/8 bg-slate-950/35 px-3 py-3 text-xs text-slate-300">
-                  <strong className="block text-sm text-white">Audio activo: {audioModeLabel}</strong>
-                  <span className={hasSystemAudio ? 'text-emerald-300' : 'text-amber-300'}>
-                    {hasSystemAudio
-                      ? 'Disponible en la fuente actual.'
-                      : audioSourceMode === 'system'
-                        ? 'La fuente actual no entrega audio de sistema.'
-                        : 'Si no existe audio del sistema, se usara el microfono activo.'}
-                  </span>
-                </div>
-
-                <label className="rounded-2xl border border-white/8 bg-slate-950/35 px-3 py-3">
-                  <span className="mb-2 block text-xs text-slate-300">Cursor</span>
-                  <select
-                    value={cursorMode}
-                    onChange={(event) => setCursorMode(event.target.value as 'always' | 'motion' | 'never')}
-                    className="w-full rounded-xl border border-white/10 bg-slate-950/70 px-3 py-2 text-sm text-slate-100 outline-none"
-                  >
-                    <option value="always">Siempre visible</option>
-                    <option value="motion">Solo al moverlo</option>
-                    <option value="never">Oculto</option>
-                  </select>
-                </label>
-              </div>
-            </div>
-          </section>
-        </div>
-      </aside>
-
-      <section className="space-y-5">
-        <div className="glass rounded-[30px] border px-4 py-4 sm:px-6 sm:py-6">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-xs uppercase tracking-[0.3em] text-sky-300">Preview = export final</p>
-              <h1 className="mt-2 text-2xl font-semibold text-white sm:text-3xl">Estudio streaming sin registro</h1>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                className="rounded-full border border-white/10 px-4 py-2 text-sm text-slate-200 lg:hidden"
-                onClick={() => setSidebarOpen((current) => !current)}
-              >
-                Ajustes
-              </button>
-
-              <span className="rounded-full border border-white/10 bg-slate-950/45 px-4 py-2 text-sm text-slate-200">
-                {formatSeconds(secondsRecorded)}
-              </span>
-              <button
-                type="button"
-                className={[
-                  'inline-flex items-center justify-center rounded-full px-5 py-3 text-sm font-semibold transition',
-                  recordingState === 'inactive'
-                    ? 'bg-rose-500 text-white hover:bg-rose-400'
-                    : 'bg-amber-400 text-slate-950 hover:bg-amber-300',
-                ].join(' ')}
-                onClick={() => {
-                  if (recordingState === 'inactive') {
-                    void startRecording();
-                  } else {
-                    void stopRecording();
-                  }
-                }}
-              >
-                {recordButtonLabel}
-              </button>
-              <button
-                type="button"
-                className="rounded-full border border-white/10 px-4 py-3 text-sm font-semibold text-slate-200 disabled:opacity-40"
-                disabled={recordingState === 'inactive'}
-                onClick={() => togglePause(false)}
-              >
-                {recordingState === 'paused' ? 'Reanudar' : 'Pausar'}
-              </button>
-            </div>
-          </div>
-
-          <div className="overflow-hidden rounded-[28px] border border-white/8 bg-[#020617] p-3 shadow-[0_25px_120px_rgba(0,0,0,0.45)]">
-            <div ref={mountPreview} className="aspect-video w-full" />
-          </div>
-
-          <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,1.15fr)_minmax(280px,0.85fr)]">
-            <div className="rounded-[24px] border border-white/8 bg-slate-950/35 p-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h2 className="text-sm font-semibold text-white">Camara junto al preview</h2>
-                  <p className="mt-1 text-xs text-slate-400">Posicion activa: {activePositionLabel} · Tamano: {cameraSizeLabel}</p>
-                </div>
-                <span className="rounded-full border border-white/8 px-3 py-1 text-[11px] text-slate-400">Alt + 1..8</span>
-              </div>
-
-              <div className="mt-4 grid grid-cols-4 gap-2">
-                {POSITION_PRESETS.map((preset, index) => (
-                  <button
-                    key={preset.value}
-                    type="button"
-                    onClick={() => moveCameraTo(preset.value)}
-                    title={`${preset.label} · Alt + ${index + 1}`}
-                    aria-label={`${preset.label}. Atajo Alt + ${index + 1}`}
-                    className={[
-                      'flex items-center justify-center rounded-2xl border px-3 py-3 transition',
-                      activePosition === preset.value
-                        ? 'border-emerald-300/60 bg-emerald-400/12 text-white'
-                        : 'border-white/10 bg-slate-950/35 text-slate-300 hover:border-white/20',
-                    ].join(' ')}
-                  >
-                    <CameraPresetIcon position={preset.value} />
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="rounded-[24px] border border-white/8 bg-slate-950/35 p-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h2 className="text-sm font-semibold text-white">Tamano de camara</h2>
-                  <p className="mt-1 text-xs text-slate-400">Achica, agranda o deja la camara casi completa para enfocar mejor.</p>
-                  <p className="mt-1 text-[11px] text-slate-500">En completa se oculta la forma para simular una segunda camara en vivo.</p>
-                </div>
-              </div>
-
-              <div className="mt-4 grid grid-cols-2 gap-2">
-                {cameraSizeOptions.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => setCameraSize(option.value)}
-                    className={[
-                      'flex items-center gap-2 rounded-2xl border px-3 py-3 text-left text-sm transition',
-                      cameraSize === option.value
-                        ? 'border-sky-300/60 bg-sky-400/12 text-white'
-                        : 'border-white/10 bg-slate-950/35 text-slate-300 hover:border-white/20',
-                    ].join(' ')}
-                  >
-                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-white/10 bg-black/20">
-                      <CameraSizeIcon preset={option.value} />
-                    </span>
-                    <span>
-                      <span className="block font-medium">{option.label}</span>
-                      <span className="block text-xs text-slate-400">{option.shortLabel}</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="rounded-[24px] border border-white/8 bg-slate-950/35 p-4 xl:col-span-2">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h2 className="text-sm font-semibold text-white">Fondo de camara</h2>
-                  <p className="mt-1 text-xs text-slate-400">Pensado para presentarte en camara completa: fondo real, difuso, corporativo o color solido.</p>
-                </div>
-                {cameraSize !== 'full' ? (
-                  <span className="rounded-full border border-amber-300/20 bg-amber-400/10 px-3 py-1 text-[11px] text-amber-100">Activa mejor con Completa</span>
-                ) : null}
-              </div>
-
-              <div className="mt-4 grid gap-2 sm:grid-cols-4">
-                {cameraBackgroundOptions.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    title={option.hint}
-                    onClick={() => setCameraBackgroundMode(option.value)}
-                    className={[
-                      'rounded-2xl border px-3 py-3 text-left text-sm transition',
-                      cameraBackgroundMode === option.value
-                        ? 'border-emerald-300/60 bg-emerald-400/12 text-white'
-                        : 'border-white/10 bg-slate-950/35 text-slate-300 hover:border-white/20',
-                    ].join(' ')}
-                  >
-                    <span className="block font-medium">{option.label}</span>
-                    <span className="mt-1 block text-xs text-slate-500">{option.hint}</span>
-                  </button>
-                ))}
-              </div>
-
-              {cameraBackgroundMode === 'solid' ? (
-                <label className="mt-4 block max-w-xs">
-                  <span className="mb-2 block text-xs text-slate-300">Color de fondo</span>
-                  <input
-                    type="color"
-                    value={cameraBackgroundColor}
-                    onChange={(event) => setCameraBackgroundColor(event.target.value)}
-                    className="h-12 w-full rounded-2xl border border-white/10 bg-slate-950/70 p-2"
-                  />
-                </label>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="mt-4 grid gap-3 lg:grid-cols-[1.2fr_0.8fr]">
-            <div className="rounded-[24px] border border-white/8 bg-slate-950/35 p-4">
-              <h2 className="text-sm font-semibold text-white">Atajos del set</h2>
-              <ul className="mt-3 grid gap-3 text-sm text-slate-300 md:grid-cols-2">
+            <PanelSection title="Atajos">
+              <ul className="space-y-2">
                 {hotkeyLabels.map((entry) => (
-                  <li key={entry.combo} className="rounded-2xl border border-white/6 bg-white/3 px-3 py-3">
-                    <strong className="block text-white">{entry.combo}</strong>
-                    <span className="mt-1 block text-slate-400">{entry.action}</span>
+                  <li key={entry.combo} className="flex items-center justify-between gap-3">
+                    <span className="text-xs text-zinc-400">{entry.action}</span>
+                    <kbd className="ui-kbd">{entry.combo}</kbd>
                   </li>
                 ))}
               </ul>
-            </div>
+            </PanelSection>
+          </aside>
 
-            <div className="rounded-[24px] border border-white/8 bg-slate-950/35 p-4">
-              <h2 className="text-sm font-semibold text-white">Estado del flujo</h2>
-              <ul className="mt-3 space-y-3 text-sm text-slate-300">
-                <li className="flex items-center justify-between rounded-2xl border border-white/6 bg-white/3 px-3 py-3">
-                  <span>Pantalla</span>
-                  <strong className="text-white">{captureRef.current?.screenStream ? 'Lista' : 'Pendiente'}</strong>
-                </li>
-                <li className="flex items-center justify-between rounded-2xl border border-white/6 bg-white/3 px-3 py-3">
-                  <span>Camara</span>
-                  <strong className="text-white">{selectedCamera ? 'Activa' : cameras.length > 0 ? 'Lista para elegir' : 'Sin permisos'}</strong>
-                </li>
-                <li className="flex items-center justify-between rounded-2xl border border-white/6 bg-white/3 px-3 py-3">
-                  <span>Audio</span>
-                  <strong className="text-white">
-                    {audioSourceMode === 'system'
-                      ? hasSystemAudio ? 'Sistema listo' : 'Sistema no disponible'
-                      : selectedMic || hasSystemAudio ? audioModeLabel : mics.length > 0 ? 'Mic disponible' : 'Sin permisos'}
-                  </strong>
-                </li>
-                <li className="flex items-center justify-between rounded-2xl border border-white/6 bg-white/3 px-3 py-3">
-                  <span>Grabacion</span>
-                  <strong className="text-white">
-                    {recordingState === 'inactive'
-                      ? 'Lista para iniciar'
-                      : recordingState === 'paused'
-                        ? 'En pausa'
-                        : 'Grabando'}
-                  </strong>
-                </li>
-              </ul>
-            </div>
-          </div>
-        </div>
-
-        <div className="glass rounded-[30px] border px-4 py-5 sm:px-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-xs uppercase tracking-[0.3em] text-emerald-300">Biblioteca local</p>
-              <h2 className="mt-2 text-xl font-semibold text-white">Grabacion lista para entrar a timeline</h2>
-              <p className="mt-2 max-w-2xl text-sm text-slate-400">
-                Al detener el set, podras revisar la grabacion y decidir si quieres abrirla en el editor multipista. Desde ahi ya puedes sumar pistas,
-                ordenar clips, recortar, mezclar audio, importar imagenes y exportar WebM o MP4.
-              </p>
-            </div>
-            <button type="button" className="rounded-full border border-orange-300/20 px-4 py-2 text-sm text-orange-200" onClick={() => void clearLocalData()}>
-              Borrar todo local
-            </button>
-          </div>
-
-          {latestRecordingUrl ? (
-            <div className="mt-5 grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
-              <div className="overflow-hidden rounded-[24px] border border-white/8 bg-black">
-                <video src={latestRecordingUrl} controls className="aspect-video w-full" />
+          <main className={['ui-scroll min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4 lg:p-6', sidebarOpen ? 'hidden lg:flex' : 'flex'].join(' ')}>
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold text-white">Vista previa</h2>
+                <p className="ui-hint">Lo que ves es exactamente lo que se graba. Arrastra la camara para moverla.</p>
               </div>
-              <div className="rounded-[24px] border border-white/8 bg-slate-950/35 p-4 text-sm text-slate-300">
-                <h3 className="text-base font-semibold text-white">Ultima grabacion</h3>
-                <p className="mt-3">Se genero localmente en el navegador. No se envio a ningun servidor.</p>
-                <p className="mt-2 text-slate-400">Formato detectado: {latestRecordingMime}</p>
-                <div className="mt-4 flex flex-wrap gap-3">
-                  <a href={latestRecordingUrl} download={createDownloadName(latestRecordingMime)} className="btn-primary">
-                    Descargar de nuevo
-                  </a>
-                  <button type="button" className="btn-secondary" onClick={() => setView('editor')}>
-                    Editar en timeline
-                  </button>
+              <button type="button" className="ui-btn ui-btn-sm lg:hidden" onClick={() => setSidebarOpen(true)}>
+                <Icon name="sliders" className="h-3.5 w-3.5" />
+                Ajustes
+              </button>
+            </div>
+
+            <div className="flex min-h-0 justify-center">
+              <div className="w-full" style={{ maxWidth: 'calc((100vh - 24rem) * 16 / 9)', minWidth: 'min(100%, 420px)' }}>
+                <div ref={mountPreview} className="aspect-video w-full overflow-hidden rounded-xl border border-white/[0.07] bg-black" />
+              </div>
+            </div>
+
+            <div className="ui-panel grid gap-x-6 gap-y-4 p-4 xl:grid-cols-[auto_minmax(0,1fr)]">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="ui-section-title">Posicion</span>
+                  <kbd className="ui-kbd">Alt + 1..8</kbd>
+                </div>
+                <div className="grid grid-cols-8 gap-1">
+                  {POSITION_PRESETS.map((preset, index) => (
+                    <button
+                      key={preset.value}
+                      type="button"
+                      className="ui-btn ui-icon-btn"
+                      data-active={activePosition === preset.value}
+                      onClick={() => moveCameraTo(preset.value)}
+                      title={`${preset.label} · Alt + ${index + 1}`}
+                      aria-label={`${preset.label}. Atajo Alt + ${index + 1}`}
+                      aria-pressed={activePosition === preset.value}
+                    >
+                      <CameraPresetIcon position={preset.value} />
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <span className="ui-section-title">Tamano</span>
+                <div className="ui-segmented flex w-full">
+                  {cameraSizeOptions.map((option) => (
+                    <button key={option.value} type="button" className="ui-segment" data-active={cameraSize === option.value} onClick={() => setCameraSize(option.value)} title={option.label}>
+                      <CameraSizeIcon preset={option.value} />
+                      {option.value === 'small' ? 'Pequena' : option.value === 'medium' ? 'Normal' : option.value === 'large' ? 'Grande' : 'Completa'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2 xl:col-span-2">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="ui-section-title">Fondo de camara</span>
+                  {cameraSize !== 'full' ? <span className="text-[11px] text-zinc-500">Se aplica en tamano Completa</span> : null}
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="ui-segmented flex flex-1">
+                    {cameraBackgroundOptions.map((option) => (
+                      <button key={option.value} type="button" className="ui-segment" data-active={cameraBackgroundMode === option.value} onClick={() => setCameraBackgroundMode(option.value)} title={option.hint}>
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                  {cameraBackgroundMode === 'solid' ? (
+                    <input
+                      type="color"
+                      value={cameraBackgroundColor}
+                      onChange={(event) => setCameraBackgroundColor(event.target.value)}
+                      className="h-8 w-10 shrink-0 cursor-pointer rounded border border-white/10 bg-transparent p-0.5"
+                      aria-label="Color de fondo"
+                    />
+                  ) : null}
                 </div>
               </div>
             </div>
-          ) : (
-            <div className="mt-5 rounded-[24px] border border-dashed border-white/12 bg-slate-950/25 px-4 py-8 text-sm text-slate-400">
-              Tu grabacion aparecera aqui apenas detengas el set. Podras revisarla, descargarla o abrirla en el editor.
+          </main>
+        </div>
+      ) : (
+        <main className="ui-scroll min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto max-w-6xl space-y-6 p-4 lg:p-8">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-semibold text-white">Biblioteca local</h2>
+                <p className="ui-hint mt-1">Tus grabaciones se guardan solo en este navegador. Nada se sube a un servidor.</p>
+              </div>
+              <button type="button" className="ui-btn ui-btn-sm ui-btn-danger" onClick={() => void clearLocalData()}>
+                <Icon name="trash" className="h-3.5 w-3.5" />
+                Borrar todo
+              </button>
             </div>
-          )}
 
-          <div className="mt-5">
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <h3 className="text-base font-semibold text-white">Biblioteca local de grabaciones</h3>
-              <span className="rounded-full border border-white/10 bg-slate-950/35 px-4 py-2 text-sm text-slate-300">
-                {recordings.length} guardadas
-              </span>
-            </div>
             {storageInfo && storageInfo.quotaBytes > 0 ? (
-              <StorageMeter info={storageInfo} onRequestPersistence={async () => {
-                const granted = await mediaStore.requestPersistence();
-                addToast(granted ? 'El navegador conservara tus datos locales.' : 'El navegador no concedio almacenamiento persistente.', granted ? 'success' : 'info');
-                setStorageInfo(await mediaStore.estimate().catch(() => null));
-              }} />
+              <StorageMeter
+                info={storageInfo}
+                onRequestPersistence={async () => {
+                  const granted = await mediaStore.requestPersistence();
+                  addToast(granted ? 'El navegador conservara tus datos locales.' : 'El navegador no concedio almacenamiento persistente.', granted ? 'success' : 'info');
+                  setStorageInfo(await mediaStore.estimate().catch(() => null));
+                }}
+              />
             ) : null}
 
-            {recordings.length === 0 ? (
-              <div className="rounded-[24px] border border-dashed border-white/12 bg-slate-950/20 px-4 py-8 text-sm text-slate-400">
-                Todavia no hay grabaciones guardadas en este navegador.
-              </div>
-            ) : (
-              <div className="grid gap-3 lg:grid-cols-2">
-                {recordings.map((recording) => (
-                  <article key={recording.id} className="rounded-[24px] border border-white/8 bg-slate-950/35 p-4 text-sm text-slate-300">
-                    <strong className="block text-base text-white">{recording.name}</strong>
-                    <p className="mt-2 text-slate-400">{new Date(recording.createdAt).toLocaleString()}</p>
-                    <div className="mt-2 flex flex-wrap gap-3 text-xs text-slate-400">
-                      <span>{formatSeconds(recording.durationMs / 1000)}</span>
-                      <span>{formatBytes(recording.sizeBytes)}</span>
-                      <span>{recording.mimeType}</span>
-                    </div>
-                    <div className="mt-4 flex flex-wrap gap-2">
-                      <button type="button" className="rounded-full border border-emerald-300/20 bg-emerald-400/10 px-3 py-2 text-xs text-emerald-100" onClick={() => void openRecordingInEditor(recording.id)}>
-                        Abrir en editor
-                      </button>
-                      <button type="button" className="rounded-full border border-white/10 px-3 py-2 text-xs text-slate-200" onClick={async () => {
-                        const entry = await studioStorage.getRecording(recording.id);
-                        if (!entry) {
-                          addToast('La grabacion ya no existe.', 'error');
-                          await refreshRecordings();
-                          return;
-                        }
-                        const downloadUrl = URL.createObjectURL(entry.blob);
-                        const link = document.createElement('a');
-                        link.href = downloadUrl;
-                        link.download = entry.name;
-                        link.click();
-                        setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
-                      }}>
-                        Descargar
-                      </button>
-                      <button type="button" className="rounded-full border border-orange-300/20 px-3 py-2 text-xs text-orange-200" onClick={() => void deleteRecording(recording.id)}>
-                        Eliminar
-                      </button>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      </section>
+            {latestRecordingUrl ? (
+              <section className="ui-panel grid gap-4 p-4 md:grid-cols-[minmax(0,1fr)_minmax(220px,280px)]">
+                <video src={latestRecordingUrl} controls className="aspect-video max-h-[340px] w-full rounded-lg bg-black object-contain" />
+                <div className="flex flex-col gap-3">
+                  <span className="ui-section-title">Ultima grabacion</span>
+                  <p className="text-sm text-zinc-300">Lista para revisar, descargar o editar en la timeline.</p>
+                  <p className="ui-hint">Formato: {latestRecordingMime}</p>
+                  <div className="mt-auto flex flex-wrap gap-2">
+                    <button type="button" className="ui-btn ui-btn-primary" onClick={() => setView('editor')}>
+                      <Icon name="film" />
+                      Editar
+                    </button>
+                    <a href={latestRecordingUrl} download={createDownloadName(latestRecordingMime)} className="ui-btn">
+                      <Icon name="download" />
+                      Descargar
+                    </a>
+                  </div>
+                </div>
+              </section>
+            ) : null}
 
-      <div className="pointer-events-none fixed bottom-5 right-5 z-50 flex w-[min(360px,calc(100vw-2rem))] flex-col gap-3">
-        {toasts.map((toast) => (
-          <div
-            key={toast.id}
-            className={[
-              'rounded-2xl border px-4 py-3 text-sm shadow-xl backdrop-blur',
-              toast.tone === 'success'
-                ? 'border-emerald-300/20 bg-emerald-400/14 text-emerald-50'
-                : toast.tone === 'error'
-                  ? 'border-orange-300/25 bg-orange-400/14 text-orange-50'
-                  : 'border-sky-300/20 bg-sky-400/14 text-sky-50',
-            ].join(' ')}
-          >
-            {toast.message}
+            <section className="space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="ui-section-title">Grabaciones</span>
+                <span className="text-xs text-zinc-500">{recordings.length} guardadas</span>
+              </div>
+
+              {recordings.length === 0 ? (
+                <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-white/10 px-6 py-14 text-center">
+                  <Icon name="library" className="h-6 w-6 text-zinc-600" />
+                  <p className="text-sm text-zinc-400">Todavia no hay grabaciones en este navegador.</p>
+                  <button type="button" className="ui-btn ui-btn-sm" onClick={() => setStudioTab('set')}>
+                    Ir al estudio
+                  </button>
+                </div>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {recordings.map((recording) => (
+                    <article key={recording.id} className="ui-panel group flex flex-col overflow-hidden">
+                      <button
+                        type="button"
+                        className="relative flex aspect-video items-center justify-center bg-gradient-to-br from-zinc-800/60 to-zinc-900 text-zinc-500 transition-colors hover:text-zinc-200"
+                        onClick={() => void openRecordingInEditor(recording.id)}
+                        aria-label={`Abrir ${recording.name} en el editor`}
+                      >
+                        {recording.thumbnail ? (
+                          <img src={recording.thumbnail} alt="" className="absolute inset-0 h-full w-full object-cover opacity-90 transition-opacity group-hover:opacity-100" />
+                        ) : (
+                          <Icon name="film" className="h-7 w-7" />
+                        )}
+                        <span className="absolute bottom-2 right-2 rounded bg-black/70 px-1.5 py-0.5 font-mono text-[11px] text-zinc-200">
+                          {formatSeconds(recording.durationMs / 1000)}
+                        </span>
+                        <span className="absolute left-2 top-2 rounded bg-black/60 px-1.5 py-0.5 text-[11px] text-zinc-300">{recording.format ?? '16:9'}</span>
+                      </button>
+                      <div className="flex flex-1 flex-col gap-1 p-3">
+                        <strong className="truncate text-[13px] font-medium text-white" title={recording.name}>
+                          {recording.name}
+                        </strong>
+                        <span className="text-xs text-zinc-500">
+                          {new Date(recording.createdAt).toLocaleString()} · {formatBytes(recording.sizeBytes)}
+                        </span>
+                        <div className="mt-2 flex items-center gap-1.5">
+                          <button type="button" className="ui-btn ui-btn-sm flex-1" onClick={() => void openRecordingInEditor(recording.id)}>
+                            Abrir en editor
+                          </button>
+                          <button type="button" className="ui-btn ui-btn-sm ui-icon-btn" onClick={() => void downloadRecording(recording.id)} aria-label="Descargar" title="Descargar">
+                            <Icon name="download" className="h-3.5 w-3.5" />
+                          </button>
+                          <button type="button" className="ui-btn ui-btn-sm ui-icon-btn ui-btn-danger" onClick={() => void deleteRecording(recording.id)} aria-label="Eliminar" title="Eliminar">
+                            <Icon name="trash" className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
           </div>
-        ))}
-      </div>
+        </main>
+      )}
+
+      {toastStack}
     </div>
+  );
+}
+
+function PanelSection({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="space-y-3 border-b border-white/[0.07] px-4 py-4 last:border-b-0">
+      <h3 className="ui-section-title">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function Field({ label, icon, children }: { label: string; icon?: AppIconName; children: React.ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <span className="ui-label flex items-center gap-1.5">
+        {icon ? <Icon name={icon} className="h-3.5 w-3.5 text-zinc-500" /> : null}
+        {label}
+      </span>
+      {children}
+    </div>
+  );
+}
+
+function RangeField({ label, value, onChange, disabled }: { label: string; value: number; onChange: (value: number) => void; disabled?: boolean }) {
+  return (
+    <label className={['block space-y-1', disabled ? 'opacity-40' : ''].join(' ')}>
+      <span className="flex items-center justify-between">
+        <span className="ui-label">{label}</span>
+        <span className="font-mono text-[11px] tabular-nums text-zinc-500">{Math.round(value * 100)}%</span>
+      </span>
+      <input type="range" min="0" max="2" step="0.05" value={value} onChange={(event) => onChange(Number(event.target.value))} disabled={disabled} className="ui-range" />
+    </label>
+  );
+}
+
+function StatusDot({ label, ready }: { label: string; ready: boolean }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs text-zinc-400">
+      <span className={['h-1.5 w-1.5 rounded-full', ready ? 'bg-emerald-400' : 'bg-zinc-600'].join(' ')} />
+      {label}
+      <span className="sr-only">{ready ? 'lista' : 'pendiente'}</span>
+    </span>
   );
 }
