@@ -12,5 +12,11 @@ export default defineConfig({
   integrations: [react(), sitemap()],
   vite: {
     plugins: [tailwindcss()],
+    resolve: {
+      dedupe: ['react', 'react-dom'],
+    },
+    optimizeDeps: {
+      include: ['@dnd-kit/core', '@dnd-kit/utilities', '@ffmpeg/ffmpeg', '@ffmpeg/util', 'react', 'react-dom/client'],
+    },
   },
 });

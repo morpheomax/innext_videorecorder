@@ -1,13 +1,34 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  pointerWithin,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type CollisionDetection,
+  type DragEndEvent,
+  type DragMoveEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core';
+import { CSS } from '@dnd-kit/utilities';
 import { SidebarSectionIcon, ToolbarIcon, getTimelineClipDecoration, type SidebarSection } from './EditorIcons';
 import { EditorTopBar } from './EditorTopBar';
 import { generateWaveform } from '../../core/audio/waveform-generator';
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
-import { transcodeWebmToMp4 } from '../../core/export/mp4-transcoder';
+import { transcodeWebmToMp4, type ExportQuality } from '../../core/export/mp4-transcoder';
 import { RecorderPipeline } from '../../core/recorder/recorder-pipeline';
 import { studioStorage, type ProjectRecord } from '../../core/storage/studio-storage';
 import { EDITOR_TRACKS } from '../../features/editor/tracks';
 import type { EditorAsset, EditorClip, EditorTrackDefinition, EditorTrackId } from '../../features/editor/types';
+import { useEditorSelection } from '../../features/editor/use-editor-selection';
+import { useEditorProjects } from '../../features/editor/use-editor-projects';
+import { useEditorHistory } from '../../features/editor/use-editor-history';
+import { useEditorPlayback } from '../../features/editor/use-editor-playback';
+import { useEditorProjectStorage } from '../../features/editor/use-editor-project-storage';
+import { clamp, clipDuration, clipEnd, isMediaClip, isVisualClip, sortClips } from '../../features/editor/timeline-utils';
 
 interface StudioEditorProps {
   initialAsset: EditorAsset | null;
@@ -16,14 +37,36 @@ interface StudioEditorProps {
 }
 
 type DragMode =
-  | { type: 'move'; clipId: string; startX: number; startTime: number; startTrackId: EditorTrackId }
   | { type: 'trim-start'; clipId: string; startX: number; startTrim: number; startTime: number }
   | { type: 'trim-end'; clipId: string; startX: number; startTrim: number };
+
+type ActiveTimelineDrag =
+  | { type: 'clip'; clipId: string }
+  | { type: 'track'; trackId: EditorTrackId }
+  | null;
+
+type DropIndicator = {
+  trackId: EditorTrackId;
+  startTime: number;
+  endTime: number;
+  duration: number;
+  deltaSeconds: number;
+  snapped: boolean;
+  valid: boolean;
+  reason?: string;
+};
+
+type ClipDragMetrics = {
+  clipId: string;
+  initialClientX: number;
+  pointerOffsetPx: number;
+};
 
 const DEFAULT_ZOOM = 84;
 const MIN_CLIP_DURATION = 0.25;
 const SNAP_PIXELS = 14;
 const TIMELINE_LABEL_WIDTH = 124;
+const AUTO_SAVE_PROJECT_ID = 'project-autosave-draft';
 
 function getFormatDimensions(format: StudioFormat) {
   if (format === '9:16') {
@@ -136,26 +179,6 @@ function parsePreciseTimeInput(value: string) {
   return null;
 }
 
-function clipDuration(clip: EditorClip) {
-  return Math.max(0, clip.trimEnd - clip.trimStart);
-}
-
-function clipEnd(clip: EditorClip) {
-  return clip.startTime + clipDuration(clip);
-}
-
-function sortClips(a: EditorClip, b: EditorClip) {
-  return a.startTime - b.startTime || a.name.localeCompare(b.name);
-}
-
-function isVisualClip(clip: EditorClip) {
-  return clip.kind === 'video' || clip.kind === 'image' || clip.kind === 'text';
-}
-
-function isMediaClip(clip: EditorClip) {
-  return clip.kind === 'video' || clip.kind === 'audio';
-}
-
 function createClipId() {
   return `clip-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
 }
@@ -190,10 +213,6 @@ function getVisualPosition(clip: EditorClip) {
   };
 }
 
-function clamp(value: number, min: number, max: number) {
-  return Math.max(min, Math.min(max, value));
-}
-
 function getTextMetrics(clip: EditorClip, previewWidth: number, previewHeight: number) {
   const { x, y, scale } = getVisualPosition(clip);
   const fontSize = Math.max(24, (clip.fontSize ?? 42) * scale);
@@ -207,6 +226,11 @@ function getTextMetrics(clip: EditorClip, previewWidth: number, previewHeight: n
 
 function getClipLocalTime(clip: EditorClip, time: number) {
   return time - clip.startTime;
+}
+
+function getClipMediaTime(clip: EditorClip, time: number) {
+  const localTime = clamp(getClipLocalTime(clip, time), 0, clipDuration(clip));
+  return clip.reversed ? clip.trimEnd - localTime : clip.trimStart + localTime;
 }
 
 function getFadeMultiplier(clip: EditorClip, time: number) {
@@ -259,9 +283,441 @@ function drawPositionedMedia(
   ctx.restore();
 }
 
+function TimelineTrackDragHandle({ trackId, label }: { trackId: EditorTrackId; label: string }) {
+  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
+    id: `track:${trackId}`,
+    data: { type: 'track', trackId },
+  });
+
+  return (
+    <button
+      ref={setNodeRef}
+      type="button"
+      title={`Mover canal ${label}`}
+      aria-label={`Mover canal ${label}`}
+      {...attributes}
+      {...listeners}
+      className="h-6 w-6 rounded-lg border border-white/10 text-xs text-slate-300 transition hover:border-sky-300/40 hover:text-white"
+      style={{ transform: CSS.Translate.toString(transform), opacity: isDragging ? 0.55 : 1, touchAction: 'none' }}
+    >
+      ::
+    </button>
+  );
+}
+
+interface TimelineClipItemProps {
+  clip: EditorClip;
+  isSelected: boolean;
+  isTrackLocked: boolean;
+  isTrackCollapsed: boolean;
+  width: number;
+  left: number;
+  decoration: Array<number>;
+  waveform?: number[];
+  activeClipDragId: string | null;
+  onSelect: (clipId: string, additive: boolean, range: boolean) => void;
+  onBeginTrimStart: (event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip) => void;
+  onBeginTrimEnd: (event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip) => void;
+}
+
+function TimelineClipItem({
+  clip,
+  isSelected,
+  isTrackLocked,
+  isTrackCollapsed,
+  width,
+  left,
+  decoration,
+  waveform,
+  activeClipDragId,
+  onSelect,
+  onBeginTrimStart,
+  onBeginTrimEnd,
+}: TimelineClipItemProps) {
+  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
+    id: `clip:${clip.id}`,
+    data: { type: 'clip', clipId: clip.id },
+    disabled: isTrackLocked,
+  });
+
+  return (
+    <div
+      ref={setNodeRef}
+      {...attributes}
+      {...listeners}
+      className={[
+        'absolute z-10 select-none rounded-2xl border px-3 shadow-lg transition',
+        isTrackLocked ? 'cursor-not-allowed' : 'cursor-grab active:cursor-grabbing',
+        isTrackCollapsed ? 'top-1 h-8 py-1' : 'top-2 h-16 py-2',
+        isSelected
+          ? 'z-20 border-emerald-300/70 bg-emerald-400/18 text-white'
+          : clip.kind === 'audio'
+            ? 'border-teal-300/25 bg-teal-400/15 text-slate-100 hover:border-teal-200/35'
+            : clip.kind === 'text'
+              ? 'border-fuchsia-300/25 bg-fuchsia-400/15 text-slate-100 hover:border-fuchsia-200/35'
+              : 'border-white/10 bg-sky-400/12 text-slate-100 hover:border-white/20',
+      ].join(' ')}
+      style={{
+        left,
+        width,
+        transform: CSS.Translate.toString(transform),
+        opacity: isDragging ? 0.28 : activeClipDragId === clip.id ? 0.5 : 1,
+        touchAction: 'none',
+      }}
+      onClick={(event) => onSelect(clip.id, event.metaKey || event.ctrlKey, event.shiftKey)}
+    >
+      <button
+        type="button"
+        className="absolute left-0 top-0 h-full w-3 cursor-ew-resize rounded-l-2xl bg-black/20"
+        onPointerDown={(event) => onBeginTrimStart(event, clip)}
+      />
+      <button
+        type="button"
+        className="absolute right-0 top-0 h-full w-3 cursor-ew-resize rounded-r-2xl bg-black/20"
+        onPointerDown={(event) => onBeginTrimEnd(event, clip)}
+      />
+      {!isTrackCollapsed ? <div className="pointer-events-none absolute inset-x-3 bottom-2 top-2 overflow-hidden rounded-xl">
+        {clip.kind === 'audio' || clip.kind === 'video' ? (
+          <div className="flex h-full items-end gap-1 opacity-75">
+            {(waveform ?? decoration).map((value, index) => (
+              <span
+                key={index}
+                className="w-1 shrink-0 rounded-full bg-white/45"
+                style={{ height: typeof value === 'number' && value <= 1 ? `${Math.max(8, value * 100)}%` : value }}
+              />
+            ))}
+          </div>
+        ) : clip.kind === 'text' ? (
+          <div className="space-y-2 pt-6 opacity-60">
+            {decoration.map((opacity, index) => (
+              <span key={index} className="block h-1.5 rounded-full bg-white" style={{ width: `${72 - index * 6}%`, opacity }} />
+            ))}
+          </div>
+        ) : (
+          <div className="grid h-full grid-cols-7 gap-1 opacity-45">
+            {decoration.map((opacity, index) => (
+              <span key={index} className="rounded-lg bg-white/80" style={{ opacity }} />
+            ))}
+          </div>
+        )}
+      </div> : null}
+      <div className="relative z-10">
+        <span className="block truncate text-sm font-semibold">{clip.name}</span>
+        {!isTrackCollapsed ? <span className="mt-1 block text-[11px] text-slate-200/80">{clip.kind} · {clipDuration(clip).toFixed(1)}s</span> : null}
+      </div>
+    </div>
+  );
+}
+
+interface TimelineTrackRowProps {
+  track: EditorTrackDefinition;
+  laneClips: EditorClip[];
+  isTrackCollapsed: boolean;
+  isTrackReorderTarget: boolean;
+  isLaneDropTarget: boolean;
+  laneRefSetter: (element: HTMLDivElement | null) => void;
+  selectedClipIds: Set<string>;
+  activeClipDragId: string | null;
+  clipWaveforms: Map<string, number[]>;
+  openTrackControl: { trackId: EditorTrackId; type: 'volume' | 'pan' } | null;
+  zoom: number;
+  getTrackVolume: (trackId: EditorTrackId) => number;
+  getTrackPan: (trackId: EditorTrackId) => number;
+  formatPan: (value: number) => string;
+  toggleTrackCollapsed: (trackId: EditorTrackId) => void;
+  removeTrack: (trackId: EditorTrackId) => void;
+  setOpenTrackControl: React.Dispatch<React.SetStateAction<{ trackId: EditorTrackId; type: 'volume' | 'pan' } | null>>;
+  updateTrackVolume: (trackId: EditorTrackId, value: number) => void;
+  updateTrackPan: (trackId: EditorTrackId, value: number) => void;
+  toggleTrackMuted: (trackId: EditorTrackId) => void;
+  toggleTrackSolo: (trackId: EditorTrackId) => void;
+  toggleTrackLocked: (trackId: EditorTrackId) => void;
+  isTrackMuted: (trackId: EditorTrackId) => boolean;
+  isTrackSolo: (trackId: EditorTrackId) => boolean;
+  isTrackLocked: (trackId: EditorTrackId) => boolean;
+  seekTo: (time: number) => void;
+  setSelectedClipId: (clipId: string, additive?: boolean, range?: boolean) => void;
+  onBeginTrimStart: (event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip) => void;
+  onBeginTrimEnd: (event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip) => void;
+  dropIndicator: DropIndicator | null;
+  clearDropIndicator: () => void;
+  draggedLibraryClipIdRef: { current: string | null };
+  clips: EditorClip[];
+  getCompatibleTrackIds: (kind: EditorClip['kind']) => EditorTrackId[];
+  updateLibraryDropIndicator: (sourceClipId: string, trackId: EditorTrackId, clientX: number, laneElement: HTMLDivElement) => void;
+  insertLibraryClipIntoTrack: (sourceClipId: string, trackId: EditorTrackId, proposedStartTime: number) => void;
+}
+
+function TimelineTrackRow({
+  track,
+  laneClips,
+  isTrackCollapsed,
+  isTrackReorderTarget,
+  isLaneDropTarget,
+  laneRefSetter,
+  selectedClipIds,
+  activeClipDragId,
+  clipWaveforms,
+  openTrackControl,
+  zoom,
+  getTrackVolume,
+  getTrackPan,
+  formatPan,
+  toggleTrackCollapsed,
+  removeTrack,
+  setOpenTrackControl,
+  updateTrackVolume,
+  updateTrackPan,
+  toggleTrackMuted,
+  toggleTrackSolo,
+  toggleTrackLocked,
+  isTrackMuted,
+  isTrackSolo,
+  isTrackLocked: getIsTrackLocked,
+  seekTo,
+  setSelectedClipId,
+  onBeginTrimStart,
+  onBeginTrimEnd,
+  dropIndicator,
+  clearDropIndicator,
+  draggedLibraryClipIdRef,
+  clips,
+  getCompatibleTrackIds,
+  updateLibraryDropIndicator,
+  insertLibraryClipIntoTrack,
+}: TimelineTrackRowProps) {
+  const { setNodeRef: setTrackDropRef, isOver: isTrackOver } = useDroppable({
+    id: `track-drop:${track.id}`,
+    data: { type: 'track-drop', trackId: track.id },
+  });
+  const { setNodeRef: setLaneDropRef } = useDroppable({
+    id: `lane:${track.id}`,
+    data: { type: 'lane', trackId: track.id },
+  });
+  const showTrackReorderIndicator = isTrackOver || isTrackReorderTarget;
+
+  return (
+    <div
+      ref={setTrackDropRef}
+      className={[
+        'relative grid items-stretch gap-0 rounded-2xl transition',
+        openTrackControl?.trackId === track.id ? 'z-[80]' : 'z-0',
+        showTrackReorderIndicator ? 'bg-sky-400/5 ring-1 ring-sky-300/35' : '',
+      ].join(' ')}
+      style={{ gridTemplateColumns: `${TIMELINE_LABEL_WIDTH}px 1fr` }}
+    >
+      {showTrackReorderIndicator ? (
+        <>
+          <div className="pointer-events-none absolute inset-x-0 -top-1 z-[90] h-0.5 rounded-full bg-sky-300 shadow-[0_0_12px_rgba(125,211,252,0.85)]" />
+          <div className="pointer-events-none absolute inset-y-1 left-1 z-[90] w-1 rounded-full bg-sky-300/65 shadow-[0_0_14px_rgba(125,211,252,0.55)]" />
+        </>
+      ) : null}
+      <div className="sticky left-0 z-[70] overflow-visible rounded-l-2xl border border-r-0 border-white/8 bg-[#05070d] px-3 py-2 text-sm text-slate-200 before:pointer-events-none before:absolute before:bottom-0 before:right-[-1px] before:top-0 before:w-[3px] before:bg-[#05070d]">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <strong className="block truncate text-white">{track.label}</strong>
+            <span className="mt-1 block text-[10px] uppercase tracking-[0.18em] text-slate-500">{track.kind} · {laneClips.length}</span>
+          </div>
+          <div className="flex shrink-0 items-center justify-end gap-1">
+            <TimelineTrackDragHandle trackId={track.id} label={track.label} />
+            <button type="button" className="h-6 w-6 rounded-lg border border-white/10 text-xs text-slate-300" onClick={() => toggleTrackCollapsed(track.id)} title={isTrackCollapsed ? 'Expandir pista' : 'Colapsar pista'}>
+              {isTrackCollapsed ? '+' : '-'}
+            </button>
+            <button type="button" className={[ 'h-6 w-6 rounded-lg border text-[10px]', getIsTrackLocked(track.id) ? 'border-orange-300/50 bg-orange-400/15 text-orange-100' : 'border-white/10 text-slate-300' ].join(' ')} onClick={() => toggleTrackLocked(track.id)} title={getIsTrackLocked(track.id) ? 'Desbloquear pista' : 'Bloquear pista'} aria-label={getIsTrackLocked(track.id) ? 'Desbloquear pista' : 'Bloquear pista'}>{getIsTrackLocked(track.id) ? 'L' : 'l'}</button>
+            <button type="button" className="h-6 w-6 rounded-lg border border-orange-300/20 text-xs text-orange-200 disabled:opacity-30" onClick={() => removeTrack(track.id)} disabled={laneClips.length > 0} title="Quitar canal vacio">
+              x
+            </button>
+          </div>
+        </div>
+         {track.kind !== 'overlay' && !isTrackCollapsed ? (
+           <div className="relative mt-2 flex items-center gap-2 text-[10px] text-slate-400">
+             <button type="button" className={[ 'rounded-lg border px-2 py-1', isTrackMuted(track.id) ? 'border-rose-300/50 bg-rose-400/15 text-rose-100' : 'border-white/10 bg-white/[0.03] text-slate-200' ].join(' ')} onClick={() => toggleTrackMuted(track.id)} title={isTrackMuted(track.id) ? 'Activar pista' : 'Silenciar pista'}>{isTrackMuted(track.id) ? 'M' : 'm'}</button>
+             <button type="button" className={[ 'rounded-lg border px-2 py-1', isTrackSolo(track.id) ? 'border-amber-300/50 bg-amber-400/15 text-amber-100' : 'border-white/10 bg-white/[0.03] text-slate-200' ].join(' ')} onClick={() => toggleTrackSolo(track.id)} title={isTrackSolo(track.id) ? 'Desactivar solo' : 'Solo pista'}>S</button>
+            <button
+              type="button"
+              className="rounded-lg border border-white/10 bg-white/[0.03] px-2 py-1 text-slate-200"
+              title={`Volumen ${Math.round(getTrackVolume(track.id) * 100)}%`}
+              onClick={() => setOpenTrackControl((current) => current?.trackId === track.id && current.type === 'volume' ? null : { trackId: track.id, type: 'volume' })}
+            >
+              Vol {Math.round(getTrackVolume(track.id) * 100)}%
+            </button>
+            <button
+              type="button"
+              className="rounded-lg border border-white/10 bg-white/[0.03] px-2 py-1 text-slate-200"
+              title={`Paneo ${formatPan(getTrackPan(track.id))}`}
+              onClick={() => setOpenTrackControl((current) => current?.trackId === track.id && current.type === 'pan' ? null : { trackId: track.id, type: 'pan' })}
+            >
+              Pan {formatPan(getTrackPan(track.id))}
+            </button>
+            {openTrackControl?.trackId === track.id ? (
+              <div className="absolute left-0 top-8 z-[120] w-52 rounded-2xl border border-white/10 bg-[#05070d] p-3 shadow-2xl ring-1 ring-black/50">
+                {openTrackControl.type === 'volume' ? (
+                  <label className="block">
+                    <div className="mb-2 flex items-center justify-between text-xs text-slate-300">
+                      <span>Volumen canal</span>
+                      <span>{Math.round(getTrackVolume(track.id) * 100)}%</span>
+                    </div>
+                    <input type="range" min="0" max="2" step="0.05" value={getTrackVolume(track.id)} onChange={(event) => updateTrackVolume(track.id, Number(event.target.value))} className="w-full accent-sky-400" />
+                  </label>
+                ) : (
+                  <label className="block">
+                    <div className="mb-2 flex items-center justify-between text-xs text-slate-300">
+                      <span>Paneo</span>
+                      <span>{formatPan(getTrackPan(track.id))}</span>
+                    </div>
+                    <div className="mb-1 flex justify-between text-[10px] text-slate-500">
+                      <span>Izquierda</span>
+                      <span>Centro</span>
+                      <span>Derecha</span>
+                    </div>
+                    <input type="range" min="-1" max="1" step="0.05" value={getTrackPan(track.id)} onChange={(event) => updateTrackPan(track.id, Number(event.target.value))} className="w-full accent-fuchsia-400" />
+                  </label>
+                )}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      <div
+        ref={(element) => {
+          setLaneDropRef(element);
+          laneRefSetter(element);
+        }}
+        className={[
+          'relative overflow-hidden rounded-r-2xl border border-white/8 bg-[#0b1120]',
+          isTrackCollapsed ? 'h-10' : 'h-20',
+          isLaneDropTarget ? 'ring-1 ring-emerald-300/35' : '',
+        ].join(' ')}
+        onDoubleClick={(event) => {
+          const rect = (event.currentTarget as HTMLDivElement).getBoundingClientRect();
+          seekTo((event.clientX - rect.left) / zoom);
+        }}
+        onPointerDown={(event) => {
+          if (event.target !== event.currentTarget) {
+            return;
+          }
+
+          const rect = event.currentTarget.getBoundingClientRect();
+          seekTo((event.clientX - rect.left) / zoom);
+        }}
+        onDragOver={(event) => {
+          const draggedClipId = draggedLibraryClipIdRef.current;
+          const draggedClip = draggedClipId ? clips.find((clip) => clip.id === draggedClipId) : null;
+          if (!draggedClip) {
+            clearDropIndicator();
+            return;
+          }
+
+           if (!getCompatibleTrackIds(draggedClip.kind).includes(track.id)) {
+             clearDropIndicator();
+             return;
+           }
+
+           if (getIsTrackLocked(track.id)) {
+             clearDropIndicator();
+             return;
+           }
+
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'copy';
+          updateLibraryDropIndicator(draggedClip.id, track.id, event.clientX, event.currentTarget);
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            clearDropIndicator();
+          }
+        }}
+        onDrop={(event) => {
+          const draggedClipId = draggedLibraryClipIdRef.current ?? event.dataTransfer.getData('text/plain');
+          if (!draggedClipId) {
+            clearDropIndicator();
+            return;
+          }
+
+          const draggedClip = clips.find((clip) => clip.id === draggedClipId);
+           if (!draggedClip || !getCompatibleTrackIds(draggedClip.kind).includes(track.id)) {
+            draggedLibraryClipIdRef.current = null;
+            clearDropIndicator();
+             return;
+           }
+
+           if (getIsTrackLocked(track.id)) {
+             draggedLibraryClipIdRef.current = null;
+             clearDropIndicator();
+             return;
+           }
+
+          event.preventDefault();
+          const rect = event.currentTarget.getBoundingClientRect();
+          const indicatorStart = dropIndicator?.trackId === track.id ? dropIndicator.startTime : null;
+          const startTime = indicatorStart ?? Math.max(0, (event.clientX - rect.left) / zoom);
+          insertLibraryClipIntoTrack(draggedClipId, track.id, startTime);
+          draggedLibraryClipIdRef.current = null;
+          clearDropIndicator();
+        }}
+      >
+        {dropIndicator?.trackId === track.id ? (
+          <>
+            <div className={[ 'pointer-events-none absolute inset-0 rounded-r-2xl border', dropIndicator.valid ? 'border-emerald-300/35 bg-emerald-400/6' : 'border-rose-300/35 bg-rose-400/6' ].join(' ')} />
+            <div
+              className={[
+                'pointer-events-none absolute z-20 rounded-2xl border px-3 py-2 shadow-2xl',
+                isTrackCollapsed ? 'top-1 h-8' : 'top-2 h-16',
+                dropIndicator.valid ? 'border-emerald-300/65 bg-emerald-400/18 text-emerald-50' : 'border-rose-300/65 bg-rose-400/18 text-rose-50',
+              ].join(' ')}
+              style={{ left: dropIndicator.startTime * zoom, width: Math.max(dropIndicator.duration * zoom, 28) }}
+            >
+              {!isTrackCollapsed ? (
+                <>
+                  <span className="block truncate text-xs font-semibold">Soltar aqui</span>
+                  <span className="mt-1 block text-[10px] opacity-85">{formatPreciseTime(dropIndicator.startTime)} - {formatPreciseTime(dropIndicator.endTime)}</span>
+                </>
+              ) : null}
+            </div>
+            <div className={[ 'pointer-events-none absolute inset-y-0 z-30 w-px', dropIndicator.valid ? 'bg-emerald-300' : 'bg-rose-300' ].join(' ')} style={{ left: dropIndicator.startTime * zoom }}>
+              <span className={[ 'absolute -left-11 top-2 rounded-md border px-2 py-1 text-[10px] font-medium shadow-lg', dropIndicator.valid ? 'border-emerald-300/40 bg-emerald-400/20 text-emerald-50' : 'border-rose-300/40 bg-rose-400/20 text-rose-50' ].join(' ')}>
+                {dropIndicator.valid ? formatPreciseTime(dropIndicator.startTime) : dropIndicator.reason ?? 'No cabe'}
+                <span className="ml-1 text-[9px] text-emerald-100/90">
+                  {dropIndicator.deltaSeconds >= 0 ? '+' : ''}{dropIndicator.deltaSeconds.toFixed(2)}s
+                </span>
+              </span>
+            </div>
+            {dropIndicator.snapped ? (
+              <div className="pointer-events-none absolute right-2 top-2 rounded-full border border-emerald-300/35 bg-emerald-400/15 px-2 py-1 text-[10px] font-medium text-emerald-50 shadow-lg">
+                Snap
+              </div>
+            ) : null}
+          </>
+        ) : null}
+        {laneClips.map((clip) => (
+          <TimelineClipItem
+            key={clip.id}
+            clip={clip}
+             isSelected={selectedClipIds.has(clip.id)}
+             isTrackLocked={getIsTrackLocked(track.id)}
+            isTrackCollapsed={isTrackCollapsed}
+            width={Math.max(clipDuration(clip) * zoom, 28)}
+            left={clip.startTime * zoom}
+            decoration={getTimelineClipDecoration(clip)}
+            waveform={clipWaveforms.get(clip.id)}
+            activeClipDragId={activeClipDragId}
+             onSelect={setSelectedClipId}
+            onBeginTrimStart={onBeginTrimStart}
+            onBeginTrimEnd={onBeginTrimEnd}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio }: StudioEditorProps) {
+  const editorShellRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewShellRef = useRef<HTMLDivElement | null>(null);
+  const externalPreviewWindowRef = useRef<Window | null>(null);
+  const externalPreviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const audioDestinationRef = useRef<MediaStreamAudioDestinationNode | null>(null);
@@ -283,27 +739,22 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const previewDragRef = useRef<
     | { mode: 'move'; clipId: string; offsetX: number; offsetY: number }
     | { mode: 'scale'; clipId: string; startDistance: number; startScale: number }
+    | { mode: 'rotate'; clipId: string; startAngle: number; startRotation: number }
     | null
   >(null);
   const draggedLibraryClipIdRef = useRef<string | null>(null);
   const timelineScrubRef = useRef(false);
-  const rafRef = useRef<number>(0);
   const dragRef = useRef<DragMode | null>(null);
-  const lastTickRef = useRef<number | null>(null);
   const importedSessionRef = useRef<number | null>(null);
   const exportRecorderRef = useRef<RecorderPipeline | null>(null);
+  const exportAbortControllerRef = useRef<AbortController | null>(null);
   const exportFormatRef = useRef<ExportFormat>('webm');
-  const undoHistoryRef = useRef<EditorClip[][]>([]);
-  const redoHistoryRef = useRef<EditorClip[][]>([]);
-  const historyTransactionRef = useRef(false);
   const clipboardRef = useRef<EditorClip | null>(null);
-  const skipHistoryRef = useRef(false);
   const waveformRequestsRef = useRef<Set<string>>(new Set());
+  const clipDragMetricsRef = useRef<ClipDragMetrics | null>(null);
+  const autoSaveTimerRef = useRef<number | null>(null);
 
   const [clips, setClips] = useState<EditorClip[]>([]);
-  const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(false);
   const [zoom, setZoom] = useState(DEFAULT_ZOOM);
   const [projectName, setProjectName] = useState(initialAsset?.name.replace(/\.[^.]+$/, '') ?? 'Proyecto sin titulo');
   const [activeSidebarSection, setActiveSidebarSection] = useState<SidebarSection>('media');
@@ -313,18 +764,18 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const [textDraft, setTextDraft] = useState('Nuevo texto');
   const [captionDraft, setCaptionDraft] = useState('Escribe un subtitulo');
   const [exportFormat, setExportFormat] = useState<ExportFormat>('webm');
+  const [exportQuality, setExportQuality] = useState<ExportQuality>('standard');
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
   const [exportStage, setExportStage] = useState<string | null>(null);
   const [exportUrl, setExportUrl] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [projects, setProjects] = useState<ProjectRecord[]>([]);
-  const [savingProject, setSavingProject] = useState(false);
+  const [recoveryPromptVisible, setRecoveryPromptVisible] = useState(false);
   const [timelineTimeInput, setTimelineTimeInput] = useState('00:00.000');
   const [isTimelineScrubbing, setIsTimelineScrubbing] = useState(false);
   const [timelineHoverTime, setTimelineHoverTime] = useState<number | null>(null);
   const [snapGuideTime, setSnapGuideTime] = useState<number | null>(null);
-  const [dropIndicator, setDropIndicator] = useState<{ trackId: EditorTrackId; startTime: number } | null>(null);
+  const [dropIndicator, setDropIndicator] = useState<DropIndicator | null>(null);
   const [timelineHeight, setTimelineHeight] = useState(() => {
     if (typeof window === 'undefined') {
       return 280;
@@ -339,20 +790,90 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const [collapsedTrackIds, setCollapsedTrackIds] = useState<Set<EditorTrackId>>(() => new Set());
   const [trackVolumes, setTrackVolumes] = useState<Record<string, number>>({});
   const [trackPans, setTrackPans] = useState<Record<string, number>>({});
+  const [mutedTrackIds, setMutedTrackIds] = useState<Set<EditorTrackId>>(() => new Set());
+  const [soloTrackIds, setSoloTrackIds] = useState<Set<EditorTrackId>>(() => new Set());
+  const [lockedTrackIds, setLockedTrackIds] = useState<Set<EditorTrackId>>(() => new Set());
+  const [snapEnabled, setSnapEnabled] = useState(() => {
+    if (typeof window === 'undefined') {
+      return true;
+    }
+
+    return window.localStorage.getItem('studio-recorder-snap-enabled') !== 'false';
+  });
+  const [showSafeAreas, setShowSafeAreas] = useState(() => {
+    if (typeof window === 'undefined') {
+      return true;
+    }
+
+    return window.localStorage.getItem('studio-recorder-safe-areas') !== 'false';
+  });
   const [openTrackControl, setOpenTrackControl] = useState<{ trackId: EditorTrackId; type: 'volume' | 'pan' } | null>(null);
   const [previewFullscreen, setPreviewFullscreen] = useState(false);
+  const [editorFullscreen, setEditorFullscreen] = useState(false);
+  const [externalPreviewOpen, setExternalPreviewOpen] = useState(false);
   const [timelineTool, setTimelineTool] = useState<TimelineTool>('select');
+  const [activeTimelineDrag, setActiveTimelineDrag] = useState<ActiveTimelineDrag>(null);
+  const [trackDropTargetId, setTrackDropTargetId] = useState<EditorTrackId | null>(null);
+
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
+
+  const collisionDetection = useMemo<CollisionDetection>(
+    () => (args) => {
+      const activeType = args.active.data.current?.type;
+      const scopedContainers = args.droppableContainers.filter((container) => {
+        const type = container.data.current?.type;
+        if (activeType === 'clip') {
+          return type === 'lane';
+        }
+
+        if (activeType === 'track') {
+          return type === 'track-drop';
+        }
+
+        return false;
+      });
+
+      return pointerWithin({ ...args, droppableContainers: scopedContainers });
+    },
+    [],
+  );
 
   const totalDuration = useMemo(
     () => clips.reduce((max, clip) => Math.max(max, clipEnd(clip)), 0),
     [clips],
   );
 
-  const selectedClip = useMemo(
-    () => clips.find((clip) => clip.id === selectedClipId) ?? null,
-    [clips, selectedClipId],
-  );
-
+  const {
+    selectedClip,
+    selectedClipId,
+    selectedClipIds,
+    selectClip,
+    setSelectedClipId,
+    setSelectedClipIds,
+  } = useEditorSelection(clips);
+  const {
+    projects,
+    setProjects,
+    currentProjectId,
+    setCurrentProjectId,
+    savingProject,
+    setSavingProject,
+    refreshProjects,
+  } = useEditorProjects(ensureToast);
+  const {
+    beginHistoryTransaction,
+    endHistoryTransaction,
+    pushHistorySnapshot,
+    undoLastChange,
+    redoLastChange,
+    clearHistory,
+    skipHistoryRef,
+  } = useEditorHistory({
+    setClips,
+    onResourcesRemoved: revokeClipResources,
+    onSelectionRestore: (historyClips) => setSelectedClipId((current) => (historyClips.some((clip) => clip.id === current) ? current : historyClips[0]?.id ?? null)),
+    notify: ensureToast,
+  });
   function getTrackDefinition(trackId: EditorTrackId) {
     return tracks.find((track) => track.id === trackId) ?? tracks[0] ?? EDITOR_TRACKS[0];
   }
@@ -374,7 +895,19 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   }
 
   function getDefaultTrackId(kind: EditorClip['kind']) {
-    return getCompatibleTrackIds(kind)[0] ?? tracks[0]?.id ?? EDITOR_TRACKS[0].id;
+    if (kind === 'audio') {
+      return tracks.find((track) => track.id === 'audio-1')?.id ?? getCompatibleTrackIds(kind)[0] ?? tracks[0]?.id ?? EDITOR_TRACKS[0].id;
+    }
+
+    if (kind === 'text') {
+      return getCompatibleTrackIds(kind)[0] ?? tracks[0]?.id ?? EDITOR_TRACKS[0].id;
+    }
+
+    return tracks.find((track) => track.id === 'video-1')?.id ?? getCompatibleTrackIds(kind).at(-1) ?? tracks[0]?.id ?? EDITOR_TRACKS[0].id;
+  }
+
+  function getTopCompatibleTrackId(kind: EditorClip['kind']) {
+    return getCompatibleTrackIds(kind)[0] ?? getDefaultTrackId(kind);
   }
 
   function getTrackVolume(trackId: EditorTrackId) {
@@ -384,6 +917,70 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   function getTrackPan(trackId: EditorTrackId) {
     return trackPans[trackId] ?? 0;
   }
+
+  function isTrackMuted(trackId: EditorTrackId) {
+    return mutedTrackIds.has(trackId);
+  }
+
+  function isTrackSolo(trackId: EditorTrackId) {
+    return soloTrackIds.has(trackId);
+  }
+
+  function isTrackLocked(trackId: EditorTrackId) {
+    return lockedTrackIds.has(trackId);
+  }
+
+  const {
+    currentTime,
+    setCurrentTime,
+    isPlaying,
+    setIsPlaying,
+    seekTo,
+    togglePlayback,
+  } = useEditorPlayback({
+    totalDuration,
+    syncMediaPlayback,
+    renderPreview,
+    pauseMedia: pauseAllMedia,
+    resumeAudio: () => void audioContextRef.current?.resume(),
+    onEnd: handlePlaybackEnd,
+    onTick: (time) => {
+      if (exportRecorderRef.current && totalDuration > 0) {
+        setExportProgress(Math.min(0.9, time / totalDuration));
+      }
+    },
+    notifyEmpty: () => ensureToast('Importa o graba primero un clip para reproducir.'),
+  });
+  const { saveProject, loadProject, deleteProject } = useEditorProjectStorage({
+    clips,
+    projectName,
+    currentProjectId,
+    projects,
+    createRecord: createProjectRecord,
+    setProjectName,
+    setCurrentProjectId,
+    setClips,
+    setProjectFormat,
+    setTracks,
+    setTrackVolumes,
+    setTrackPans,
+    setMutedTrackIds,
+    setSoloTrackIds,
+    setLockedTrackIds,
+    setSnapEnabled,
+    setCollapsedTrackIds,
+    setSelectedClipId,
+    setSavingProject,
+    pauseMedia: pauseAllMedia,
+    setIsPlaying,
+    setCurrentTime,
+    pushHistorySnapshot,
+    clearHistory,
+    revokeClipResources,
+    skipHistoryRef,
+    refreshProjects,
+    notify: ensureToast,
+  });
 
   const previewSize = useMemo(() => getFormatDimensions(projectFormat), [projectFormat]);
   const previewAspectRatio = `${previewSize.width} / ${previewSize.height}`;
@@ -476,7 +1073,10 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         URL.revokeObjectURL(exportUrl);
       }
 
-      cancelAnimationFrame(rafRef.current);
+      externalPreviewWindowRef.current?.close();
+      externalPreviewWindowRef.current = null;
+      externalPreviewCanvasRef.current = null;
+
       mediaNodesRef.current.forEach((node) => {
         node.element.pause();
         node.element.src = '';
@@ -495,8 +1095,35 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   }, []);
 
   useEffect(() => {
+    const hasDraft = projects.some((project) => project.id === AUTO_SAVE_PROJECT_ID);
+    setRecoveryPromptVisible(Boolean(hasDraft && clips.length === 0 && !initialAsset));
+  }, [projects, clips.length, initialAsset]);
+
+  useEffect(() => {
+    if (clips.length === 0) {
+      return;
+    }
+
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+    }
+
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      void autoSaveProject();
+    }, 900);
+
+    return () => {
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
+  }, [clips, tracks, projectName, projectFormat, trackVolumes, trackPans, mutedTrackIds, soloTrackIds, lockedTrackIds, collapsedTrackIds, snapEnabled]);
+
+  useEffect(() => {
     const onFullscreenChange = () => {
       setPreviewFullscreen(document.fullscreenElement === previewShellRef.current);
+      setEditorFullscreen(document.fullscreenElement === editorShellRef.current);
     };
 
     document.addEventListener('fullscreenchange', onFullscreenChange);
@@ -511,6 +1138,12 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement ||
         target?.isContentEditable;
+
+      if (!isEditable && event.key === 'F11') {
+        event.preventDefault();
+        void toggleEditorFullscreen();
+        return;
+      }
 
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
         event.preventDefault();
@@ -536,7 +1169,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
       if (!isEditable && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'd' && selectedClipId) {
         event.preventDefault();
-        duplicateClip(selectedClipId);
+        duplicateSelectedClips();
         return;
       }
 
@@ -564,7 +1197,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
       if ((event.key === 'Delete' || event.key === 'Backspace') && selectedClipId) {
         event.preventDefault();
-        deleteClip(selectedClipId);
+        deleteSelectedClips();
         return;
       }
 
@@ -584,6 +1217,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     }
 
     importedSessionRef.current = sessionKey;
+    setCurrentProjectId(null);
     setProjectFormat(initialAsset.format);
     setProjectName(initialAsset.name.replace(/\.[^.]+$/, '') || 'Proyecto sin titulo');
     void importBlobAsClip(initialAsset.blob, initialAsset.name, 'video', true, initialAsset.durationSeconds);
@@ -599,38 +1233,6 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     canvas.height = previewSize.height;
     renderPreview();
   }, [previewSize.width, previewSize.height, projectFormat]);
-
-  useEffect(() => {
-    const loop = (timestamp: number) => {
-      const last = lastTickRef.current;
-      const delta = last ? (timestamp - last) / 1000 : 0;
-      lastTickRef.current = timestamp;
-
-      setCurrentTime((time) => {
-        if (!isPlaying) {
-          return time;
-        }
-
-        const next = time + delta;
-        if (exportRecorderRef.current && totalDuration > 0) {
-          setExportProgress(Math.min(0.9, next / totalDuration));
-        }
-        if (next >= totalDuration) {
-          handlePlaybackEnd();
-          return totalDuration;
-        }
-
-        return next;
-      });
-
-      renderPreview();
-      syncMediaPlayback();
-      rafRef.current = requestAnimationFrame(loop);
-    };
-
-    rafRef.current = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(rafRef.current);
-  });
 
   useEffect(() => {
     syncMediaPlayback();
@@ -668,6 +1270,18 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
               return { ...clip, scale: nextScale };
             }
 
+            if (previewDragRef.current.mode === 'rotate') {
+              const bounds = getVisualClipBounds(clip);
+              if (!bounds) {
+                return clip;
+              }
+
+              const center = getBoundsCenter(bounds);
+              const angle = Math.atan2(point.y - center.y, point.x - center.x) * (180 / Math.PI);
+              const nextRotation = previewDragRef.current.startRotation + angle - previewDragRef.current.startAngle;
+              return { ...clip, rotation: Math.round(nextRotation / 1) };
+            }
+
             const nextX = clamp((point.x - previewDragRef.current.offsetX) / previewSize.width, 0.05, 0.95);
             const nextY = clamp((point.y - previewDragRef.current.offsetY) / previewSize.height, 0.05, 0.95);
             return { ...clip, x: nextX, y: nextY };
@@ -685,16 +1299,6 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         current.map((clip) => {
           if (clip.id !== dragRef.current?.clipId) {
             return clip;
-          }
-
-          if (dragRef.current.type === 'move') {
-            const rawStart = Math.max(0, dragRef.current.startTime + deltaSeconds);
-            const duration = clipDuration(clip);
-            const hoveredTrackId = getTrackAtClientPoint(event.clientY, clip.kind) ?? dragRef.current.startTrackId;
-            const snapResult = getSnapResult(current, clip.id, hoveredTrackId, rawStart, duration);
-            setSnapGuideTime(snapResult.guideTime);
-            const constrainedStart = constrainMoveWithinTrack(current, clip.id, hoveredTrackId, snapResult.startTime, duration);
-            return { ...clip, trackId: hoveredTrackId, startTime: constrainedStart };
           }
 
           if (dragRef.current.type === 'trim-start') {
@@ -773,79 +1377,6 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     window.setTimeout(() => setToast((current) => (current === message ? null : current)), 2600);
   }
 
-  function cloneClipState(source: EditorClip[]) {
-    return source.map((clip) => ({ ...clip }));
-  }
-
-  function beginHistoryTransaction(source: EditorClip[]) {
-    if (skipHistoryRef.current || historyTransactionRef.current) {
-      return;
-    }
-
-    historyTransactionRef.current = true;
-    pushHistorySnapshot(source);
-  }
-
-  function endHistoryTransaction() {
-    historyTransactionRef.current = false;
-  }
-
-  function pushHistorySnapshot(source: EditorClip[]) {
-    if (skipHistoryRef.current) {
-      return;
-    }
-
-    undoHistoryRef.current.push(cloneClipState(source));
-    redoHistoryRef.current = [];
-    if (undoHistoryRef.current.length > 40) {
-      undoHistoryRef.current.shift();
-    }
-  }
-
-  function undoLastChange() {
-    endHistoryTransaction();
-    const previous = undoHistoryRef.current.pop();
-    if (!previous) {
-      ensureToast('No hay acciones para deshacer.');
-      return;
-    }
-
-    setClips((current) => {
-      redoHistoryRef.current.push(cloneClipState(current));
-      const currentIds = new Set(current.map((clip) => clip.id));
-      const previousIds = new Set(previous.map((clip) => clip.id));
-      current
-        .filter((clip) => currentIds.has(clip.id) && !previousIds.has(clip.id))
-        .forEach((clip) => revokeClipResources([clip], previous));
-      return cloneClipState(previous);
-    });
-
-    setSelectedClipId((current) => (previous.some((clip) => clip.id === current) ? current : previous[0]?.id ?? null));
-    ensureToast('Accion deshecha.');
-  }
-
-  function redoLastChange() {
-    endHistoryTransaction();
-    const next = redoHistoryRef.current.pop();
-    if (!next) {
-      ensureToast('No hay acciones para rehacer.');
-      return;
-    }
-
-    setClips((current) => {
-      undoHistoryRef.current.push(cloneClipState(current));
-      const currentIds = new Set(current.map((clip) => clip.id));
-      const nextIds = new Set(next.map((clip) => clip.id));
-      current
-        .filter((clip) => currentIds.has(clip.id) && !nextIds.has(clip.id))
-        .forEach((clip) => revokeClipResources([clip], next));
-      return cloneClipState(next);
-    });
-
-    setSelectedClipId((current) => (next.some((clip) => clip.id === current) ? current : next[0]?.id ?? null));
-    ensureToast('Accion rehecha.');
-  }
-
   function sanitizeText(value: string) {
     return value.replace(/[<>]/g, '').trim();
   }
@@ -890,12 +1421,218 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       clone.trackId = trackId;
 
       const snappedStart = getSnappedTime(current, clone.id, trackId, clone.startTime, clipDuration(clone));
-      clone.startTime = constrainMoveWithinTrack(current, clone.id, trackId, snappedStart, clipDuration(clone));
+      clone.startTime = snappedStart;
 
       setSelectedClipId(clone.id);
       ensureToast(`Clip agregado a ${getTrackDefinition(trackId).label}.`);
-      return [...current, clone].sort(sortClips);
+      return insertClipWithRipple(current, clone).sort(sortClips);
     });
+  }
+
+  function reorderTrack(activeTrackId: EditorTrackId, overTrackId: EditorTrackId) {
+    if (activeTrackId === overTrackId) {
+      return;
+    }
+
+    setTracks((current) => {
+      const activeIndex = current.findIndex((track) => track.id === activeTrackId);
+      const overIndex = current.findIndex((track) => track.id === overTrackId);
+      if (activeIndex === -1 || overIndex === -1) {
+        return current;
+      }
+
+      const next = [...current];
+      const [moved] = next.splice(activeIndex, 1);
+      next.splice(overIndex, 0, moved);
+      return next;
+    });
+    ensureToast('Orden de canales actualizado.');
+  }
+
+  function applyDraggedClipMove(clipId: string, trackId: EditorTrackId, startTime: number) {
+    setClips((current) => {
+      const activeClip = current.find((clip) => clip.id === clipId);
+      const group = activeClip
+        ? current
+          .filter((clip) => selectedClipIds.has(clip.id) && clip.trackId === activeClip.trackId && !isTrackLocked(clip.trackId))
+          .sort(sortClips)
+        : [];
+
+      if (group.length > 1) {
+        const groupStart = Math.min(...group.map((clip) => clip.startTime));
+        const groupIds = new Set(group.map((clip) => clip.id));
+        let next = current.filter((clip) => !groupIds.has(clip.id));
+
+        group.forEach((clip) => {
+          next = insertClipWithRipple(next, {
+            ...clip,
+            trackId,
+            startTime: Math.max(0, startTime + clip.startTime - groupStart),
+          });
+        });
+
+        return next.sort(sortClips);
+      }
+
+      return moveClipWithRipple(current, clipId, trackId, startTime).sort(sortClips);
+    });
+  }
+
+  function beginTrimStart(event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip) {
+    event.stopPropagation();
+    if (isTrackLocked(clip.trackId)) {
+      ensureToast('La pista esta bloqueada. Desbloqueala para editarla.');
+      return;
+    }
+    beginHistoryTransaction(clips);
+    dragRef.current = { type: 'trim-start', clipId: clip.id, startX: event.clientX, startTrim: clip.trimStart, startTime: clip.startTime };
+  }
+
+  function beginTrimEnd(event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip) {
+    event.stopPropagation();
+    if (isTrackLocked(clip.trackId)) {
+      ensureToast('La pista esta bloqueada. Desbloqueala para editarla.');
+      return;
+    }
+    beginHistoryTransaction(clips);
+    dragRef.current = { type: 'trim-end', clipId: clip.id, startX: event.clientX, startTrim: clip.trimEnd };
+  }
+
+  function handleTimelineDragStart(event: DragStartEvent) {
+    const dragType = event.active.data.current?.type;
+
+    if (dragType === 'clip') {
+      const clipId = String(event.active.data.current?.clipId ?? '');
+      if (!clipId) {
+        return;
+      }
+
+      beginHistoryTransaction(clips);
+      setSelectedClipId(clipId);
+      const clip = clips.find((entry) => entry.id === clipId);
+      if (clip && isTrackLocked(clip.trackId)) {
+        ensureToast('La pista esta bloqueada. Desbloqueala para mover el clip.');
+        return;
+      }
+      const lane = clip ? laneRefs.current[clip.trackId] : null;
+      const activator = event.activatorEvent;
+      if (clip && lane && 'clientX' in activator && typeof activator.clientX === 'number') {
+        const laneRect = lane.getBoundingClientRect();
+        const pointerOffsetPx = clamp(activator.clientX - (laneRect.left + clip.startTime * zoom), 0, Math.max(clipDuration(clip) * zoom, 28));
+        clipDragMetricsRef.current = { clipId, initialClientX: activator.clientX, pointerOffsetPx };
+      } else {
+        clipDragMetricsRef.current = null;
+      }
+      setActiveTimelineDrag({ type: 'clip', clipId });
+      return;
+    }
+
+    if (dragType === 'track') {
+      const trackId = String(event.active.data.current?.trackId ?? '');
+      if (!trackId) {
+        return;
+      }
+
+      if (isTrackLocked(trackId)) {
+        ensureToast('La pista esta bloqueada. Desbloqueala para reordenarla.');
+        return;
+      }
+
+      setActiveTimelineDrag({ type: 'track', trackId });
+    }
+  }
+
+  function handleTimelineDragMove(event: DragMoveEvent) {
+    const dragType = event.active.data.current?.type;
+
+    if (dragType === 'clip') {
+      const clipId = String(event.active.data.current?.clipId ?? '');
+      const clip = clips.find((entry) => entry.id === clipId);
+      const overTrackId = event.over?.data.current?.type === 'lane' ? String(event.over.data.current.trackId) : null;
+      if (!clip) {
+        setDropIndicator(null);
+        setSnapGuideTime(null);
+        return;
+      }
+
+      if (!overTrackId) {
+        return;
+      }
+
+      if (isTrackLocked(overTrackId)) {
+        setDropIndicator(null);
+        setSnapGuideTime(null);
+        return;
+      }
+
+      const duration = clipDuration(clip);
+      const rawStart = getDragStartTimeFromEvent(event, clip, overTrackId);
+      const placement = getRippleDropPlacement(clips, clip, overTrackId, rawStart);
+      setSnapGuideTime(placement.guideTime);
+      setDropIndicator({
+        trackId: overTrackId,
+        startTime: placement.startTime,
+        endTime: placement.startTime + duration,
+        duration,
+        deltaSeconds: placement.startTime - clip.startTime,
+        snapped: placement.snapped,
+        valid: placement.valid,
+        reason: placement.reason,
+      });
+      return;
+    }
+
+    if (dragType === 'track') {
+      const overTrackId = event.over?.data.current?.type === 'track-drop' ? String(event.over.data.current.trackId) : null;
+      setTrackDropTargetId(overTrackId);
+    }
+  }
+
+  function clearTimelineDragState() {
+    setActiveTimelineDrag(null);
+    setTrackDropTargetId(null);
+    setDropIndicator(null);
+    setSnapGuideTime(null);
+  }
+
+  function handleTimelineDragEnd(event: DragEndEvent) {
+    const dragType = event.active.data.current?.type;
+
+    if (dragType === 'clip') {
+      const clipId = String(event.active.data.current?.clipId ?? '');
+      const clip = clips.find((entry) => entry.id === clipId);
+      const overTrackId = event.over?.data.current?.type === 'lane'
+        ? String(event.over.data.current.trackId)
+        : dropIndicator?.trackId ?? null;
+
+      if (clip && overTrackId && !isTrackLocked(overTrackId)) {
+        const rawStart = getDragStartTimeFromEvent(event, clip, overTrackId);
+        const startTime = dropIndicator?.trackId === overTrackId ? dropIndicator.startTime : getRippleDropPlacement(clips, clip, overTrackId, rawStart).startTime;
+        applyDraggedClipMove(clip.id, overTrackId, startTime);
+      }
+
+      endHistoryTransaction();
+      clearTimelineDragState();
+      clipDragMetricsRef.current = null;
+      return;
+    }
+
+    if (dragType === 'track') {
+      const activeTrackId = String(event.active.data.current?.trackId ?? '');
+      const overTrackId = event.over?.data.current?.type === 'track-drop' ? String(event.over.data.current.trackId) : null;
+      if (activeTrackId && overTrackId) {
+        reorderTrack(activeTrackId, overTrackId);
+      }
+    }
+
+    clearTimelineDragState();
+    clipDragMetricsRef.current = null;
+  }
+
+  function handleTimelineDragCancel() {
+    endHistoryTransaction();
+    clearTimelineDragState();
+    clipDragMetricsRef.current = null;
   }
 
   function moveClipToAdjacentTrack(clipId: string, direction: -1 | 1) {
@@ -916,28 +1653,6 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     }
 
     updateClip(clipId, { trackId: nextTrackId });
-  }
-
-  function getTrackAtClientPoint(clientY: number, kind: EditorClip['kind']) {
-    const compatibleTrackIds = new Set(getCompatibleTrackIds(kind));
-
-    for (const track of tracks) {
-      if (!compatibleTrackIds.has(track.id)) {
-        continue;
-      }
-
-      const lane = laneRefs.current[track.id];
-      if (!lane) {
-        continue;
-      }
-
-      const rect = lane.getBoundingClientRect();
-      if (clientY >= rect.top && clientY <= rect.bottom) {
-        return track.id;
-      }
-    }
-
-    return null;
   }
 
   function getCanvasPoint(event: PointerEvent | React.PointerEvent<HTMLCanvasElement>) {
@@ -1005,7 +1720,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   function pickVisualClipAtPoint(point: { x: number; y: number }) {
     const activeVisualClips = clips
       .filter((clip) => isVisualClip(clip) && currentTime >= clip.startTime && currentTime < clipEnd(clip))
-      .sort((a, b) => getTrackOrder(b.trackId) - getTrackOrder(a.trackId));
+      .sort((a, b) => getTrackOrder(a.trackId) - getTrackOrder(b.trackId));
 
     return activeVisualClips.find((clip) => {
       const bounds = getVisualClipBounds(clip);
@@ -1024,6 +1739,10 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   }
 
   function getSnapResult(source: EditorClip[], clipId: string, trackId: EditorTrackId, proposedStart: number, duration: number) {
+    if (!snapEnabled) {
+      return { startTime: Math.max(0, proposedStart), guideTime: null };
+    }
+
     const snapThreshold = SNAP_PIXELS / zoom;
     const candidates = new Set<number>([0, currentTime]);
 
@@ -1055,31 +1774,131 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     return { startTime: Math.max(0, snappedStart), guideTime };
   }
 
+  function getRippleDropPlacement(source: EditorClip[], clip: EditorClip, trackId: EditorTrackId, proposedStart: number) {
+    const duration = clipDuration(clip);
+    const snapResult = getSnapResult(source, clip.id, trackId, Math.max(0, proposedStart), duration);
+    return {
+      startTime: snapResult.startTime,
+      guideTime: snapResult.guideTime,
+      snapped: snapResult.guideTime !== null,
+      valid: true,
+      reason: 'Insercion automatica',
+    };
+  }
+
+  function insertClipWithRipple(source: EditorClip[], insertedClip: EditorClip) {
+    const duration = clipDuration(insertedClip);
+    const insertionStart = Math.max(0, insertedClip.startTime);
+    let cursorEnd = insertionStart + duration;
+
+    const shiftedClips = [...source]
+      .sort(sortClips)
+      .map((clip) => {
+        if (clip.trackId !== insertedClip.trackId) {
+          return clip;
+        }
+
+        if (clip.startTime < cursorEnd && clipEnd(clip) > insertionStart) {
+          const shifted = { ...clip, startTime: cursorEnd };
+          cursorEnd = clipEnd(shifted);
+          return shifted;
+        }
+
+        cursorEnd = Math.max(cursorEnd, clipEnd(clip));
+        return clip;
+      });
+
+    return [...shiftedClips, { ...insertedClip, startTime: insertionStart }];
+  }
+
+  function moveClipWithRipple(source: EditorClip[], clipId: string, trackId: EditorTrackId, proposedStart: number) {
+    const target = source.find((clip) => clip.id === clipId);
+    if (!target) {
+      return source;
+    }
+
+    const duration = clipDuration(target);
+    const sourceStart = target.startTime;
+    const sourceEnd = clipEnd(target);
+    const sameTrack = target.trackId === trackId;
+    let remaining = source.filter((clip) => clip.id !== clipId).map((clip) => ({ ...clip }));
+
+    if (sameTrack) {
+      remaining = remaining.map((clip) => {
+        if (clip.trackId === target.trackId && clip.startTime >= sourceEnd) {
+          return { ...clip, startTime: Math.max(sourceStart, clip.startTime - duration) };
+        }
+        return clip;
+      });
+    }
+
+    const adjustedStart = sameTrack && proposedStart > sourceStart ? Math.max(0, proposedStart - duration) : Math.max(0, proposedStart);
+    const snapResult = getSnapResult(remaining, target.id, trackId, adjustedStart, duration);
+    const movedClip: EditorClip = { ...target, trackId, startTime: snapResult.startTime };
+
+    return insertClipWithRipple(remaining, movedClip);
+  }
+
+  function getDragStartTimeFromEvent(event: DragMoveEvent | DragEndEvent, clip: EditorClip, trackId: EditorTrackId) {
+    const lane = laneRefs.current[trackId];
+    const metrics = clipDragMetricsRef.current;
+    if (!lane || !metrics || metrics.clipId !== clip.id) {
+      return Math.max(0, clip.startTime + event.delta.x / zoom);
+    }
+
+    const laneRect = lane.getBoundingClientRect();
+    const clientX = metrics.initialClientX + event.delta.x;
+    return Math.max(0, (clientX - laneRect.left - metrics.pointerOffsetPx) / zoom);
+  }
+
+  function updateLibraryDropIndicator(sourceClipId: string, trackId: EditorTrackId, clientX: number, laneElement: HTMLDivElement) {
+    const sourceClip = clips.find((clip) => clip.id === sourceClipId);
+    if (!sourceClip) {
+      clearDropIndicator();
+      return;
+    }
+
+    const rect = laneElement.getBoundingClientRect();
+    const proposedStart = Math.max(0, (clientX - rect.left) / zoom);
+    const placement = getRippleDropPlacement(clips, sourceClip, trackId, proposedStart);
+    const duration = clipDuration(sourceClip);
+    setSnapGuideTime(placement.guideTime);
+    setDropIndicator({
+      trackId,
+      startTime: placement.startTime,
+      endTime: placement.startTime + duration,
+      duration,
+      deltaSeconds: placement.startTime - sourceClip.startTime,
+      snapped: placement.snapped,
+      valid: placement.valid,
+      reason: placement.reason,
+    });
+  }
+
   function getSnappedTime(source: EditorClip[], clipId: string, trackId: EditorTrackId, proposedStart: number, duration: number) {
     return getSnapResult(source, clipId, trackId, proposedStart, duration).startTime;
   }
 
   function constrainMoveWithinTrack(source: EditorClip[], clipId: string, trackId: EditorTrackId, proposedStart: number, duration: number) {
     const neighbors = getNeighborClips(source, clipId, trackId);
-    const previous = neighbors.filter((clip) => clip.startTime < proposedStart).at(-1) ?? null;
-    const next = neighbors.find((clip) => clip.startTime >= proposedStart) ?? null;
+    let nextStart = Math.max(0, proposedStart);
 
-    let minStart = 0;
-    let maxStart = Number.POSITIVE_INFINITY;
+    for (const neighbor of neighbors) {
+      const neighborStart = neighbor.startTime;
+      const neighborEnd = clipEnd(neighbor);
 
-    if (previous) {
-      minStart = clipEnd(previous);
+      if (nextStart + duration <= neighborStart) {
+        break;
+      }
+
+      if (nextStart >= neighborEnd) {
+        continue;
+      }
+
+      nextStart = neighborEnd;
     }
 
-    if (next) {
-      maxStart = next.startTime - duration;
-    }
-
-    if (maxStart < minStart) {
-      return proposedStart < minStart ? minStart : maxStart;
-    }
-
-    return Math.max(minStart, Math.min(maxStart, proposedStart));
+    return nextStart;
   }
 
   function constrainTrimStartWithinTrack(source: EditorClip[], clip: EditorClip, proposedStartTime: number, nextTrimStart: number) {
@@ -1103,14 +1922,6 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
     const maxTrimEnd = clip.trimStart + Math.max(MIN_CLIP_DURATION, next.startTime - clip.startTime);
     return Math.max(clip.trimStart + MIN_CLIP_DURATION, Math.min(proposedTrimEnd, maxTrimEnd));
-  }
-
-  async function refreshProjects() {
-    try {
-      setProjects(await studioStorage.listProjects());
-    } catch {
-      ensureToast('No fue posible leer los proyectos guardados.');
-    }
   }
 
   function getAudioContext() {
@@ -1192,6 +2003,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   }
 
   function syncMediaPlayback() {
+    const hasSoloTracks = soloTrackIds.size > 0;
     clips.forEach((clip) => {
       const node = getMediaNode(clip);
       if (!node) {
@@ -1199,7 +2011,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       }
 
       const active = currentTime >= clip.startTime && currentTime < clipEnd(clip);
-      node.gain.gain.value = active && !clip.muted ? clip.volume * getTrackVolume(clip.trackId) * getFadeMultiplier(clip, currentTime) : 0;
+      const reverseAudioMuted = clip.reversed && isMediaClip(clip);
+      const trackAudible = !mutedTrackIds.has(clip.trackId) && (!hasSoloTracks || soloTrackIds.has(clip.trackId));
+      node.gain.gain.value = active && trackAudible && !clip.muted && !reverseAudioMuted ? clip.volume * getTrackVolume(clip.trackId) * getFadeMultiplier(clip, currentTime) : 0;
       node.panner.pan.value = getTrackPan(clip.trackId);
 
       if (!active) {
@@ -1209,12 +2023,17 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         return;
       }
 
-      const targetTime = clip.trimStart + (currentTime - clip.startTime);
-      if (Math.abs(node.element.currentTime - targetTime) > 0.18) {
+      const targetTime = getClipMediaTime(clip, currentTime);
+      const seekThreshold = clip.reversed ? 0.04 : 0.18;
+      if (Math.abs(node.element.currentTime - targetTime) > seekThreshold) {
         node.element.currentTime = targetTime;
       }
 
-      if (isPlaying) {
+      if (clip.reversed) {
+        if (!node.element.paused) {
+          node.element.pause();
+        }
+      } else if (isPlaying) {
         void node.element.play().catch(() => undefined);
       } else if (!node.element.paused) {
         node.element.pause();
@@ -1245,7 +2064,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
     const visualClips = clips
       .filter((clip) => isVisualClip(clip) && currentTime >= clip.startTime && currentTime < clipEnd(clip))
-      .sort((a, b) => getTrackOrder(a.trackId) - getTrackOrder(b.trackId));
+      .sort((a, b) => getTrackOrder(b.trackId) - getTrackOrder(a.trackId));
 
     if (visualClips.length === 0) {
       ctx.fillStyle = '#e2e8f0';
@@ -1255,6 +2074,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       ctx.fillStyle = '#94a3b8';
       ctx.font = '400 20px Inter, sans-serif';
       ctx.fillText('El editor ya admite timeline, trim, mezcla de audio y export WebM.', previewWidth / 2, previewHeight / 2 + 26);
+      syncExternalPreview();
       return;
     }
 
@@ -1322,8 +2142,35 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         ctx.setLineDash([]);
         ctx.fillStyle = 'rgba(52, 211, 153, 0.95)';
         ctx.fillRect(bounds.boxX + bounds.boxWidth - 12, bounds.boxY + bounds.boxHeight - 12, 12, 12);
+        ctx.beginPath();
+        ctx.moveTo(bounds.boxX + bounds.boxWidth / 2, bounds.boxY);
+        ctx.lineTo(bounds.boxX + bounds.boxWidth / 2, bounds.boxY - 28);
+        ctx.strokeStyle = 'rgba(52, 211, 153, 0.78)';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(bounds.boxX + bounds.boxWidth / 2, bounds.boxY - 28, 9, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(52, 211, 153, 0.95)';
+        ctx.fill();
         ctx.restore();
       }
+    }
+
+    if (showSafeAreas) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([8, 8]);
+      ctx.strokeRect(previewWidth * 0.08, previewHeight * 0.08, previewWidth * 0.84, previewHeight * 0.84);
+      ctx.strokeRect(previewWidth * 0.16, previewHeight * 0.16, previewWidth * 0.68, previewHeight * 0.68);
+      ctx.setLineDash([]);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
+      ctx.beginPath();
+      ctx.moveTo(previewWidth / 2, 28);
+      ctx.lineTo(previewWidth / 2, previewHeight - 28);
+      ctx.moveTo(28, previewHeight / 2);
+      ctx.lineTo(previewWidth - 28, previewHeight / 2);
+      ctx.stroke();
+      ctx.restore();
     }
 
     ctx.save();
@@ -1337,6 +2184,81 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     ctx.textAlign = 'left';
     ctx.fillText(selectedClip ? `Activo: ${selectedClip.name.slice(0, 18)}` : formatPreciseTime(currentTime), 42, 53);
     ctx.restore();
+    syncExternalPreview();
+  }
+
+  function syncExternalPreview() {
+    const sourceCanvas = canvasRef.current;
+    const targetCanvas = externalPreviewCanvasRef.current;
+    const targetWindow = externalPreviewWindowRef.current;
+    if (!sourceCanvas || !targetCanvas || !targetWindow || targetWindow.closed) {
+      if (externalPreviewOpen && targetWindow?.closed) {
+        externalPreviewWindowRef.current = null;
+        externalPreviewCanvasRef.current = null;
+        setExternalPreviewOpen(false);
+      }
+      return;
+    }
+
+    targetCanvas.width = sourceCanvas.width;
+    targetCanvas.height = sourceCanvas.height;
+    const targetContext = targetCanvas.getContext('2d');
+    targetContext?.drawImage(sourceCanvas, 0, 0, targetCanvas.width, targetCanvas.height);
+  }
+
+  function toggleExternalPreview() {
+    const existingWindow = externalPreviewWindowRef.current;
+    if (existingWindow && !existingWindow.closed) {
+      existingWindow.close();
+      externalPreviewWindowRef.current = null;
+      externalPreviewCanvasRef.current = null;
+      setExternalPreviewOpen(false);
+      ensureToast('Previsualizador externo cerrado.');
+      return;
+    }
+
+    const popup = window.open('', 'studio-recorder-preview', 'popup=yes,width=1280,height=720,left=80,top=80');
+    if (!popup) {
+      ensureToast('El navegador bloqueo la ventana externa. Permite popups para usar segundo monitor.');
+      return;
+    }
+
+    popup.document.title = 'Studio Recorder Preview';
+    popup.document.body.innerHTML = `
+      <style>
+        html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #020617; color: #e2e8f0; font-family: Inter, system-ui, sans-serif; }
+        .shell { display: grid; grid-template-rows: auto 1fr; width: 100%; height: 100%; }
+        header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-bottom: 1px solid rgba(255,255,255,.09); background: #0f172a; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; }
+        button { border: 1px solid rgba(255,255,255,.14); border-radius: 999px; background: rgba(255,255,255,.06); color: #e2e8f0; padding: 7px 10px; cursor: pointer; }
+        .stage { display: flex; align-items: center; justify-content: center; min-height: 0; padding: 12px; }
+        canvas { max-width: 100%; max-height: 100%; background: #020617; border-radius: 18px; box-shadow: 0 24px 90px rgba(0,0,0,.45); }
+      </style>
+      <div class="shell">
+        <header><span>Preview externo</span><button id="fullscreen-preview">Pantalla completa</button></header>
+        <main class="stage"><canvas id="external-preview-canvas"></canvas></main>
+      </div>
+    `;
+
+    const canvas = popup.document.getElementById('external-preview-canvas') as HTMLCanvasElement | null;
+    const fullscreenButton = popup.document.getElementById('fullscreen-preview') as HTMLButtonElement | null;
+    fullscreenButton?.addEventListener('click', () => {
+      if (popup.document.fullscreenElement) {
+        void popup.document.exitFullscreen();
+      } else {
+        void popup.document.documentElement.requestFullscreen();
+      }
+    });
+    popup.addEventListener('beforeunload', () => {
+      externalPreviewWindowRef.current = null;
+      externalPreviewCanvasRef.current = null;
+      setExternalPreviewOpen(false);
+    });
+
+    externalPreviewWindowRef.current = popup;
+    externalPreviewCanvasRef.current = canvas;
+    setExternalPreviewOpen(true);
+    syncExternalPreview();
+    ensureToast('Preview externo abierto. Mueve esa ventana a la segunda pantalla.');
   }
 
   function handlePlaybackEnd() {
@@ -1346,6 +2268,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       exportRecorderRef.current = null;
       void recorder.stop().then(async (blob) => {
         if (!blob) {
+          exportAbortControllerRef.current = null;
           setExporting(false);
           setExportStage(null);
           setExportProgress(0);
@@ -1360,7 +2283,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
             setExportProgress(0.92);
             const mp4Blob = await transcodeWebmToMp4(blob, (progress) => {
               setExportProgress(0.92 + progress * 0.08);
-            });
+            }, exportQuality, exportAbortControllerRef.current?.signal);
 
             if (exportUrl) {
               URL.revokeObjectURL(exportUrl);
@@ -1389,6 +2312,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         } catch {
           ensureToast('No fue posible completar la exportacion MP4 local. Intenta con WebM.');
         } finally {
+          exportAbortControllerRef.current = null;
           setExporting(false);
           setExportStage(null);
           setExportProgress(0);
@@ -1403,26 +2327,11 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     });
   }
 
-  function togglePlayback() {
-    if (totalDuration === 0) {
-      ensureToast('Importa o graba primero un clip para reproducir.');
-      return;
-    }
-
-    void audioContextRef.current?.resume();
-
-    if (currentTime >= totalDuration) {
-      setCurrentTime(0);
-    }
-
-    setIsPlaying((value) => !value);
-  }
-
   async function createClipFromBlob(blob: Blob, name: string, kind: 'video' | 'audio' | 'image', insertAtStart = false, knownDuration?: number) {
     const url = URL.createObjectURL(blob);
 
     if (kind === 'image') {
-      const imageTrackId = 'video-2';
+      const imageTrackId = getTopCompatibleTrackId('image');
       return {
         id: createClipId(),
         name,
@@ -1490,8 +2399,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       y: kind === 'video' ? 0.5 : undefined,
       scale: kind === 'video' ? 1 : undefined,
       opacity: kind === 'video' ? 1 : undefined,
-      rotation: kind === 'video' ? 0 : undefined,
-    } satisfies EditorClip;
+        rotation: kind === 'video' ? 0 : undefined,
+        reversed: false,
+      } satisfies EditorClip;
   }
 
   async function importBlobAsClip(blob: Blob, name: string, kind: 'video' | 'audio' | 'image', insertAtStart = false, knownDuration?: number) {
@@ -1511,6 +2421,12 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
   async function handleImportFiles(event: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.target.files ?? []);
+    await importFiles(files);
+
+    event.target.value = '';
+  }
+
+  async function importFiles(files: File[]) {
     for (const file of files) {
       if (file.type.startsWith('video/')) {
         await importBlobAsClip(file, file.name, 'video');
@@ -1521,7 +2437,20 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       }
     }
 
-    event.target.value = '';
+    if (files.length > 0) {
+      setActiveSidebarSection('media');
+      ensureToast(`${files.length} archivo${files.length === 1 ? '' : 's'} cargado${files.length === 1 ? '' : 's'} al proyecto.`);
+    }
+  }
+
+  function handleEditorDrop(event: React.DragEvent<HTMLElement>) {
+    const files = Array.from(event.dataTransfer.files ?? []);
+    if (files.length === 0) {
+      return;
+    }
+
+    event.preventDefault();
+    void importFiles(files);
   }
 
   function addTextClip() {
@@ -1604,8 +2533,24 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     });
   }
 
+  function toggleClipReverse(target: EditorClip) {
+    if (!isMediaClip(target)) {
+      ensureToast('La reversa esta disponible para clips de video y audio.');
+      return;
+    }
+
+    updateClip(target.id, { reversed: !target.reversed });
+    ensureToast(!target.reversed ? 'Clip en reversa. El audio se silencia para evitar desincronizacion.' : 'Reversa desactivada.');
+  }
+
   function updateClip(clipId: string, patch: Partial<EditorClip>, options?: { commitHistory?: boolean }) {
     setClips((current) => {
+      const target = current.find((clip) => clip.id === clipId);
+      if (target && isTrackLocked(target.trackId) && (patch.trackId !== undefined || patch.startTime !== undefined || patch.trimStart !== undefined || patch.trimEnd !== undefined)) {
+        ensureToast('La pista esta bloqueada. Desbloqueala para editar el clip.');
+        return current;
+      }
+
       if (options?.commitHistory !== false) {
         endHistoryTransaction();
         pushHistorySnapshot(current);
@@ -1646,15 +2591,44 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
   function deleteClip(clipId: string) {
     setClips((current) => {
+      const target = current.find((clip) => clip.id === clipId);
+      if (target && isTrackLocked(target.trackId)) {
+        ensureToast('La pista esta bloqueada. Desbloqueala para eliminar el clip.');
+        return current;
+      }
+
       endHistoryTransaction();
       pushHistorySnapshot(current);
-      const target = current.find((clip) => clip.id === clipId);
       if (target) {
         revokeClipResources([target], current.filter((clip) => clip.id !== clipId));
       }
       return current.filter((clip) => clip.id !== clipId);
     });
     setSelectedClipId((current) => (current === clipId ? null : current));
+  }
+
+  function deleteSelectedClips() {
+    const ids = selectedClipIds.size > 0 ? selectedClipIds : selectedClipId ? new Set([selectedClipId]) : new Set<string>();
+    const deletableIds = new Set([...ids].filter((id) => {
+      const clip = clips.find((entry) => entry.id === id);
+      return clip && !isTrackLocked(clip.trackId);
+    }));
+
+    if (deletableIds.size === 0) {
+      ensureToast('No hay clips desbloqueados seleccionados.');
+      return;
+    }
+
+    setClips((current) => {
+      endHistoryTransaction();
+      pushHistorySnapshot(current);
+      const removed = current.filter((clip) => deletableIds.has(clip.id));
+      revokeClipResources(removed, current.filter((clip) => !deletableIds.has(clip.id)));
+      return current.filter((clip) => !deletableIds.has(clip.id));
+    });
+    setSelectedClipIds((current) => new Set([...current].filter((id) => !deletableIds.has(id))));
+    setSelectedClipId((current) => (current && deletableIds.has(current) ? null : current));
+    ensureToast(`${deletableIds.size} clip${deletableIds.size === 1 ? '' : 's'} eliminado${deletableIds.size === 1 ? '' : 's'}.`);
   }
 
   function splitClip(clipId: string) {
@@ -1670,17 +2644,25 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       }
 
       const offset = currentTime - source.startTime;
-      const splitTrim = source.trimStart + offset;
+      const splitTrim = source.reversed ? source.trimEnd - offset : source.trimStart + offset;
       endHistoryTransaction();
       pushHistorySnapshot(current);
-      const left: EditorClip = { ...source, trimEnd: splitTrim };
-      const right: EditorClip = {
-        ...source,
-        id: createClipId(),
-        name: `${source.name} B`,
-        startTime: currentTime,
-        trimStart: splitTrim,
-      };
+      const left: EditorClip = source.reversed ? { ...source, trimStart: splitTrim } : { ...source, trimEnd: splitTrim };
+      const right: EditorClip = source.reversed
+        ? {
+            ...source,
+            id: createClipId(),
+            name: `${source.name} B`,
+            startTime: currentTime,
+            trimEnd: splitTrim,
+          }
+        : {
+            ...source,
+            id: createClipId(),
+            name: `${source.name} B`,
+            startTime: currentTime,
+            trimStart: splitTrim,
+          };
 
       setSelectedClipId(right.id);
       ensureToast('Clip dividido en el cabezal actual.');
@@ -1713,6 +2695,35 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     });
   }
 
+  function duplicateSelectedClips() {
+    const selected = clips
+      .filter((clip) => selectedClipIds.has(clip.id))
+      .filter((clip) => !isTrackLocked(clip.trackId))
+      .sort(sortClips);
+
+    if (selected.length <= 1) {
+      if (selectedClipId) {
+        duplicateClip(selectedClipId);
+      }
+      return;
+    }
+
+    const start = Math.min(...selected.map((clip) => clip.startTime));
+    const end = Math.max(...selected.map(clipEnd));
+    const offset = Math.max(0.2, end - start + 0.2);
+    const clones = selected.map((clip) => cloneClipForInsertion(clip, clip.startTime + offset));
+    const nextSelection = new Set(clones.map((clip) => clip.id));
+
+    setClips((current) => {
+      endHistoryTransaction();
+      pushHistorySnapshot(current);
+      return [...current, ...clones].sort(sortClips);
+    });
+    setSelectedClipIds(nextSelection);
+    setSelectedClipId(clones[0]?.id ?? null);
+    ensureToast(`${clones.length} clips duplicados.`);
+  }
+
   function copyClip(clipId: string) {
     const source = clips.find((clip) => clip.id === clipId);
     if (!source) {
@@ -1738,12 +2749,6 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       return [...current, clone].sort(sortClips);
     });
     ensureToast('Clip pegado en el playhead.');
-  }
-
-  function seekTo(time: number) {
-    pauseAllMedia();
-    setIsPlaying(false);
-    setCurrentTime(Math.max(0, Math.min(totalDuration || 0, time)));
   }
 
   function jumpPlayhead(amount: number) {
@@ -1888,12 +2893,67 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     setTrackPans((current) => ({ ...current, [trackId]: value }));
   }
 
+  function toggleTrackMuted(trackId: EditorTrackId) {
+    setMutedTrackIds((current) => {
+      const next = new Set(current);
+      if (next.has(trackId)) {
+        next.delete(trackId);
+      } else {
+        next.add(trackId);
+      }
+      return next;
+    });
+  }
+
+  function toggleTrackSolo(trackId: EditorTrackId) {
+    setSoloTrackIds((current) => {
+      const next = new Set(current);
+      if (next.has(trackId)) {
+        next.delete(trackId);
+      } else {
+        next.add(trackId);
+      }
+      return next;
+    });
+  }
+
+  function toggleTrackLocked(trackId: EditorTrackId) {
+    setLockedTrackIds((current) => {
+      const next = new Set(current);
+      if (next.has(trackId)) {
+        next.delete(trackId);
+        ensureToast('Pista desbloqueada.');
+      } else {
+        next.add(trackId);
+        ensureToast('Pista bloqueada para evitar cambios accidentales.');
+      }
+      return next;
+    });
+  }
+
   function formatPan(value: number) {
     if (Math.abs(value) < 0.01) {
       return 'Centro';
     }
 
     return value < 0 ? `Izq ${Math.round(Math.abs(value) * 100)}%` : `Der ${Math.round(value * 100)}%`;
+  }
+
+  function toggleSnap() {
+    setSnapEnabled((current) => {
+      const next = !current;
+      window.localStorage.setItem('studio-recorder-snap-enabled', String(next));
+      ensureToast(next ? 'Snap activado.' : 'Snap desactivado.');
+      return next;
+    });
+  }
+
+  function toggleSafeAreas() {
+    setShowSafeAreas((current) => {
+      const next = !current;
+      window.localStorage.setItem('studio-recorder-safe-areas', String(next));
+      return next;
+    });
   }
 
   async function togglePreviewFullscreen() {
@@ -1910,34 +2970,40 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     await shell.requestFullscreen().catch(() => ensureToast('No fue posible abrir pantalla completa.'));
   }
 
+  async function toggleEditorFullscreen() {
+    const shell = editorShellRef.current;
+    if (!shell) {
+      return;
+    }
+
+    if (document.fullscreenElement === shell) {
+      await document.exitFullscreen().catch(() => undefined);
+      return;
+    }
+
+    await shell.requestFullscreen().catch(() => ensureToast('No fue posible abrir el editor en pantalla completa.'));
+  }
+
   function openSidebarSection(sectionId: SidebarSection) {
     setActiveSidebarSection(sectionId);
     setSidebarExpanded(true);
   }
 
-  async function saveProject() {
-    if (clips.length === 0) {
-      ensureToast('No hay clips para guardar como proyecto.');
-      return;
-    }
-
-    const name = window.prompt('Nombre del proyecto', projectName || `Proyecto ${new Date().toLocaleString()}`)?.trim();
-    if (!name) {
-      return;
-    }
-
-    const projectId = `project-${Date.now()}`;
-    const now = new Date().toISOString();
-    const record: ProjectRecord = {
-      id: projectId,
+  function createProjectRecord(id: string, name: string, createdAt = new Date().toISOString()): ProjectRecord {
+    return {
+      id,
       name,
-      createdAt: now,
-      updatedAt: now,
+      createdAt,
+      updatedAt: new Date().toISOString(),
       duration: totalDuration,
       format: projectFormat,
       tracks,
       trackVolumes,
       trackPans,
+      mutedTrackIds: Array.from(mutedTrackIds),
+      soloTrackIds: Array.from(soloTrackIds),
+      lockedTrackIds: Array.from(lockedTrackIds),
+      snapEnabled,
       collapsedTrackIds: Array.from(collapsedTrackIds),
       clips: clips.map((clip) => ({
         ...clip,
@@ -1946,86 +3012,35 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         text: clip.text ? sanitizeText(clip.text) : clip.text,
       })),
     };
+  }
+
+  async function autoSaveProject() {
+    if (clips.length === 0 || savingProject) {
+      return;
+    }
+
+    const existingDraft = projects.find((project) => project.id === AUTO_SAVE_PROJECT_ID);
+    const record = createProjectRecord(
+      currentProjectId ?? AUTO_SAVE_PROJECT_ID,
+      currentProjectId ? projectName : `${projectName || 'Proyecto'} · borrador recuperable`,
+      currentProjectId ? projects.find((project) => project.id === currentProjectId)?.createdAt : existingDraft?.createdAt,
+    );
 
     try {
-      setSavingProject(true);
-      setProjectName(name);
       await studioStorage.saveProject(
         record,
         clips
           .filter((clip) => clip.blob)
           .map((clip) => ({
-            projectId,
+            projectId: record.id,
             clipId: clip.id,
             blob: clip.blob as Blob,
             name: clip.name,
           })),
       );
-      await refreshProjects();
-      ensureToast('Proyecto guardado localmente.');
+      setProjects((current) => [record, ...current.filter((project) => project.id !== record.id)].sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt)));
     } catch {
-      ensureToast('No fue posible guardar el proyecto localmente.');
-    } finally {
-      setSavingProject(false);
-    }
-  }
-
-  async function loadProject(projectId: string) {
-    try {
-      const snapshot = await studioStorage.getProject(projectId);
-      if (!snapshot) {
-        ensureToast('El proyecto solicitado no existe.');
-        return;
-      }
-
-      pauseAllMedia();
-      setIsPlaying(false);
-      setCurrentTime(0);
-
-      setClips((current) => {
-        pushHistorySnapshot(current);
-        revokeClipResources(current);
-        return [];
-      });
-
-      const assetsByClipId = new Map(snapshot.assets.map((asset) => [asset.clipId, asset]));
-      skipHistoryRef.current = true;
-      const nextClips: EditorClip[] = snapshot.project.clips.map((clip) => {
-        const asset = assetsByClipId.get(clip.id);
-        const blob = asset?.blob;
-        return {
-          ...clip,
-          blob,
-          url: blob ? URL.createObjectURL(blob) : undefined,
-        };
-      });
-
-      setProjectFormat(snapshot.project.format ?? '16:9');
-      setProjectName(snapshot.project.name);
-      setTracks(snapshot.project.tracks?.length ? snapshot.project.tracks : [...EDITOR_TRACKS]);
-      setTrackVolumes(snapshot.project.trackVolumes ?? {});
-      setTrackPans(snapshot.project.trackPans ?? {});
-      setCollapsedTrackIds(new Set(snapshot.project.collapsedTrackIds ?? []));
-      setClips(nextClips);
-      setSelectedClipId(nextClips[0]?.id ?? null);
-      undoHistoryRef.current = [];
-      redoHistoryRef.current = [];
-      endHistoryTransaction();
-      skipHistoryRef.current = false;
-      ensureToast(`Proyecto "${snapshot.project.name}" cargado.`);
-    } catch {
-      skipHistoryRef.current = false;
-      ensureToast('No fue posible cargar el proyecto.');
-    }
-  }
-
-  async function deleteProject(projectId: string) {
-    try {
-      await studioStorage.deleteProject(projectId);
-      await refreshProjects();
-      ensureToast('Proyecto eliminado del almacenamiento local.');
-    } catch {
-      ensureToast('No fue posible eliminar el proyecto.');
+      // Auto-save must not interrupt the editing workflow.
     }
   }
 
@@ -2043,6 +3058,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
     const recorder = new RecorderPipeline();
     exportRecorderRef.current = recorder;
+    exportAbortControllerRef.current = new AbortController();
     exportFormatRef.current = exportFormat;
     recorder.start(canvas.captureStream(30), destination?.stream.getAudioTracks()[0] ?? null);
     setCurrentTime(0);
@@ -2051,6 +3067,19 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     setExportStage(exportFormat === 'mp4' ? 'Renderizando WebM base para luego convertir a MP4...' : 'Exportando WebM desde la timeline actual...');
     setIsPlaying(true);
     ensureToast(exportFormat === 'mp4' ? 'Iniciando exportacion MP4 local...' : 'Exportando WebM desde la timeline actual...');
+  }
+
+  function cancelExport() {
+    exportAbortControllerRef.current?.abort();
+    exportAbortControllerRef.current = null;
+    exportRecorderRef.current?.dispose();
+    exportRecorderRef.current = null;
+    pauseAllMedia();
+    setIsPlaying(false);
+    setExporting(false);
+    setExportStage(null);
+    setExportProgress(0);
+    ensureToast('Exportacion cancelada.');
   }
 
   const sidebarSections: Array<{ id: SidebarSection; label: string; shortLabel: string; hint: string }> = [
@@ -2067,7 +3096,18 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const timelineWidth = TIMELINE_LABEL_WIDTH + timelineContentWidth;
 
   return (
-    <div className="fixed inset-0 z-40 bg-[#0b0d12] text-white">
+    <div
+      ref={editorShellRef}
+      data-editor-shell="true"
+      className="fixed inset-0 z-40 bg-[#0b0d12] text-white"
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes('Files')) {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'copy';
+        }
+      }}
+      onDrop={handleEditorDrop}
+    >
       <input ref={fileInputRef} type="file" accept="video/*,audio/*,image/*" multiple className="hidden" onChange={handleImportFiles} />
 
       <section className="flex h-full min-h-0 flex-col overflow-hidden bg-[#0f1117]">
@@ -2086,8 +3126,10 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
           onExport={exportTimeline}
           sidebarExpanded={sidebarExpanded}
           inspectorOpen={inspectorOpen}
+          editorFullscreen={editorFullscreen}
           onToggleSidebar={() => setSidebarExpanded((value) => !value)}
           onToggleInspector={() => setInspectorOpen((value) => !value)}
+          onToggleEditorFullscreen={() => void toggleEditorFullscreen()}
         />
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -2099,6 +3141,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                     key={section.id}
                     type="button"
                     title={section.label}
+                    aria-label={section.label}
+                    aria-pressed={activeSidebarSection === section.id}
                     className={[
                       'flex h-11 w-11 items-center justify-center rounded-2xl border text-xs font-semibold transition',
                       activeSidebarSection === section.id
@@ -2112,6 +3156,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                 ))}
                 <button
                   type="button"
+                  aria-label={sidebarExpanded ? 'Ocultar panel lateral' : 'Mostrar panel lateral'}
                   className="mt-auto flex h-11 w-11 items-center justify-center rounded-2xl border border-white/8 bg-white/[0.03] text-xs font-semibold text-slate-400 hover:border-white/15 hover:text-slate-200"
                   onClick={() => setSidebarExpanded((value) => !value)}
                 >
@@ -2137,14 +3182,21 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                   <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
               {activeSidebarSection === 'media' ? (
                 <div className="space-y-4">
-                  <div className="rounded-2xl border border-white/8 bg-slate-950/40 p-4">
+                  <div className="rounded-2xl border border-emerald-300/20 bg-gradient-to-br from-emerald-400/12 via-slate-950/50 to-sky-400/10 p-4">
                     <div className="flex items-center justify-between gap-3">
                       <div>
-                        <p className="text-sm font-semibold text-white">Biblioteca de medios</p>
-                        <p className="mt-1 text-xs text-slate-500">Importa archivos y reusa clips ya presentes en el proyecto.</p>
+                        <p className="text-sm font-semibold text-white">Carga videos rapido</p>
+                        <p className="mt-1 text-xs text-slate-300">Arrastra archivos aqui o usa el boton. Luego arrastra cada clip a la timeline para moverlo o duplicarlo.</p>
                       </div>
-                      <button type="button" className="btn-primary" onClick={() => fileInputRef.current?.click()}>Importar</button>
+                      <button type="button" className="btn-primary shrink-0" onClick={() => fileInputRef.current?.click()}>+ Cargar</button>
                     </div>
+                    <button
+                      type="button"
+                      className="mt-4 flex w-full items-center justify-center rounded-2xl border border-dashed border-emerald-300/30 bg-black/20 px-4 py-5 text-sm font-semibold text-emerald-100 transition hover:border-emerald-200/60 hover:bg-emerald-400/10"
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      Soltar videos, audios o imagenes aqui
+                    </button>
                   </div>
 
                   {mediaLibrary.length === 0 ? (
@@ -2187,7 +3239,10 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                             </div>
                             <span className="rounded-full border border-emerald-300/20 bg-emerald-400/10 px-2 py-1 text-[10px] text-emerald-100">{clipDuration(clip).toFixed(1)}s</span>
                           </div>
-                          <span className="mt-2 block text-xs text-slate-500">Arrastra a la timeline o haz clic para ubicarlo</span>
+                          <div className="mt-3 grid grid-cols-2 gap-2">
+                            <span className="rounded-xl border border-white/8 bg-white/5 px-2 py-2 text-center text-xs text-slate-300">Click: seleccionar</span>
+                            <span className="rounded-xl border border-emerald-300/20 bg-emerald-400/10 px-2 py-2 text-center text-xs text-emerald-100">Drag: insertar</span>
+                          </div>
                         </button>
                       ))}
                     </div>
@@ -2240,12 +3295,16 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                     <p className="text-sm font-semibold text-white">Proyectos locales</p>
                     <span className="rounded-full border border-white/10 bg-slate-950/35 px-3 py-1 text-xs text-slate-400">{projects.length}</span>
                   </div>
+                  <div className="rounded-2xl border border-sky-300/20 bg-sky-400/8 px-4 py-3 text-xs leading-5 text-sky-100">
+                    El editor guarda un borrador recuperable automaticamente mientras trabajas.
+                  </div>
                   {projects.length === 0 ? (
                     <div className="rounded-2xl border border-dashed border-white/10 bg-slate-950/25 px-4 py-8 text-sm text-slate-400">Aun no hay proyectos guardados en este navegador.</div>
                   ) : (
                     projects.map((project) => (
-                      <article key={project.id} className="rounded-2xl border border-white/8 bg-slate-950/35 p-4 text-sm text-slate-300">
+                      <article key={project.id} className={[ 'rounded-2xl border bg-slate-950/35 p-4 text-sm text-slate-300', project.id === AUTO_SAVE_PROJECT_ID ? 'border-sky-300/35' : 'border-white/8' ].join(' ')}>
                         <strong className="block text-white">{project.name}</strong>
+                        {project.id === AUTO_SAVE_PROJECT_ID ? <span className="mt-1 inline-block rounded-full border border-sky-300/25 bg-sky-400/10 px-2 py-1 text-[10px] uppercase tracking-[0.16em] text-sky-100">Borrador recuperable</span> : null}
                         <p className="mt-2 text-xs text-slate-500">{new Date(project.updatedAt).toLocaleString()}</p>
                         <p className="mt-1 text-xs text-slate-500">{formatSeconds(project.duration)} · {project.format ?? '16:9'}</p>
                         <div className="mt-4 flex gap-2">
@@ -2321,23 +3380,39 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                     <p className="text-sm font-semibold text-white">Presets de efectos</p>
                     <p className="mt-1 text-xs text-slate-500">Aplica correcciones visuales rapidas a imagenes y video.</p>
                     {selectedClip && isVisualClip(selectedClip) ? (
-                      <div className="mt-4 grid grid-cols-2 gap-2">
-                        {FILTER_LABELS.map((filter) => (
+                      <>
+                        <div className="mt-4 grid grid-cols-2 gap-2">
+                          {FILTER_LABELS.map((filter) => (
+                            <button
+                              key={filter.value}
+                              type="button"
+                              className={[
+                                'rounded-2xl border px-3 py-3 text-sm transition',
+                                (selectedClip.filter ?? 'none') === filter.value
+                                  ? 'border-emerald-300/30 bg-emerald-400/10 text-white'
+                                  : 'border-white/10 bg-white/5 text-slate-300',
+                              ].join(' ')}
+                              onClick={() => updateClip(selectedClip.id, { filter: filter.value })}
+                            >
+                              {filter.label}
+                            </button>
+                          ))}
+                        </div>
+                        {isMediaClip(selectedClip) ? (
                           <button
-                            key={filter.value}
                             type="button"
                             className={[
-                              'rounded-2xl border px-3 py-3 text-sm transition',
-                              (selectedClip.filter ?? 'none') === filter.value
-                                ? 'border-emerald-300/30 bg-emerald-400/10 text-white'
-                                : 'border-white/10 bg-white/5 text-slate-300',
+                              'mt-3 w-full rounded-2xl border px-3 py-3 text-sm font-semibold transition',
+                              selectedClip.reversed
+                                ? 'border-fuchsia-300/40 bg-fuchsia-400/15 text-fuchsia-100'
+                                : 'border-white/10 bg-white/5 text-slate-300 hover:border-fuchsia-300/30',
                             ].join(' ')}
-                            onClick={() => updateClip(selectedClip.id, { filter: filter.value })}
+                            onClick={() => toggleClipReverse(selectedClip)}
                           >
-                            {filter.label}
+                            {selectedClip.reversed ? 'Quitar reversa' : 'Poner clip en reversa'}
                           </button>
-                        ))}
-                      </div>
+                        ) : null}
+                      </>
                     ) : (
                       <div className="mt-4 rounded-2xl border border-dashed border-white/10 px-4 py-6 text-sm text-slate-400">
                         Selecciona un clip visual para aplicar efectos.
@@ -2366,14 +3441,36 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                     <button type="button" title="Retroceder 0.1s" className="rounded-xl border border-white/10 p-2 text-slate-200" onClick={() => jumpPlayhead(-0.1)}><ToolbarIcon name="rewind-small" /></button>
                     <button type="button" title="Avanzar 0.1s" className="rounded-xl border border-white/10 p-2 text-slate-200" onClick={() => jumpPlayhead(0.1)}><ToolbarIcon name="forward-small" /></button>
                     <button type="button" title="Cortar en playhead" className="rounded-xl border border-white/10 p-2 text-slate-200 disabled:opacity-40" onClick={() => selectedClip && splitClip(selectedClip.id)} disabled={!selectedClip}><ToolbarIcon name="cut" /></button>
+                    <button
+                      type="button"
+                      title="Reversa del clip"
+                      className={[
+                        'rounded-xl border p-2 text-slate-200 disabled:opacity-40',
+                        selectedClip?.reversed ? 'border-fuchsia-300/50 bg-fuchsia-400/15 text-fuchsia-100' : 'border-white/10',
+                      ].join(' ')}
+                      onClick={() => selectedClip && toggleClipReverse(selectedClip)}
+                      disabled={!selectedClip || !isMediaClip(selectedClip)}
+                    >
+                      Rev
+                    </button>
                     <button type="button" title="Mover a pista superior" className="rounded-xl border border-white/10 p-2 text-slate-200 disabled:opacity-40" onClick={() => selectedClip && moveClipToAdjacentTrack(selectedClip.id, -1)} disabled={!selectedClip}><ToolbarIcon name="up" /></button>
                     <button type="button" title="Mover a pista inferior" className="rounded-xl border border-white/10 p-2 text-slate-200 disabled:opacity-40" onClick={() => selectedClip && moveClipToAdjacentTrack(selectedClip.id, 1)} disabled={!selectedClip}><ToolbarIcon name="down" /></button>
                     <input id="editor-zoom" type="range" min="40" max="180" value={zoom} onChange={(event) => setZoomAroundPlayhead(Number(event.target.value))} className="w-24 accent-sky-400" />
-                    {EDITOR_FORMAT_OPTIONS.map((option) => (
-                      <button key={option.value} type="button" className={[ 'rounded-xl px-3 py-2 text-xs transition', projectFormat === option.value ? 'bg-emerald-400/20 text-emerald-100' : 'bg-white/5 text-slate-300' ].join(' ')} onClick={() => setProjectFormat(option.value)}>{option.label}</button>
-                    ))}
+                     {EDITOR_FORMAT_OPTIONS.map((option) => (
+                       <button key={option.value} type="button" className={[ 'rounded-xl px-3 py-2 text-xs transition', projectFormat === option.value ? 'bg-emerald-400/20 text-emerald-100' : 'bg-white/5 text-slate-300' ].join(' ')} onClick={() => setProjectFormat(option.value)}>{option.label}</button>
+                     ))}
+                     <label className="sr-only" htmlFor="export-quality">Calidad de exportacion</label>
+                     <select id="export-quality" value={exportQuality} onChange={(event) => setExportQuality(event.target.value as ExportQuality)} className="rounded-xl border border-white/10 bg-slate-950/70 px-3 py-2 text-xs text-slate-200">
+                       <option value="draft">Exportacion rapida</option>
+                       <option value="standard">Calidad estandar</option>
+                       <option value="high">Alta calidad</option>
+                     </select>
+                     <button type="button" title="Mostrar u ocultar safe areas" className={[ 'rounded-xl border px-3 py-2 text-xs', showSafeAreas ? 'border-sky-300/35 bg-sky-400/10 text-sky-100' : 'border-white/10 text-slate-300' ].join(' ')} onClick={toggleSafeAreas}>Guias</button>
                     <button type="button" className="rounded-xl border border-white/10 px-3 py-2 text-xs text-slate-200" onClick={() => void togglePreviewFullscreen()}>
                       {previewFullscreen ? 'Salir full' : 'Pantalla completa'}
+                    </button>
+                    <button type="button" className={[ 'rounded-xl border px-3 py-2 text-xs', externalPreviewOpen ? 'border-emerald-300/40 bg-emerald-400/12 text-emerald-100' : 'border-white/10 text-slate-200' ].join(' ')} onClick={toggleExternalPreview}>
+                      {externalPreviewOpen ? 'Cerrar monitor' : 'Preview 2da pantalla'}
                     </button>
                   </div>
                 </div>
@@ -2384,6 +3481,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                   >
               <canvas
                 ref={canvasRef}
+                aria-label="Previsualizacion del proyecto de video"
                 className="block max-h-full max-w-full cursor-crosshair bg-slate-950 object-contain"
                 style={{ aspectRatio: previewAspectRatio }}
                 onPointerDown={(event) => {
@@ -2392,36 +3490,53 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                     return;
                   }
 
-                  const targetClip = pickVisualClipAtPoint(point);
+                   const targetClip = pickVisualClipAtPoint(point);
                   if (!targetClip) {
                     setSelectedClipId(null);
                     return;
                   }
 
-                  const bounds = getVisualClipBounds(targetClip);
-                  if (!bounds) {
-                    return;
-                  }
+                   const bounds = getVisualClipBounds(targetClip);
+                   if (!bounds) {
+                     return;
+                   }
+
+                   if (isTrackLocked(targetClip.trackId)) {
+                     ensureToast('La pista esta bloqueada. Desbloqueala para editar el preview.');
+                     return;
+                   }
 
                   beginHistoryTransaction(clips);
                   setSelectedClipId(targetClip.id);
-                  const handleSize = 18;
-                  const inResizeHandle =
+                   const handleSize = 18;
+                   const center = getBoundsCenter(bounds);
+                   const rotationHandle = { x: center.x, y: bounds.boxY - 28 };
+                   const inRotationHandle = Math.hypot(point.x - rotationHandle.x, point.y - rotationHandle.y) <= handleSize;
+                   const inResizeHandle =
                     point.x >= bounds.boxX + bounds.boxWidth - handleSize &&
                     point.x <= bounds.boxX + bounds.boxWidth + 6 &&
                     point.y >= bounds.boxY + bounds.boxHeight - handleSize &&
                     point.y <= bounds.boxY + bounds.boxHeight + 6;
 
-                  if (inResizeHandle) {
-                    const center = getBoundsCenter(bounds);
-                    previewDragRef.current = {
+                   if (inResizeHandle) {
+                     previewDragRef.current = {
                       mode: 'scale',
                       clipId: targetClip.id,
                       startDistance: Math.max(1, Math.hypot(point.x - center.x, point.y - center.y)),
                       startScale: targetClip.scale ?? 1,
                     };
-                    return;
-                  }
+                     return;
+                   }
+
+                   if (inRotationHandle) {
+                     previewDragRef.current = {
+                       mode: 'rotate',
+                       clipId: targetClip.id,
+                       startAngle: Math.atan2(point.y - center.y, point.x - center.x) * (180 / Math.PI),
+                       startRotation: targetClip.rotation ?? 0,
+                     };
+                     return;
+                   }
 
                   previewDragRef.current = {
                     mode: 'move',
@@ -2436,9 +3551,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
                 {exporting ? (
                   <div className="mt-2 rounded-[20px] border border-white/8 bg-white/[0.03] p-3 text-sm text-slate-300">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span>{exportStage ?? `Modo de exportacion: ${exportFormat.toUpperCase()}`}</span>
-                      <span>{Math.round(exportProgress * 100)}%</span>
+                     <div className="flex flex-wrap items-center justify-between gap-2">
+                       <span>{exportStage ?? `Modo de exportacion: ${exportFormat.toUpperCase()}`}</span>
+                       <div className="flex items-center gap-2"><span>{Math.round(exportProgress * 100)}%</span><button type="button" className="rounded-full border border-rose-300/30 px-3 py-1 text-xs text-rose-100" onClick={cancelExport}>Cancelar</button></div>
                     </div>
                     <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/8">
                       <div className="h-full rounded-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-[width]" style={{ width: `${Math.max(exporting || exportProgress > 0 ? 2 : 0, exportProgress * 100)}%` }} />
@@ -2460,7 +3575,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                         <button type="button" title="Cerrar inspector" className="rounded-xl border border-white/10 p-2 text-xs text-slate-200" onClick={() => setInspectorOpen(false)}><ToolbarIcon name="close" /></button>
                         {selectedClip ? (
                           <>
-                            <button type="button" title="Duplicar clip" className="rounded-xl border border-white/10 p-2 text-xs text-slate-200" onClick={() => duplicateClip(selectedClip.id)}><ToolbarIcon name="duplicate" /></button>
+                            <button type="button" title="Duplicar seleccion" className="rounded-xl border border-white/10 p-2 text-xs text-slate-200" onClick={duplicateSelectedClips}><ToolbarIcon name="duplicate" /></button>
                             <button type="button" title="Eliminar clip" className="rounded-xl border border-orange-300/20 p-2 text-xs text-orange-200" onClick={() => deleteClip(selectedClip.id)}><ToolbarIcon name="trash" /></button>
                           </>
                         ) : null}
@@ -2479,6 +3594,23 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                   <button type="button" title="Mover +0.25s" className="rounded-xl border border-white/10 p-2 text-xs text-slate-200" onClick={() => nudgeClip(selectedClip.id, 0.25)}><ToolbarIcon name="forward-small" /></button>
                 </div>
               </div>
+
+              {isMediaClip(selectedClip) ? (
+                <div className="min-w-0 rounded-2xl border border-fuchsia-300/15 bg-fuchsia-400/8 p-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-semibold text-white">Reversa</p>
+                      <p className="mt-1 text-xs text-slate-400">Invierte la reproduccion visual del clip. El audio se silencia en este modo.</p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(selectedClip.reversed)}
+                      onChange={() => toggleClipReverse(selectedClip)}
+                      className="h-4 w-4 accent-fuchsia-400"
+                    />
+                  </div>
+                </div>
+              ) : null}
 
                 <label className="block min-w-0">
                   <span className="mb-2 block">Pista</span>
@@ -2809,6 +3941,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
             </div>
             <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 text-xs text-slate-400">
               <span className="rounded-lg border border-white/8 bg-slate-950/40 px-2 py-1 text-xs text-slate-300">{formatPreciseTime(currentTime)} / {formatSeconds(totalDuration)}</span>
+              {selectedClipIds.size > 1 ? <span className="rounded-lg border border-emerald-300/25 bg-emerald-400/10 px-2 py-1 text-xs text-emerald-100">{selectedClipIds.size} clips seleccionados</span> : null}
               <input
                 id="timeline-time-input"
                 type="text"
@@ -2830,12 +3963,24 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
               <button type="button" title="Seleccionar" className={[ 'rounded-xl border p-1.5 text-slate-200', timelineTool === 'select' ? 'border-sky-300/50 bg-sky-400/15' : 'border-white/10' ].join(' ')} onClick={() => setTimelineTool('select')}><ToolbarIcon name="select" /></button>
               <button type="button" title="Mover clips" className={[ 'rounded-xl border p-1.5 text-slate-200', timelineTool === 'hand' ? 'border-emerald-300/50 bg-emerald-400/15' : 'border-white/10' ].join(' ')} onClick={() => setTimelineTool('hand')}><ToolbarIcon name="hand" /></button>
               <button type="button" title="Cortar [S]" className="rounded-xl border border-white/10 p-1.5 text-slate-200 disabled:opacity-40" onClick={() => selectedClip && splitClip(selectedClip.id)} disabled={!selectedClip}><ToolbarIcon name="cut" /></button>
+              <button
+                type="button"
+                title="Poner clip en reversa"
+                className={[
+                  'rounded-xl border px-2 py-1.5 text-xs text-slate-200 disabled:opacity-40',
+                  selectedClip?.reversed ? 'border-fuchsia-300/50 bg-fuchsia-400/15 text-fuchsia-100' : 'border-white/10',
+                ].join(' ')}
+                onClick={() => selectedClip && toggleClipReverse(selectedClip)}
+                disabled={!selectedClip || !isMediaClip(selectedClip)}
+              >
+                Rev
+              </button>
               <button type="button" title="Copiar" className="rounded-xl border border-white/10 p-1.5 text-slate-200 disabled:opacity-40" onClick={() => selectedClip && copyClip(selectedClip.id)} disabled={!selectedClip}><ToolbarIcon name="copy" /></button>
               <button type="button" title="Pegar" className="rounded-xl border border-white/10 p-1.5 text-slate-200" onClick={pasteClip}><ToolbarIcon name="paste" /></button>
-              <button type="button" title="Duplicar" className="rounded-xl border border-white/10 p-1.5 text-slate-200 disabled:opacity-40" onClick={() => selectedClip && duplicateClip(selectedClip.id)} disabled={!selectedClip}><ToolbarIcon name="duplicate" /></button>
+              <button type="button" title="Duplicar seleccion" className="rounded-xl border border-white/10 p-1.5 text-slate-200 disabled:opacity-40" onClick={duplicateSelectedClips} disabled={!selectedClip}><ToolbarIcon name="duplicate" /></button>
               <button type="button" title="Retroceder 1s" className="rounded-xl border border-white/10 p-1.5 text-slate-200" onClick={() => jumpPlayhead(-1)}><ToolbarIcon name="rewind" /></button>
               <button type="button" title="Avanzar 1s" className="rounded-xl border border-white/10 p-1.5 text-slate-200" onClick={() => jumpPlayhead(1)}><ToolbarIcon name="forward" /></button>
-              <span title="Snap activo" className="inline-flex rounded-xl border border-white/10 bg-slate-950/35 p-1.5 text-slate-300"><ToolbarIcon name="snap" /></span>
+              <button type="button" title={snapEnabled ? 'Desactivar snap' : 'Activar snap'} aria-label={snapEnabled ? 'Desactivar snap' : 'Activar snap'} className={[ 'inline-flex rounded-xl border p-1.5 text-slate-300', snapEnabled ? 'border-emerald-300/35 bg-emerald-400/10' : 'border-white/10 bg-slate-950/35' ].join(' ')} onClick={toggleSnap}><ToolbarIcon name="snap" /></button>
               <span className="mx-1 h-5 w-px bg-white/10" />
               <button type="button" className="rounded-full border border-white/8 px-3 py-1 text-slate-200 hover:border-sky-300/40" onClick={() => setTimelineCollapsed(true)}>
                 Colapsar
@@ -2922,221 +4067,113 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
               <div className="absolute top-0 z-10 h-full w-px bg-rose-400/70" style={{ left: TIMELINE_LABEL_WIDTH + currentTime * zoom }} />
               {snapGuideTime !== null ? (
-                <div className="pointer-events-none absolute top-0 z-10 h-full w-px bg-emerald-300/85" style={{ left: TIMELINE_LABEL_WIDTH + snapGuideTime * zoom }} />
+                <div className="pointer-events-none absolute top-0 z-20 h-full w-px bg-emerald-300 shadow-[0_0_18px_rgba(110,231,183,0.95)]" style={{ left: TIMELINE_LABEL_WIDTH + snapGuideTime * zoom }}>
+                  <span className="absolute -left-6 top-2 rounded-full border border-emerald-300/40 bg-emerald-400/20 px-2 py-1 text-[10px] font-medium text-emerald-50 shadow-lg">
+                    Snap
+                  </span>
+                </div>
               ) : null}
 
-              {!timelineCollapsed ? <div className="space-y-3">
-                {tracks.map((track) => {
-                  const laneClips = clips.filter((clip) => clip.trackId === track.id).sort((a, b) => a.startTime - b.startTime);
-                  const isTrackCollapsed = collapsedTrackIds.has(track.id);
+              {!timelineCollapsed ? <DndContext
+                sensors={sensors}
+                collisionDetection={collisionDetection}
+                onDragStart={handleTimelineDragStart}
+                onDragMove={handleTimelineDragMove}
+                onDragEnd={handleTimelineDragEnd}
+                onDragCancel={handleTimelineDragCancel}
+              >
+                <div className="space-y-3">
+                  {tracks.map((track) => {
+                    const laneClips = clips.filter((clip) => clip.trackId === track.id).sort((a, b) => a.startTime - b.startTime);
+                    const isTrackCollapsed = collapsedTrackIds.has(track.id);
 
-                  return (
-                    <div key={track.id} className="grid items-stretch gap-0" style={{ gridTemplateColumns: `${TIMELINE_LABEL_WIDTH}px 1fr` }}>
-                      <div className="sticky left-0 z-50 rounded-l-2xl border border-r-0 border-white/8 bg-[#05070d] px-3 py-2 text-sm text-slate-200 ring-1 ring-black/60 before:pointer-events-none before:absolute before:bottom-0 before:right-[-1px] before:top-0 before:w-px before:bg-[#05070d]">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <strong className="block truncate text-white">{track.label}</strong>
-                            <span className="mt-1 block text-[10px] uppercase tracking-[0.18em] text-slate-500">{track.kind} · {laneClips.length}</span>
-                          </div>
-                          <div className="flex w-12 shrink-0 justify-end gap-1">
-                            <button type="button" className="h-6 w-6 rounded-lg border border-white/10 text-xs text-slate-300" onClick={() => toggleTrackCollapsed(track.id)} title={isTrackCollapsed ? 'Expandir pista' : 'Colapsar pista'}>
-                              {isTrackCollapsed ? '+' : '-'}
-                            </button>
-                            <button type="button" className="h-6 w-6 rounded-lg border border-orange-300/20 text-xs text-orange-200 disabled:opacity-30" onClick={() => removeTrack(track.id)} disabled={laneClips.length > 0} title="Quitar canal vacio">
-                              x
-                            </button>
-                          </div>
-                        </div>
-                        {track.kind !== 'overlay' && !isTrackCollapsed ? (
-                          <div className="relative mt-2 flex items-center gap-2 text-[10px] text-slate-400">
-                            <button
-                              type="button"
-                              className="rounded-lg border border-white/10 bg-white/[0.03] px-2 py-1 text-slate-200"
-                              title={`Volumen ${Math.round(getTrackVolume(track.id) * 100)}%`}
-                              onClick={() => setOpenTrackControl((current) => current?.trackId === track.id && current.type === 'volume' ? null : { trackId: track.id, type: 'volume' })}
-                            >
-                              Vol {Math.round(getTrackVolume(track.id) * 100)}%
-                            </button>
-                            <button
-                              type="button"
-                              className="rounded-lg border border-white/10 bg-white/[0.03] px-2 py-1 text-slate-200"
-                              title={`Paneo ${formatPan(getTrackPan(track.id))}`}
-                              onClick={() => setOpenTrackControl((current) => current?.trackId === track.id && current.type === 'pan' ? null : { trackId: track.id, type: 'pan' })}
-                            >
-                              Pan {formatPan(getTrackPan(track.id))}
-                            </button>
-                            {openTrackControl?.trackId === track.id ? (
-                              <div className="absolute left-0 top-8 z-[70] w-52 rounded-2xl border border-white/10 bg-[#05070d] p-3 shadow-2xl">
-                                {openTrackControl.type === 'volume' ? (
-                                  <label className="block">
-                                    <div className="mb-2 flex items-center justify-between text-xs text-slate-300">
-                                      <span>Volumen canal</span>
-                                      <span>{Math.round(getTrackVolume(track.id) * 100)}%</span>
-                                    </div>
-                                    <input type="range" min="0" max="2" step="0.05" value={getTrackVolume(track.id)} onChange={(event) => updateTrackVolume(track.id, Number(event.target.value))} className="w-full accent-sky-400" />
-                                  </label>
-                                ) : (
-                                  <label className="block">
-                                    <div className="mb-2 flex items-center justify-between text-xs text-slate-300">
-                                      <span>Paneo</span>
-                                      <span>{formatPan(getTrackPan(track.id))}</span>
-                                    </div>
-                                    <div className="mb-1 flex justify-between text-[10px] text-slate-500">
-                                      <span>Izquierda</span>
-                                      <span>Centro</span>
-                                      <span>Derecha</span>
-                                    </div>
-                                    <input type="range" min="-1" max="1" step="0.05" value={getTrackPan(track.id)} onChange={(event) => updateTrackPan(track.id, Number(event.target.value))} className="w-full accent-fuchsia-400" />
-                                  </label>
-                                )}
-                              </div>
-                            ) : null}
-                          </div>
+                    return (
+                      <TimelineTrackRow
+                        key={track.id}
+                        track={track}
+                        laneClips={laneClips}
+                        isTrackCollapsed={isTrackCollapsed}
+                        isTrackReorderTarget={trackDropTargetId === track.id}
+                        isLaneDropTarget={dropIndicator?.trackId === track.id}
+                        laneRefSetter={(element) => { laneRefs.current[track.id] = element; }}
+                        selectedClipIds={selectedClipIds}
+                        activeClipDragId={activeTimelineDrag?.type === 'clip' ? activeTimelineDrag.clipId : null}
+                        clipWaveforms={clipWaveforms}
+                        openTrackControl={openTrackControl}
+                        zoom={zoom}
+                        getTrackVolume={getTrackVolume}
+                        getTrackPan={getTrackPan}
+                        formatPan={formatPan}
+                        toggleTrackCollapsed={toggleTrackCollapsed}
+                        removeTrack={removeTrack}
+                        setOpenTrackControl={setOpenTrackControl}
+                        updateTrackVolume={updateTrackVolume}
+                        updateTrackPan={updateTrackPan}
+                        toggleTrackMuted={toggleTrackMuted}
+                        toggleTrackSolo={toggleTrackSolo}
+                        toggleTrackLocked={toggleTrackLocked}
+                        isTrackMuted={isTrackMuted}
+                        isTrackSolo={isTrackSolo}
+                        isTrackLocked={isTrackLocked}
+                        seekTo={seekTo}
+                        setSelectedClipId={selectClip}
+                        onBeginTrimStart={beginTrimStart}
+                        onBeginTrimEnd={beginTrimEnd}
+                        dropIndicator={dropIndicator}
+                        clearDropIndicator={clearDropIndicator}
+                        draggedLibraryClipIdRef={draggedLibraryClipIdRef}
+                        clips={clips}
+                        getCompatibleTrackIds={getCompatibleTrackIds}
+                        updateLibraryDropIndicator={updateLibraryDropIndicator}
+                        insertLibraryClipIntoTrack={insertLibraryClipIntoTrack}
+                      />
+                    );
+                  })}
+                </div>
+
+                <DragOverlay>
+                  {activeTimelineDrag?.type === 'clip' ? (() => {
+                    const activeClip = clips.find((clip) => clip.id === activeTimelineDrag.clipId);
+                    if (!activeClip) {
+                      return null;
+                    }
+
+                    return (
+                      <div className="min-w-[190px] rounded-2xl border border-emerald-300/55 bg-[#07131a]/95 px-3 py-2 text-sm text-white shadow-2xl">
+                        <strong className="block truncate">{activeClip.name}</strong>
+                        <span className="mt-1 block text-[11px] text-slate-300">{activeClip.kind} · {clipDuration(activeClip).toFixed(1)}s</span>
+                        {dropIndicator ? (
+                          <span className="mt-1 block text-[11px] text-emerald-100">
+                            {formatPreciseTime(dropIndicator.startTime)} · {dropIndicator.deltaSeconds >= 0 ? '+' : ''}{dropIndicator.deltaSeconds.toFixed(2)}s
+                          </span>
                         ) : null}
                       </div>
+                    );
+                  })() : activeTimelineDrag?.type === 'track' ? (() => {
+                    const activeTrack = tracks.find((track) => track.id === activeTimelineDrag.trackId);
+                    if (!activeTrack) {
+                      return null;
+                    }
 
-                      <div
-                        ref={(element) => { laneRefs.current[track.id] = element; }}
-                        className={['relative rounded-r-2xl border border-white/8 bg-slate-950/30', isTrackCollapsed ? 'h-10' : 'h-20'].join(' ')}
-                        onDoubleClick={(event) => { const rect = (event.currentTarget as HTMLDivElement).getBoundingClientRect(); seekTo((event.clientX - rect.left) / zoom); }}
-                        onPointerDown={(event) => {
-                          if (event.target !== event.currentTarget) {
-                            return;
-                          }
-
-                          const rect = event.currentTarget.getBoundingClientRect();
-                          timelineScrubRef.current = true;
-                          setIsTimelineScrubbing(true);
-                          seekTo((event.clientX - rect.left) / zoom);
-                        }}
-                        onDragOver={(event) => {
-                          const draggedClipId = draggedLibraryClipIdRef.current;
-                          const draggedClip = draggedClipId ? clips.find((clip) => clip.id === draggedClipId) : null;
-                          if (!draggedClip) {
-                            clearDropIndicator();
-                            return;
-                          }
-
-                          if (!getCompatibleTrackIds(draggedClip.kind).includes(track.id)) {
-                            clearDropIndicator();
-                            return;
-                          }
-
-                          event.preventDefault();
-                          event.dataTransfer.dropEffect = 'copy';
-                          const rect = event.currentTarget.getBoundingClientRect();
-                          setDropIndicator({
-                            trackId: track.id,
-                            startTime: Math.max(0, (event.clientX - rect.left) / zoom),
-                          });
-                        }}
-                        onDragLeave={(event) => {
-                          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-                            clearDropIndicator();
-                          }
-                        }}
-                        onDrop={(event) => {
-                          const draggedClipId = draggedLibraryClipIdRef.current ?? event.dataTransfer.getData('text/plain');
-                          if (!draggedClipId) {
-                            clearDropIndicator();
-                            return;
-                          }
-
-                          const draggedClip = clips.find((clip) => clip.id === draggedClipId);
-                          if (!draggedClip || !getCompatibleTrackIds(draggedClip.kind).includes(track.id)) {
-                            draggedLibraryClipIdRef.current = null;
-                            clearDropIndicator();
-                            return;
-                          }
-
-                          event.preventDefault();
-                          const rect = event.currentTarget.getBoundingClientRect();
-                          const startTime = Math.max(0, (event.clientX - rect.left) / zoom);
-                          insertLibraryClipIntoTrack(draggedClipId, track.id, startTime);
-                          draggedLibraryClipIdRef.current = null;
-                          clearDropIndicator();
-                        }}
-                      >
-                        {dropIndicator?.trackId === track.id ? (
-                          <>
-                            <div className="pointer-events-none absolute inset-0 rounded-r-2xl border border-emerald-300/35 bg-emerald-400/6" />
-                            <div className="pointer-events-none absolute inset-y-0 z-20 w-px bg-emerald-300" style={{ left: dropIndicator.startTime * zoom }}>
-                              <span className="absolute -left-8 top-2 rounded-md border border-emerald-300/30 bg-emerald-400/15 px-1.5 py-1 text-[10px] font-medium text-emerald-50">
-                                {formatPreciseTime(dropIndicator.startTime)}
-                              </span>
-                            </div>
-                          </>
-                        ) : null}
-                        {laneClips.map((clip) => {
-                          const left = clip.startTime * zoom;
-                          const width = Math.max(clipDuration(clip) * zoom, 28);
-                          const isSelected = selectedClipId === clip.id;
-                          const decoration = getTimelineClipDecoration(clip);
-                          const waveform = clipWaveforms.get(clip.id);
-
-                          return (
-                            <div
-                              key={clip.id}
-                              className={[ 'absolute select-none rounded-2xl border px-3 shadow-lg transition', timelineTool === 'hand' ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer', isTrackCollapsed ? 'top-1 h-8 py-1' : 'top-2 h-16 py-2', isSelected ? 'border-emerald-300/70 bg-emerald-400/18 text-white' : clip.kind === 'audio' ? 'border-teal-300/25 bg-teal-400/15 text-slate-100 hover:border-teal-200/35' : clip.kind === 'text' ? 'border-fuchsia-300/25 bg-fuchsia-400/15 text-slate-100 hover:border-fuchsia-200/35' : 'border-white/10 bg-sky-400/12 text-slate-100 hover:border-white/20' ].join(' ')}
-                              style={{ left, width }}
-                              onPointerDown={(event) => {
-                                event.preventDefault();
-                                setSelectedClipId(clip.id);
-                                if (timelineTool !== 'hand') {
-                                  return;
-                                }
-                                beginHistoryTransaction(clips);
-                                dragRef.current = { type: 'move', clipId: clip.id, startX: event.clientX, startTime: clip.startTime, startTrackId: clip.trackId };
-                              }}
-                              onClick={() => setSelectedClipId(clip.id)}
-                            >
-                              <button type="button" className="absolute left-0 top-0 h-full w-3 cursor-ew-resize rounded-l-2xl bg-black/20" onPointerDown={(event) => { event.stopPropagation(); beginHistoryTransaction(clips); dragRef.current = { type: 'trim-start', clipId: clip.id, startX: event.clientX, startTrim: clip.trimStart, startTime: clip.startTime }; }} />
-                              <button type="button" className="absolute right-0 top-0 h-full w-3 cursor-ew-resize rounded-r-2xl bg-black/20" onPointerDown={(event) => { event.stopPropagation(); beginHistoryTransaction(clips); dragRef.current = { type: 'trim-end', clipId: clip.id, startX: event.clientX, startTrim: clip.trimEnd }; }} />
-                              {!isTrackCollapsed ? <div className="pointer-events-none absolute inset-x-3 bottom-2 top-2 overflow-hidden rounded-xl">
-                                {clip.kind === 'audio' || clip.kind === 'video' ? (
-                                  <div className="flex h-full items-end gap-1 opacity-75">
-                                    {(waveform ?? decoration).map((value, index) => (
-                                      <span
-                                        key={index}
-                                        className="w-1 shrink-0 rounded-full bg-white/45"
-                                        style={{ height: typeof value === 'number' && value <= 1 ? `${Math.max(8, value * 100)}%` : value }}
-                                      />
-                                    ))}
-                                  </div>
-                                ) : clip.kind === 'text' ? (
-                                  <div className="space-y-2 pt-6 opacity-60">
-                                    {decoration.map((opacity, index) => (
-                                      <span key={index} className="block h-1.5 rounded-full bg-white" style={{ width: `${72 - index * 6}%`, opacity }} />
-                                    ))}
-                                  </div>
-                                ) : (
-                                  <div className="grid h-full grid-cols-7 gap-1 opacity-45">
-                                    {decoration.map((opacity, index) => (
-                                      <span key={index} className="rounded-lg bg-white/80" style={{ opacity }} />
-                                    ))}
-                                  </div>
-                                )}
-                              </div> : null}
-                              <div className="relative z-10">
-                                <span className="block truncate text-sm font-semibold">{clip.name}</span>
-                                {!isTrackCollapsed ? <span className="mt-1 block text-[11px] text-slate-200/80">{clip.kind} · {clipDuration(clip).toFixed(1)}s</span> : null}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div> : null}
+                    return <div className="rounded-2xl border border-sky-300/55 bg-[#07131a]/95 px-3 py-2 text-sm font-medium text-white shadow-2xl">{activeTrack.label}</div>;
+                  })() : null}
+                </DragOverlay>
+              </DndContext> : null}
             </div>
           </div>
         </section>
         </div>
       </section>
 
+      {recoveryPromptVisible ? (
+        <div className="fixed bottom-5 left-5 z-50 max-w-sm rounded-2xl border border-sky-300/30 bg-slate-950/95 px-4 py-4 text-sm text-sky-50 shadow-2xl backdrop-blur" role="dialog" aria-labelledby="recovery-title">
+          <strong id="recovery-title" className="block">Hay un borrador recuperable</strong>
+          <p className="mt-2 text-xs leading-5 text-slate-300">Encontramos una sesion guardada automaticamente en este navegador.</p>
+          <div className="mt-3 flex gap-2"><button type="button" className="rounded-full border border-sky-300/35 bg-sky-400/15 px-3 py-2 text-xs text-sky-50" onClick={() => { setRecoveryPromptVisible(false); void loadProject(AUTO_SAVE_PROJECT_ID); }}>Recuperar</button><button type="button" className="rounded-full border border-white/10 px-3 py-2 text-xs text-slate-300" onClick={() => setRecoveryPromptVisible(false)}>Ahora no</button></div>
+        </div>
+      ) : null}
       {toast ? (
-        <div className="fixed bottom-5 right-5 z-50 rounded-2xl border border-emerald-300/20 bg-emerald-400/14 px-4 py-3 text-sm text-emerald-50 shadow-xl backdrop-blur">
+        <div className="fixed bottom-5 right-5 z-50 rounded-2xl border border-emerald-300/20 bg-emerald-400/14 px-4 py-3 text-sm text-emerald-50 shadow-xl backdrop-blur" role="status" aria-live="polite">
           {toast}
         </div>
       ) : null}

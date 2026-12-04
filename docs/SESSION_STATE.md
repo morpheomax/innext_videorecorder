@@ -1,0 +1,71 @@
+# Estado de Sesion — Studio Recorder
+
+Fecha: 2026-09-30
+
+## Fase actual
+- Fase 5-7: hardening, accesibilidad, responsive, export y pruebas.
+- Direccion visual: elegante, minimalista y profesional, inspirada en flujos de trabajo de DaVinci Resolve y Filmora sin copiar su identidad.
+- Grafo de memoria: `docs/PROJECT_MEMORY_GRAPH.md`.
+
+## Estado funcional
+- Sitio publico Astro en `/` con entrada a `/studio`.
+- Studio React en `/studio` para grabar pantalla, camara y audio localmente.
+- Editor multipista integrado con biblioteca local, importacion de medios, timeline, inspector, waveforms, export WebM/MP4 y proyectos en IndexedDB.
+
+## Cambios recientes implementados
+- Carga de medios mas intuitiva en editor: boton destacado, drop global de archivos y tarjetas de biblioteca mas claras.
+- Reversa visual por clip de video/audio desde toolbar, efectos e inspector.
+- Fondos de camara: real, difuso, corporativo y color solido.
+- Permisos separados para camara o microfono, ademas del boton combinado.
+- Nombre de grabacion consistente entre biblioteca, descarga y asset de editor.
+- Guardado de proyecto existente sin duplicados automaticos.
+- Copy publico actualizado para no describir el editor como futuro.
+- Fix de carga en dev: se limpio `node_modules/.vite`, se agrego `dev:force`, `clean:vite`, dedupe de `react/react-dom` y `optimizeDeps.include` para `@dnd-kit` y `ffmpeg`.
+- Editor en pantalla completa real: boton `Editor full` en top bar y atajo `F11` sobre el contenedor completo de la herramienta.
+- Drag/drop de timeline mas preciso: calcula el offset real del puntero dentro del clip, busca el hueco mas cercano y muestra ghost con inicio/fin/duracion al soltar.
+- Preview externo para segundo monitor: boton `Preview 2da pantalla` abre una ventana sincronizada que se puede mover a otro display y poner en pantalla completa.
+- Reordenamiento tipo ripple: al mover o insertar clips en una pista, los clips siguientes se desplazan para abrir espacio automaticamente.
+- Se agrego la direccion de producto para evolucionar hacia un NLE profesional elegante y minimalista.
+- Seleccion multiple aditiva en timeline con Shift/Cmd/Ctrl y eliminacion multiple.
+- Controles profesionales por pista: mute, solo y lock, persistidos en proyectos locales.
+- Las pistas bloqueadas protegen clips contra drag, trim, insercion y eliminacion accidental.
+- Seleccion por rango con `Shift` dentro de una misma pista.
+- Movimiento y duplicacion de grupos de clips seleccionados.
+- Snap configurable desde la toolbar y persistido en proyectos.
+- Handle directo de rotacion en preview, safe areas y guias de alineacion central.
+- Auto-save con debounce a un borrador recuperable en IndexedDB y estado visible en la biblioteca de proyectos.
+- Refactor inicial: seleccion y seleccion por rango extraidas a `useEditorSelection`.
+- Refactor inicial: calculos puros de timeline extraidos a `src/features/editor/timeline-utils.ts`.
+- Refactor inicial: estado y refresh de proyectos extraidos a `useEditorProjects`.
+- Refactor inicial: transacciones de historial, undo/redo y reset extraidos a `useEditorHistory`.
+- Refactor inicial: playhead, loop de reproduccion, seek y play/pause extraidos a `useEditorPlayback`.
+- Refactor inicial: guardado, carga y eliminacion manual de proyectos extraidos a `useEditorProjectStorage`.
+- Prompt explicito para recuperar el borrador automatico cuando se abre el editor sin un asset activo.
+- Presets de exportacion MP4: rapida, estandar y alta calidad.
+- Cancelacion de exportacion durante la grabacion WebM base o conversion FFmpeg.
+- Suite inicial Vitest con pruebas de utilidades del timeline.
+- Mensajes toast accesibles con `role=status` y Canvas con etiqueta accesible.
+
+## Riesgos conocidos
+- Reversa: el video se invierte por seeking del media element; puede requerir hardening adicional para exportaciones largas o equipos lentos.
+- Reversa: audio se silencia para evitar desincronizacion.
+- Fondos de camara: no hay segmentacion real de persona; son escenarios visuales locales.
+- MP4 local puede consumir mucha memoria/CPU.
+- `StudioEditor.tsx` sigue siendo el principal punto de complejidad y debe refactorizarse antes de features grandes.
+- Si aparece `504 Outdated Optimize Dep`, detener `astro dev` y correr `npm run clean:vite && npm run dev:force`.
+- El preview externo depende de ventanas emergentes; si el navegador bloquea popups, hay que permitirlas para el sitio local.
+- La cancelacion FFmpeg termina el worker y requiere una nueva carga para la siguiente exportacion.
+
+## Siguiente orden recomendado
+1. Limpiar borradores despues de un guardado manual confirmado y agregar import/export de proyectos.
+2. Extraer la UI del timeline a componentes independientes.
+3. Implementar miniaturas/posters reales de medios y proyectos.
+4. Auditar responsive y accesibilidad en Chrome/Edge/Firefox.
+5. Implementar transiciones, subtitulos, keyframes y presets de composicion.
+
+## Protocolo de continuidad
+- Cada fase debe actualizar `docs/PROJECT_MEMORY_GRAPH.md`, este archivo y `README.md` cuando cambien las capacidades o prioridades.
+
+## Cierre de jornada
+- Estado actualizado en `docs/PROJECT_MEMORY_GRAPH.md`.
+- Proxima sesion: comenzar por el bloque `Tomorrow Resume` del grafo.

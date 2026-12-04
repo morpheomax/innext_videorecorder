@@ -17,8 +17,10 @@ interface EditorTopBarProps {
   onExport: () => void;
   sidebarExpanded: boolean;
   inspectorOpen: boolean;
+  editorFullscreen: boolean;
   onToggleSidebar: () => void;
   onToggleInspector: () => void;
+  onToggleEditorFullscreen: () => void;
 }
 
 export function EditorTopBar({
@@ -36,8 +38,10 @@ export function EditorTopBar({
   onExport,
   sidebarExpanded,
   inspectorOpen,
+  editorFullscreen,
   onToggleSidebar,
   onToggleInspector,
+  onToggleEditorFullscreen,
 }: EditorTopBarProps) {
   return (
     <header className="border-b border-white/8 bg-[#111318] px-4 py-3">
@@ -51,6 +55,9 @@ export function EditorTopBar({
           </button>
           <button type="button" className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-slate-300" onClick={onToggleInspector}>
             {inspectorOpen ? 'Inspector' : 'Propiedades'}
+          </button>
+          <button type="button" className="rounded-xl border border-emerald-300/20 bg-emerald-400/10 px-3 py-2 text-xs font-medium text-emerald-100" onClick={onToggleEditorFullscreen} title="Pantalla completa del editor (F11)">
+            {editorFullscreen ? 'Salir full' : 'Editor full'}
           </button>
           <div className="ml-2">
             <p className="text-[10px] uppercase tracking-[0.28em] text-sky-300">Proyecto</p>

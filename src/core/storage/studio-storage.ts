@@ -45,6 +45,10 @@ export interface ProjectRecord {
   tracks?: EditorTrackDefinition[];
   trackVolumes?: Record<string, number>;
   trackPans?: Record<string, number>;
+  mutedTrackIds?: string[];
+  soloTrackIds?: string[];
+  lockedTrackIds?: string[];
+  snapEnabled?: boolean;
   collapsedTrackIds?: string[];
   clips: Array<Omit<EditorClip, 'url' | 'blob'>>;
 }

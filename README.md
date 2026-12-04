@@ -1,85 +1,280 @@
 # Studio Recorder
 
-Estudio web de grabacion y edicion orientado a tutoriales estilo streaming.
+Studio Recorder is a free, privacy-first web studio for recording and editing tutorial-style videos directly in the browser.
 
-Principios del proyecto:
-- libre y sin registro
-- 100% client-side
-- sin backend ni cuentas
-- privacidad total del contenido
-- flujo rapido para grabar pantalla + camara + audio
+It records screen, camera, microphone and, when available, system or tab audio. Everything runs locally: no accounts, no backend and no forced uploads.
 
-## Stack actual
+## Why This Project Exists
 
-- `Astro` para sitio publico y SEO
-- `React + TypeScript` para la herramienta `/studio`
-- `Tailwind CSS` para estilos
-- `Canvas 2D`, `Web Audio API`, `MediaRecorder` y luego `IndexedDB`
+Many teachers, creators, support teams and course builders need a simple way to create polished screen recordings without installing heavy software or learning complex tools.
 
-## Estado actual
+Studio Recorder aims to be a lightweight open source alternative for:
+- screen tutorials
+- online courses
+- product walkthroughs
+- onboarding videos
+- support clips
+- short educational content
 
-Implementado en esta etapa:
-- sitio base compatible con hosting estatico y `cPanel`
-- landing SEO
-- pagina de privacidad y ayuda
-- estudio `/studio`
-- captura de pantalla
-- captura de camara y microfono
-- mezcla de audio de microfono y sistema cuando existe
-- compositor canvas con preview real
-- camara con forma `circle`, `square` o `vertical`
-- color de borde
-- posiciones rapidas por botones y hotkeys
-- grabacion local `WebM`
-- apertura directa al editor al terminar de grabar
-- timeline multipista inicial
-- importacion de video, audio e imagenes
-- overlays de texto
-- trim, reordenamiento, duplicado, mute y volumen por clip
-- export `WebM` desde editor
-- biblioteca local con `IndexedDB`
-- guardado automatico de grabaciones en el navegador
-- apertura de grabaciones guardadas en el editor
-- guardado y carga de proyectos locales
-- borrado local total
+## Core Principles
 
-En siguientes etapas:
-- overlays y composicion visual mas avanzados
-- export mas robusto y MP4 opcional
-- refinamiento de timeline y biblioteca
+- free to use
+- local-first
+- no registration
+- no backend required
+- privacy by default
+- fast workflow from recording to editing
 
-## Desarrollo local
+## Current Features
+
+- Screen capture
+- Camera capture
+- Microphone capture
+- Optional system or tab audio when supported by the browser
+- Real-time Canvas preview
+- Camera PiP with quick positions
+- Camera shapes: circle, square and vertical
+- Camera size controls including full-camera mode
+- Smooth camera transitions for size changes
+- 16:9, 9:16 and 1:1 formats
+- Local WebM recording
+- Local recording library using IndexedDB
+- Multiptrack editor
+- Import video, audio and images
+- Text overlays
+- Timeline drag and drop
+- Track reordering
+- Clip trim, duplicate, copy/paste and split
+- Clip volume and mute
+- Track volume and pan
+- Undo and redo
+- Multi-clip selection with range selection and grouped movement/duplication
+- Track mute, solo and lock controls
+- Configurable timeline snapping
+- Project save/load in local browser storage
+- Automatic recovery draft saved locally while editing
+- Editor selection and timeline utilities extracted into reusable modules
+- Project state and refresh logic extracted into a reusable editor hook
+- Undo/redo history extracted into a reusable editor hook
+- Playback loop and seek controls extracted into a reusable editor hook
+- Manual project save/load/delete extracted into a reusable editor hook
+- Export WebM
+- Export MP4 using `ffmpeg.wasm`
+- Export quality presets and cancellable local MP4 conversion
+- Automatic recovery prompt for local drafts
+
+## Privacy
+
+Studio Recorder is designed around local-first processing.
+
+- No backend
+- No user accounts
+- No cloud uploads by default
+- Recordings stay in your browser
+- Projects are stored locally in IndexedDB
+- You can delete all local data from the app
+
+See `docs/SECURITY.md` for the current privacy and security notes.
+
+## Tech Stack
+
+- Astro
+- React
+- TypeScript
+- Tailwind CSS
+- Canvas 2D
+- Web Audio API
+- MediaRecorder
+- IndexedDB
+- `ffmpeg.wasm`
+- `dnd-kit`
+
+## Browser Support
+
+Recommended:
+- Chrome desktop
+- Edge desktop
+
+Secondary:
+- Firefox desktop, with possible limitations around codecs and system audio
+
+Important notes:
+- system audio capture depends on browser, OS and the source being shared
+- MP4 export is local and heavier than WebM export
+
+## Local Development
+
+Requirements:
+- Node.js `>= 22.12.0`
+
+Install and run:
 
 ```bash
 npm install
 npm run dev
 ```
 
-## Build
+Open:
+
+```text
+http://localhost:4321
+```
+
+Studio route:
+
+```text
+/studio
+```
+
+## Quality Checks
+
+Run type and diagnostics checks:
+
+```bash
+npm run check
+```
+
+Run automated tests:
+
+```bash
+npm test
+```
+
+Create a production build:
 
 ```bash
 npm run build
 ```
 
-La salida queda en `dist/` y se puede subir a un hosting estatico tradicional.
+The static output is generated in:
 
-## Respaldo del prototipo anterior
+```text
+dist/
+```
 
-El prototipo estatico original fue conservado en:
+## Project Structure
+
+```text
+src/
+  components/
+    editor/
+    studio/
+  core/
+    audio/
+    capture/
+    compositor/
+    export/
+    recorder/
+    storage/
+  features/
+    editor/
+  layouts/
+  pages/
+docs/
+legacy/
+```
+
+## Architecture Notes
+
+- Public pages are rendered with Astro.
+- `/studio` loads the interactive app in React.
+- Media processing remains in the browser.
+- Storage is local through IndexedDB.
+- The preview in the studio is intended to match the final composition.
+
+See `docs/ARCH.md` for the current architecture overview.
+
+## Project Memory
+
+The project maintains a persistent implementation graph with architecture
+nodes, decisions, completed work and pending tasks. Update it after every
+implementation phase:
+
+- `docs/PROJECT_MEMORY_GRAPH.md`
+- `docs/SESSION_STATE.md`
+- `docs/PRODUCT_DIRECTION.md`
+
+## Roadmap
+
+Near-term priorities:
+
+- Evolve the editor toward an elegant professional NLE experience inspired by DaVinci Resolve and Filmora workflows
+- Split the large editor file into focused components and hooks
+- Improve timeline editing and multi-select workflows
+- Add project auto-save and recovery
+- Add real thumbnails for clips and projects
+- Improve visual resize and rotation handles in preview
+- Improve export quality options and performance messaging
+- Strengthen contributor documentation and project onboarding
+
+Detailed next steps live in:
+
+- `docs/NEXT_IMPROVEMENTS.md`
+- `docs/ROADMAP.md`
+- `docs/HANDOFF_2026-05-17.md`
+
+## Contributing
+
+Contributions are welcome.
+
+Good areas to help:
+- bug reports
+- browser compatibility testing
+- UI and UX improvements
+- accessibility
+- timeline editing
+- performance
+- documentation
+- translations
+
+Suggested workflow:
+
+1. Fork the repository.
+2. Create a feature branch.
+3. Run `npm install`.
+4. Run `npm run check`.
+5. Run `npm run build`.
+6. Open a pull request with a clear description.
+
+Please keep the main product principle intact: local-first, private and no backend required.
+
+See `CONTRIBUTING.md` for the full contributor workflow.
+
+## Good First Contribution Ideas
+
+- Improve README screenshots or add GIFs
+- Expand browser compatibility notes
+- Improve issue templates and labels
+- Refine Spanish and English copy
+- Add small UI polish to timeline controls
+- Expand the manual QA checklist
+- Extract small editor components from `StudioEditor.tsx`
+- Improve accessibility labels and keyboard support
+
+## Security Expectations
+
+Do not submit code that uploads recordings or project files to a remote service by default.
+
+If a future feature needs network access, it should be:
+- optional
+- explicit
+- documented
+- disabled by default
+
+## Legacy Prototype
+
+The original static prototype is preserved at:
 
 ```text
 legacy/static-prototype-20260517/
 ```
 
-## Estructura principal
+## License
 
-```text
-src/
-  components/
-  core/
-  layouts/
-  pages/
-  styles/
-docs/
-legacy/
-```
+This project is licensed under the MIT License.
+
+## Status
+
+Active early-stage project.
+
+Recording and editing are already functional, but the editor still needs refactoring before scaling into a larger community-driven codebase.

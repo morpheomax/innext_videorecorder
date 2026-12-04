@@ -4,6 +4,7 @@ import StudioEditor from '../editor/StudioEditor';
 import { CaptureManager, type DeviceAccessState, type MediaDeviceOption } from '../../core/capture/capture-manager';
 import {
   POSITION_PRESETS,
+  type CameraBackgroundMode,
   type CameraShape,
   type PositionPreset,
   type StudioFormat,
@@ -18,6 +19,7 @@ type Toast = { id: number; message: string; tone: 'success' | 'error' | 'info' }
 type StudioView = 'studio' | 'editor';
 type DeviceStatusTone = 'ready' | 'warning' | 'idle';
 type AudioSourceMode = 'both' | 'mic' | 'system';
+type CameraSizePreset = 'small' | 'medium' | 'large' | 'full';
 
 const formatOptions: Array<{ value: StudioFormat; label: string; hint: string }> = [
   { value: '16:9', label: '16:9', hint: 'YouTube y cursos horizontales' },
@@ -43,6 +45,56 @@ const hotkeyLabels: Array<{ combo: string; action: string }> = [
   { combo: 'Tab', action: 'Abrir o cerrar el panel' },
   { combo: 'Alt + 1..8', action: 'Mover la camara entre esquinas y centros de borde' },
 ];
+
+const cameraSizeOptions: Array<{ value: CameraSizePreset; label: string; shortLabel: string; scale: number }> = [
+  { value: 'small', label: 'Achicar', shortLabel: '-', scale: 0.8 },
+  { value: 'medium', label: 'Normal', shortLabel: '1x', scale: 1 },
+  { value: 'large', label: 'Agrandar', shortLabel: '+', scale: 1.35 },
+  { value: 'full', label: 'Completa', shortLabel: 'Full', scale: 1 },
+];
+
+const cameraBackgroundOptions: Array<{ value: CameraBackgroundMode; label: string; hint: string }> = [
+  { value: 'none', label: 'Real', hint: 'Usa la camara sin escenario extra' },
+  { value: 'blur', label: 'Difuso', hint: 'Fondo difuso basado en la camara' },
+  { value: 'corporate', label: 'Corporativo', hint: 'Escenario grafico para presentaciones' },
+  { value: 'solid', label: 'Color', hint: 'Fondo solido personalizable' },
+];
+
+function CameraPresetIcon({ position }: { position: PositionPreset }) {
+  const dotByPreset: Record<PositionPreset, string> = {
+    'top-left': 'translate(5 5)',
+    'top-center': 'translate(12 5)',
+    'top-right': 'translate(19 5)',
+    'center-left': 'translate(5 12)',
+    'center-right': 'translate(19 12)',
+    'bottom-left': 'translate(5 19)',
+    'bottom-center': 'translate(12 19)',
+    'bottom-right': 'translate(19 19)',
+  };
+
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
+      <rect x="3.5" y="3.5" width="17" height="17" rx="3" />
+      <circle cx="0" cy="0" r="2.4" fill="currentColor" stroke="none" transform={dotByPreset[position]} />
+    </svg>
+  );
+}
+
+function CameraSizeIcon({ preset }: { preset: CameraSizePreset }) {
+  if (preset === 'small') {
+    return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4"><path d="M7 12h10" /><path d="M8 8h8v8H8z" /></svg>;
+  }
+
+  if (preset === 'large') {
+    return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4"><path d="M7 12h10" /><path d="M12 7v10" /><path d="M6 6h12v12H6z" /></svg>;
+  }
+
+  if (preset === 'full') {
+    return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4"><path d="M8 4H4v4" /><path d="M16 4h4v4" /><path d="M20 16v4h-4" /><path d="M8 20H4v-4" /></svg>;
+  }
+
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>;
+}
 
 function createDownloadName() {
   return `studio-recorder-${new Date().toISOString().replace(/[:.]/g, '-')}.webm`;
@@ -115,6 +167,9 @@ export default function StudioApp() {
   const [audioSourceMode, setAudioSourceMode] = useState<AudioSourceMode>('both');
   const [hasSystemAudio, setHasSystemAudio] = useState(false);
   const [activePosition, setActivePosition] = useState<PositionPreset>('bottom-right');
+  const [cameraSize, setCameraSize] = useState<CameraSizePreset>('medium');
+  const [cameraBackgroundMode, setCameraBackgroundMode] = useState<CameraBackgroundMode>('none');
+  const [cameraBackgroundColor, setCameraBackgroundColor] = useState('#0f172a');
   const [latestRecordingUrl, setLatestRecordingUrl] = useState<string | null>(null);
   const [latestRecordingMime, setLatestRecordingMime] = useState('video/webm');
   const [view, setView] = useState<StudioView>('studio');
@@ -150,6 +205,9 @@ export default function StudioApp() {
     compositor.setBorderColor(borderColor);
     compositor.setMirror(mirrorCamera);
     compositor.setPositionPreset(activePosition);
+    compositor.setCameraScale(1);
+    compositor.setCameraDisplayMode('pip');
+    compositor.setCameraBackground('none', cameraBackgroundColor);
 
     void refreshDevices();
     void refreshRecordings();
@@ -188,12 +246,27 @@ export default function StudioApp() {
   }, [shape, activePosition]);
 
   useEffect(() => {
+    const nextScale = cameraSizeOptions.find((option) => option.value === cameraSize)?.scale ?? 1;
+    const compositor = compositorRef.current;
+    if (!compositor) {
+      return;
+    }
+
+    compositor.setCameraDisplayMode(cameraSize === 'full' ? 'full' : 'pip');
+    compositor.setCameraScale(nextScale);
+  }, [cameraSize]);
+
+  useEffect(() => {
     compositorRef.current?.setBorderColor(borderColor);
   }, [borderColor]);
 
   useEffect(() => {
     compositorRef.current?.setMirror(mirrorCamera);
   }, [mirrorCamera]);
+
+  useEffect(() => {
+    compositorRef.current?.setCameraBackground(cameraBackgroundMode, cameraBackgroundColor);
+  }, [cameraBackgroundMode, cameraBackgroundColor]);
 
   useEffect(() => {
     mixerRef.current?.setMicGain(audioSourceMode === 'system' ? 0 : micGain);
@@ -313,6 +386,46 @@ export default function StudioApp() {
       } else {
         addToast('No fue posible detectar camara y microfono.', 'error');
       }
+    } finally {
+      setProbingDevices(false);
+    }
+  }
+
+  async function probeCameraOnly() {
+    const capture = captureRef.current;
+    if (!capture) {
+      return;
+    }
+
+    try {
+      setProbingDevices(true);
+      await capture.requestCameraAccess();
+      await refreshDevices();
+      await refreshDeviceAccess();
+      addToast('Permiso de camara listo. Ya puedes elegir una camara.', 'success');
+    } catch (error) {
+      const name = error instanceof DOMException ? error.name : 'Error';
+      addToast(name === 'NotAllowedError' ? 'El navegador bloqueo la camara.' : 'No fue posible detectar la camara.', 'error');
+    } finally {
+      setProbingDevices(false);
+    }
+  }
+
+  async function probeMicOnly() {
+    const capture = captureRef.current;
+    if (!capture) {
+      return;
+    }
+
+    try {
+      setProbingDevices(true);
+      await capture.requestMicrophoneAccess();
+      await refreshDevices();
+      await refreshDeviceAccess();
+      addToast('Permiso de microfono listo. Ya puedes elegir entrada de audio.', 'success');
+    } catch (error) {
+      const name = error instanceof DOMException ? error.name : 'Error';
+      addToast(name === 'NotAllowedError' ? 'El navegador bloqueo el microfono.' : 'No fue posible detectar el microfono.', 'error');
     } finally {
       setProbingDevices(false);
     }
@@ -489,13 +602,14 @@ export default function StudioApp() {
     setLatestRecordingMime(blob.type || 'video/webm');
 
     const recordingId = `rec-${Date.now()}`;
+    const recordingName = createDownloadName();
     const detectedDuration = await detectMediaDuration(blob);
     const durationMs = detectedDuration > 0 ? Math.round(detectedDuration * 1000) : secondsRecorded * 1000;
 
     try {
       await studioStorage.saveRecording({
         id: recordingId,
-        name: createDownloadName(),
+        name: recordingName,
         createdAt: new Date().toISOString(),
         durationMs,
         mimeType: blob.type || 'video/webm',
@@ -508,7 +622,7 @@ export default function StudioApp() {
       addToast('No fue posible guardar la grabacion en la biblioteca local.', 'error');
     }
 
-    setEditorAsset({ blob, name: createDownloadName(), format, durationSeconds: durationMs / 1000 });
+    setEditorAsset({ blob, name: recordingName, format, durationSeconds: durationMs / 1000 });
     setEditorSessionKey((current) => current + 1);
     addToast('Grabacion lista. Puedes revisarla o abrirla en el editor.', 'success');
   }
@@ -594,6 +708,10 @@ export default function StudioApp() {
     return audioSourceOptions.find((option) => option.value === audioSourceMode)?.label ?? 'Mic + sistema';
   }, [audioSourceMode]);
 
+  const cameraSizeLabel = useMemo(() => {
+    return cameraSizeOptions.find((option) => option.value === cameraSize)?.label ?? 'Normal';
+  }, [cameraSize]);
+
   if (view === 'editor') {
     return (
       <>
@@ -660,6 +778,24 @@ export default function StudioApp() {
               >
                 {probingDevices ? 'Detectando dispositivos...' : 'Detectar camara y microfono'}
               </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  className="rounded-full border border-white/10 bg-slate-950/35 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-emerald-300/40 disabled:opacity-50"
+                  onClick={() => void probeCameraOnly()}
+                  disabled={probingDevices}
+                >
+                  Solo camara
+                </button>
+                <button
+                  type="button"
+                  className="rounded-full border border-white/10 bg-slate-950/35 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-sky-300/40 disabled:opacity-50"
+                  onClick={() => void probeMicOnly()}
+                  disabled={probingDevices}
+                >
+                  Solo microfono
+                </button>
+              </div>
             </div>
             <div
               className={[
@@ -783,10 +919,13 @@ export default function StudioApp() {
 
           <section className="rounded-3xl border border-white/8 bg-white/3 p-4">
             <h3 className="text-sm font-semibold text-white">Audio y cursor</h3>
-            <div className="mt-4 space-y-4 text-sm">
+            <div className="mt-4 space-y-3 text-sm">
               <div>
-                <span className="mb-2 block text-slate-300">Fuente de audio</span>
-                <div className="grid gap-2">
+                <div className="mb-2 flex items-center justify-between gap-3">
+                  <span className="text-slate-300">Fuente de audio</span>
+                  <span className="text-[11px] text-slate-500">{audioModeLabel}</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
                   {audioSourceOptions.map((option) => {
                     const unavailableSystemOnly = option.value === 'system' && !hasSystemAudio;
 
@@ -795,108 +934,83 @@ export default function StudioApp() {
                         key={option.value}
                         type="button"
                         onClick={() => setAudioSourceMode(option.value)}
+                        title={option.hint}
                         className={[
-                          'rounded-2xl border px-3 py-3 text-left transition',
+                          'rounded-2xl border px-2 py-2 text-center text-xs font-medium transition',
                           audioSourceMode === option.value
                             ? 'border-emerald-300/60 bg-emerald-400/12 text-white'
                             : 'border-white/10 bg-slate-950/35 text-slate-300 hover:border-white/20',
-                          unavailableSystemOnly ? 'opacity-75' : '',
+                          unavailableSystemOnly ? 'opacity-70' : '',
                         ].join(' ')}
                       >
-                        <span className="block font-semibold">{option.label}</span>
-                        <span className="mt-1 block text-xs text-slate-400">
-                          {unavailableSystemOnly ? 'No disponible en la pantalla actual. ' : ''}{option.hint}
-                        </span>
+                        {option.label}
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              <label className="block">
-                <div className="mb-2 flex items-center justify-between text-slate-300">
-                  <span>Ganancia microfono</span>
-                  <span>{Math.round(micGain * 100)}%</span>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="2"
-                  step="0.1"
-                  value={micGain}
-                  onChange={(event) => setMicGain(Number(event.target.value))}
-                  disabled={audioSourceMode === 'system'}
-                  className="w-full accent-emerald-400"
-                />
-              </label>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="rounded-2xl border border-white/8 bg-slate-950/35 px-3 py-3">
+                  <div className="mb-2 flex items-center justify-between text-xs text-slate-300">
+                    <span>Mic</span>
+                    <span>{Math.round(micGain * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="2"
+                    step="0.1"
+                    value={micGain}
+                    onChange={(event) => setMicGain(Number(event.target.value))}
+                    disabled={audioSourceMode === 'system'}
+                    className="w-full accent-emerald-400"
+                  />
+                </label>
 
-              <label className="block">
-                <div className="mb-2 flex items-center justify-between text-slate-300">
-                  <span>Ganancia sistema</span>
-                  <span>{Math.round(systemGain * 100)}%</span>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="2"
-                  step="0.1"
-                  value={systemGain}
-                  onChange={(event) => setSystemGain(Number(event.target.value))}
-                  disabled={audioSourceMode === 'mic'}
-                  className="w-full accent-sky-400"
-                />
-              </label>
-
-              <label className="block">
-                <span className="mb-2 block text-slate-300">Captura del cursor</span>
-                <select
-                  value={cursorMode}
-                  onChange={(event) => setCursorMode(event.target.value as 'always' | 'motion' | 'never')}
-                  className="w-full rounded-2xl border border-white/10 bg-slate-950/70 px-3 py-3 text-slate-100 outline-none"
-                >
-                  <option value="always">Siempre visible</option>
-                  <option value="motion">Solo al moverlo</option>
-                  <option value="never">Oculto</option>
-                </select>
-              </label>
-
-              <div className="rounded-2xl border border-white/8 bg-slate-950/35 px-3 py-3 text-sm text-slate-300">
-                <strong className="block text-white">Audio activo: {audioModeLabel}</strong>
-                <span className={hasSystemAudio ? 'text-emerald-300' : 'text-amber-300'}>
-                  {hasSystemAudio
-                    ? 'Disponible en la fuente actual.'
-                    : audioSourceMode === 'system'
-                      ? 'La fuente actual no entrega audio de sistema. Cambia de fuente o usa microfono.'
-                      : 'Audio de sistema no garantizado. Si no existe, se usara el microfono activo.'}
-                </span>
+                <label className="rounded-2xl border border-white/8 bg-slate-950/35 px-3 py-3">
+                  <div className="mb-2 flex items-center justify-between text-xs text-slate-300">
+                    <span>Sistema</span>
+                    <span>{Math.round(systemGain * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="2"
+                    step="0.1"
+                    value={systemGain}
+                    onChange={(event) => setSystemGain(Number(event.target.value))}
+                    disabled={audioSourceMode === 'mic'}
+                    className="w-full accent-sky-400"
+                  />
+                </label>
               </div>
-            </div>
-          </section>
 
-          <section className="rounded-3xl border border-white/8 bg-white/3 p-4">
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-semibold text-white">Posicion rapida de camara</h3>
-                <p className="mt-1 text-xs text-slate-400">Activo: {activePositionLabel}</p>
+              <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_180px]">
+                <div className="rounded-2xl border border-white/8 bg-slate-950/35 px-3 py-3 text-xs text-slate-300">
+                  <strong className="block text-sm text-white">Audio activo: {audioModeLabel}</strong>
+                  <span className={hasSystemAudio ? 'text-emerald-300' : 'text-amber-300'}>
+                    {hasSystemAudio
+                      ? 'Disponible en la fuente actual.'
+                      : audioSourceMode === 'system'
+                        ? 'La fuente actual no entrega audio de sistema.'
+                        : 'Si no existe audio del sistema, se usara el microfono activo.'}
+                  </span>
+                </div>
+
+                <label className="rounded-2xl border border-white/8 bg-slate-950/35 px-3 py-3">
+                  <span className="mb-2 block text-xs text-slate-300">Cursor</span>
+                  <select
+                    value={cursorMode}
+                    onChange={(event) => setCursorMode(event.target.value as 'always' | 'motion' | 'never')}
+                    className="w-full rounded-xl border border-white/10 bg-slate-950/70 px-3 py-2 text-sm text-slate-100 outline-none"
+                  >
+                    <option value="always">Siempre visible</option>
+                    <option value="motion">Solo al moverlo</option>
+                    <option value="never">Oculto</option>
+                  </select>
+                </label>
               </div>
-            </div>
-            <div className="grid grid-cols-2 gap-2 text-sm">
-              {POSITION_PRESETS.map((preset, index) => (
-                <button
-                  key={preset.value}
-                  type="button"
-                  onClick={() => moveCameraTo(preset.value)}
-                  className={[
-                    'rounded-2xl border px-3 py-3 text-left transition',
-                    activePosition === preset.value
-                      ? 'border-emerald-300/60 bg-emerald-400/12 text-white'
-                      : 'border-white/10 bg-slate-950/35 text-slate-300 hover:border-white/20',
-                  ].join(' ')}
-                >
-                  <span className="block font-medium">{preset.label}</span>
-                  <span className="mt-1 block text-xs text-slate-400">Alt + {index + 1}</span>
-                </button>
-              ))}
             </div>
           </section>
         </div>
@@ -961,6 +1075,116 @@ export default function StudioApp() {
 
           <div className="overflow-hidden rounded-[28px] border border-white/8 bg-[#020617] p-3 shadow-[0_25px_120px_rgba(0,0,0,0.45)]">
             <canvas ref={canvasRef} className="aspect-video w-full rounded-[24px] bg-slate-950 object-contain" />
+          </div>
+
+          <div className="mt-4 grid gap-3 xl:grid-cols-[minmax(0,1.15fr)_minmax(280px,0.85fr)]">
+            <div className="rounded-[24px] border border-white/8 bg-slate-950/35 p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">Camara junto al preview</h2>
+                  <p className="mt-1 text-xs text-slate-400">Posicion activa: {activePositionLabel} · Tamano: {cameraSizeLabel}</p>
+                </div>
+                <span className="rounded-full border border-white/8 px-3 py-1 text-[11px] text-slate-400">Alt + 1..8</span>
+              </div>
+
+              <div className="mt-4 grid grid-cols-4 gap-2">
+                {POSITION_PRESETS.map((preset, index) => (
+                  <button
+                    key={preset.value}
+                    type="button"
+                    onClick={() => moveCameraTo(preset.value)}
+                    title={`${preset.label} · Alt + ${index + 1}`}
+                    aria-label={`${preset.label}. Atajo Alt + ${index + 1}`}
+                    className={[
+                      'flex items-center justify-center rounded-2xl border px-3 py-3 transition',
+                      activePosition === preset.value
+                        ? 'border-emerald-300/60 bg-emerald-400/12 text-white'
+                        : 'border-white/10 bg-slate-950/35 text-slate-300 hover:border-white/20',
+                    ].join(' ')}
+                  >
+                    <CameraPresetIcon position={preset.value} />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-[24px] border border-white/8 bg-slate-950/35 p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">Tamano de camara</h2>
+                  <p className="mt-1 text-xs text-slate-400">Achica, agranda o deja la camara casi completa para enfocar mejor.</p>
+                  <p className="mt-1 text-[11px] text-slate-500">En completa se oculta la forma para simular una segunda camara en vivo.</p>
+                </div>
+              </div>
+
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                {cameraSizeOptions.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onClick={() => setCameraSize(option.value)}
+                    className={[
+                      'flex items-center gap-2 rounded-2xl border px-3 py-3 text-left text-sm transition',
+                      cameraSize === option.value
+                        ? 'border-sky-300/60 bg-sky-400/12 text-white'
+                        : 'border-white/10 bg-slate-950/35 text-slate-300 hover:border-white/20',
+                    ].join(' ')}
+                  >
+                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-white/10 bg-black/20">
+                      <CameraSizeIcon preset={option.value} />
+                    </span>
+                    <span>
+                      <span className="block font-medium">{option.label}</span>
+                      <span className="block text-xs text-slate-400">{option.shortLabel}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-[24px] border border-white/8 bg-slate-950/35 p-4 xl:col-span-2">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">Fondo de camara</h2>
+                  <p className="mt-1 text-xs text-slate-400">Pensado para presentarte en camara completa: fondo real, difuso, corporativo o color solido.</p>
+                </div>
+                {cameraSize !== 'full' ? (
+                  <span className="rounded-full border border-amber-300/20 bg-amber-400/10 px-3 py-1 text-[11px] text-amber-100">Activa mejor con Completa</span>
+                ) : null}
+              </div>
+
+              <div className="mt-4 grid gap-2 sm:grid-cols-4">
+                {cameraBackgroundOptions.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    title={option.hint}
+                    onClick={() => setCameraBackgroundMode(option.value)}
+                    className={[
+                      'rounded-2xl border px-3 py-3 text-left text-sm transition',
+                      cameraBackgroundMode === option.value
+                        ? 'border-emerald-300/60 bg-emerald-400/12 text-white'
+                        : 'border-white/10 bg-slate-950/35 text-slate-300 hover:border-white/20',
+                    ].join(' ')}
+                  >
+                    <span className="block font-medium">{option.label}</span>
+                    <span className="mt-1 block text-xs text-slate-500">{option.hint}</span>
+                  </button>
+                ))}
+              </div>
+
+              {cameraBackgroundMode === 'solid' ? (
+                <label className="mt-4 block max-w-xs">
+                  <span className="mb-2 block text-xs text-slate-300">Color de fondo</span>
+                  <input
+                    type="color"
+                    value={cameraBackgroundColor}
+                    onChange={(event) => setCameraBackgroundColor(event.target.value)}
+                    className="h-12 w-full rounded-2xl border border-white/10 bg-slate-950/70 p-2"
+                  />
+                </label>
+              ) : null}
+            </div>
           </div>
 
           <div className="mt-4 grid gap-3 lg:grid-cols-[1.2fr_0.8fr]">

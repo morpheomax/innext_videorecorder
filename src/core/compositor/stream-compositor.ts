@@ -23,6 +23,8 @@ export const POSITION_PRESETS: Array<{ value: PositionPreset; label: string }> =
 
 type Point = { x: number; y: number };
 type Rect = { x: number; y: number; width: number; height: number };
+type CameraDisplayMode = 'pip' | 'full';
+export type CameraBackgroundMode = 'none' | 'blur' | 'corporate' | 'solid';
 
 export class StreamCompositor {
   private canvas: HTMLCanvasElement;
@@ -35,9 +37,20 @@ export class StreamCompositor {
   private mirrorCamera = true;
   private borderColor = '#22c55e';
   private positionPreset: PositionPreset = 'bottom-right';
+  private cameraScale = 1;
+  private cameraDisplayMode: CameraDisplayMode = 'pip';
+  private cameraBackgroundMode: CameraBackgroundMode = 'none';
+  private cameraBackgroundColor = '#0f172a';
+  private previousCameraDisplayMode: CameraDisplayMode = 'pip';
   private dragging = false;
   private dragOffset: Point = { x: 0, y: 0 };
   private dragPoint: Point | null = null;
+  private animatedCameraRect: Rect | null = null;
+  private cameraAnimationStartedAt = 0;
+  private animationFromRect: Rect | null = null;
+  private animationToRect: Rect | null = null;
+  private animationDurationMs = 220;
+  private transitionBlend = 1;
   private baseWidth = 1280;
   private baseHeight = 720;
 
@@ -78,6 +91,7 @@ export class StreamCompositor {
 
     this.canvas.width = this.baseWidth;
     this.canvas.height = this.baseHeight;
+    this.syncCameraTarget(true);
   }
 
   setScreenStream(stream: MediaStream | null) {
@@ -109,6 +123,28 @@ export class StreamCompositor {
   setPositionPreset(position: PositionPreset) {
     this.positionPreset = position;
     this.dragPoint = this.getPresetOrigin(position);
+    this.syncCameraTarget();
+  }
+
+  setCameraScale(scale: number) {
+    this.cameraScale = Math.max(0.65, Math.min(3.4, scale));
+    this.dragPoint = this.getPresetOrigin(this.positionPreset);
+    this.syncCameraTarget();
+  }
+
+  setCameraDisplayMode(mode: CameraDisplayMode) {
+    if (this.cameraDisplayMode === mode) {
+      return;
+    }
+
+    this.previousCameraDisplayMode = this.cameraDisplayMode;
+    this.cameraDisplayMode = mode;
+    this.syncCameraTarget();
+  }
+
+  setCameraBackground(mode: CameraBackgroundMode, color = this.cameraBackgroundColor) {
+    this.cameraBackgroundMode = mode;
+    this.cameraBackgroundColor = color;
   }
 
   getStream(fps = 30) {
@@ -127,15 +163,23 @@ export class StreamCompositor {
 
   private getCameraRect() {
     const minSide = Math.min(this.baseWidth, this.baseHeight);
+    const padding = this.getPadding();
+    const maxWidth = this.baseWidth - padding * 2;
+    const maxHeight = this.baseHeight - padding * 2;
 
     if (this.shape === 'vertical') {
-      const width = Math.round(minSide * 0.2);
-      const height = Math.round(width * 1.55);
+      const targetWidth = Math.round(minSide * 0.2 * this.cameraScale);
+      const width = Math.min(targetWidth, Math.round(Math.min(maxWidth, maxHeight / 1.55)));
+      const height = Math.min(Math.round(width * 1.55), maxHeight);
       return { width, height };
     }
 
-    const size = Math.round(minSide * 0.24);
+    const size = Math.min(Math.round(minSide * 0.24 * this.cameraScale), Math.min(maxWidth, maxHeight));
     return { width: size, height: size };
+  }
+
+  private getFullCameraRect(): Rect {
+    return { x: 0, y: 0, width: this.baseWidth, height: this.baseHeight };
   }
 
   private getPresetOrigin(position: PositionPreset): Point {
@@ -171,6 +215,82 @@ export class StreamCompositor {
     return this.dragPoint ?? this.getPresetOrigin(this.positionPreset);
   }
 
+  private getTargetCameraRect(): Rect {
+    if (this.cameraDisplayMode === 'full') {
+      return this.getFullCameraRect();
+    }
+
+    const size = this.getCameraRect();
+    const origin = this.getActiveOrigin();
+    return {
+      x: origin.x,
+      y: origin.y,
+      width: size.width,
+      height: size.height,
+    };
+  }
+
+  private syncCameraTarget(immediate = false) {
+    const target = this.getTargetCameraRect();
+    const from = this.animatedCameraRect ?? target;
+
+    this.animationFromRect = { ...from };
+    this.animationToRect = { ...target };
+    this.cameraAnimationStartedAt = performance.now();
+
+    if (immediate) {
+      this.animatedCameraRect = { ...target };
+      this.animationFromRect = { ...target };
+      this.animationToRect = { ...target };
+      this.transitionBlend = 1;
+    }
+  }
+
+  private easeOutCubic(progress: number) {
+    return 1 - Math.pow(1 - progress, 3);
+  }
+
+  private updateAnimatedCameraRect() {
+    if (!this.animationFromRect || !this.animationToRect) {
+      this.animatedCameraRect = this.getTargetCameraRect();
+      return;
+    }
+
+    const elapsed = performance.now() - this.cameraAnimationStartedAt;
+    const progress = Math.min(1, elapsed / this.animationDurationMs);
+    const eased = this.easeOutCubic(progress);
+
+    this.animatedCameraRect = {
+      x: this.animationFromRect.x + (this.animationToRect.x - this.animationFromRect.x) * eased,
+      y: this.animationFromRect.y + (this.animationToRect.y - this.animationFromRect.y) * eased,
+      width: this.animationFromRect.width + (this.animationToRect.width - this.animationFromRect.width) * eased,
+      height: this.animationFromRect.height + (this.animationToRect.height - this.animationFromRect.height) * eased,
+    };
+    this.transitionBlend = eased;
+
+    if (progress >= 1) {
+      this.animationFromRect = { ...this.animationToRect };
+      this.previousCameraDisplayMode = this.cameraDisplayMode;
+      this.transitionBlend = 1;
+    }
+  }
+
+  private getFullModeScale(mode: CameraDisplayMode) {
+    if (mode !== 'full') {
+      return 1;
+    }
+
+    if (this.previousCameraDisplayMode !== 'full' && this.cameraDisplayMode === 'full') {
+      return 1 + 0.03 * this.transitionBlend;
+    }
+
+    if (this.previousCameraDisplayMode === 'full' && this.cameraDisplayMode !== 'full') {
+      return 1.03 - 0.03 * this.transitionBlend;
+    }
+
+    return 1.03;
+  }
+
   private setupPointerEvents() {
     const getCanvasPoint = (event: MouseEvent | TouchEvent): Point => {
       const rect = this.canvas.getBoundingClientRect();
@@ -185,7 +305,7 @@ export class StreamCompositor {
     };
 
     const onPointerDown = (event: MouseEvent | TouchEvent) => {
-      if (!this.cameraVideo.srcObject) {
+      if (!this.cameraVideo.srcObject || this.cameraDisplayMode === 'full') {
         return;
       }
 
@@ -232,6 +352,7 @@ export class StreamCompositor {
           this.baseHeight - size.height - padding,
         ),
       };
+      this.syncCameraTarget(true);
     };
 
     const onPointerUp = () => {
@@ -242,6 +363,7 @@ export class StreamCompositor {
       this.dragging = false;
       this.positionPreset = this.getClosestPreset(this.dragPoint);
       this.dragPoint = this.getPresetOrigin(this.positionPreset);
+      this.syncCameraTarget(true);
     };
 
     this.canvas.addEventListener('mousedown', onPointerDown);
@@ -272,15 +394,7 @@ export class StreamCompositor {
   }
 
   private getCurrentCameraRect(): Rect {
-    const size = this.getCameraRect();
-    const origin = this.getActiveOrigin();
-
-    return {
-      x: origin.x,
-      y: origin.y,
-      width: size.width,
-      height: size.height,
-    };
+    return this.animatedCameraRect ?? this.getTargetCameraRect();
   }
 
   private drawEmptyState() {
@@ -326,26 +440,36 @@ export class StreamCompositor {
     this.ctx.drawImage(video, x, y, width, height);
   }
 
-  private drawCamera() {
-    if (!this.cameraVideo.srcObject || this.cameraVideo.readyState < 2) {
+  private drawCameraFrame(rect: Rect, mode: CameraDisplayMode, alpha = 1) {
+    if (!this.cameraVideo.srcObject || this.cameraVideo.readyState < 2 || alpha <= 0) {
       return;
     }
 
-    const rect = this.getCurrentCameraRect();
+    const isFullCamera = mode === 'full' && rect.width >= this.baseWidth - 1 && rect.height >= this.baseHeight - 1;
     const radius = Math.min(rect.width, rect.height) / 2;
+    const fullModeScale = this.getFullModeScale(mode);
 
-    this.ctx.save();
-    this.ctx.beginPath();
-
-    if (this.shape === 'circle') {
-      this.ctx.arc(rect.x + rect.width / 2, rect.y + rect.height / 2, radius, 0, Math.PI * 2);
-    } else if (this.shape === 'vertical') {
-      this.ctx.roundRect(rect.x, rect.y, rect.width, rect.height, 32);
-    } else {
-      this.ctx.roundRect(rect.x, rect.y, rect.width, rect.height, 24);
+    if (isFullCamera && this.cameraBackgroundMode !== 'none') {
+      this.drawCameraBackground();
+      this.drawCameraPresenter(alpha);
+      return;
     }
 
-    this.ctx.clip();
+    this.ctx.save();
+    this.ctx.globalAlpha = alpha;
+    if (!isFullCamera) {
+      this.ctx.beginPath();
+
+      if (this.shape === 'circle') {
+        this.ctx.arc(rect.x + rect.width / 2, rect.y + rect.height / 2, radius, 0, Math.PI * 2);
+      } else if (this.shape === 'vertical') {
+        this.ctx.roundRect(rect.x, rect.y, rect.width, rect.height, 32);
+      } else {
+        this.ctx.roundRect(rect.x, rect.y, rect.width, rect.height, 24);
+      }
+
+      this.ctx.clip();
+    }
     this.ctx.shadowColor = 'rgba(15, 23, 42, 0.45)';
     this.ctx.shadowBlur = 34;
     this.ctx.shadowOffsetY = 14;
@@ -353,8 +477,8 @@ export class StreamCompositor {
     const videoWidth = this.cameraVideo.videoWidth;
     const videoHeight = this.cameraVideo.videoHeight;
     const scale = Math.max(rect.width / videoWidth, rect.height / videoHeight);
-    const width = videoWidth * scale;
-    const height = videoHeight * scale;
+    const width = videoWidth * scale * fullModeScale;
+    const height = videoHeight * scale * fullModeScale;
     const drawX = rect.x + (rect.width - width) / 2;
     const drawY = rect.y + (rect.height - height) / 2;
 
@@ -368,22 +492,126 @@ export class StreamCompositor {
 
     this.ctx.restore();
 
-    this.ctx.save();
-    this.ctx.lineWidth = 6;
-    this.ctx.strokeStyle = this.borderColor;
-    this.ctx.beginPath();
-    if (this.shape === 'circle') {
-      this.ctx.arc(rect.x + rect.width / 2, rect.y + rect.height / 2, radius, 0, Math.PI * 2);
-    } else if (this.shape === 'vertical') {
-      this.ctx.roundRect(rect.x, rect.y, rect.width, rect.height, 32);
-    } else {
-      this.ctx.roundRect(rect.x, rect.y, rect.width, rect.height, 24);
+    if (!isFullCamera) {
+      this.ctx.save();
+      this.ctx.lineWidth = 6;
+      this.ctx.strokeStyle = this.borderColor;
+      this.ctx.beginPath();
+      if (this.shape === 'circle') {
+        this.ctx.arc(rect.x + rect.width / 2, rect.y + rect.height / 2, radius, 0, Math.PI * 2);
+      } else if (this.shape === 'vertical') {
+        this.ctx.roundRect(rect.x, rect.y, rect.width, rect.height, 32);
+      } else {
+        this.ctx.roundRect(rect.x, rect.y, rect.width, rect.height, 24);
+      }
+      this.ctx.stroke();
+      this.ctx.restore();
     }
+  }
+
+  private drawCameraPresenter(alpha = 1) {
+    const videoWidth = this.cameraVideo.videoWidth;
+    const videoHeight = this.cameraVideo.videoHeight;
+    if (!videoWidth || !videoHeight) {
+      return;
+    }
+
+    const presenterHeight = Math.round(this.baseHeight * 0.88);
+    const presenterWidth = Math.round(Math.min(this.baseWidth * 0.76, presenterHeight * (videoWidth / videoHeight)));
+    const rect = {
+      x: Math.round((this.baseWidth - presenterWidth) / 2),
+      y: Math.round(this.baseHeight - presenterHeight),
+      width: presenterWidth,
+      height: presenterHeight,
+    };
+    const scale = Math.max(rect.width / videoWidth, rect.height / videoHeight);
+    const width = videoWidth * scale;
+    const height = videoHeight * scale;
+    const drawX = rect.x + (rect.width - width) / 2;
+    const drawY = rect.y + (rect.height - height) / 2;
+
+    this.ctx.save();
+    this.ctx.globalAlpha = alpha;
+    this.ctx.shadowColor = 'rgba(2, 6, 23, 0.42)';
+    this.ctx.shadowBlur = 42;
+    this.ctx.shadowOffsetY = 18;
+    this.ctx.beginPath();
+    this.ctx.roundRect(rect.x, rect.y, rect.width, rect.height, 42);
+    this.ctx.clip();
+
+    if (this.mirrorCamera) {
+      this.ctx.translate(this.baseWidth, 0);
+      this.ctx.scale(-1, 1);
+      this.ctx.drawImage(this.cameraVideo, this.baseWidth - drawX - width, drawY, width, height);
+    } else {
+      this.ctx.drawImage(this.cameraVideo, drawX, drawY, width, height);
+    }
+
+    this.ctx.restore();
+
+    this.ctx.save();
+    this.ctx.lineWidth = 4;
+    this.ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    this.ctx.beginPath();
+    this.ctx.roundRect(rect.x, rect.y, rect.width, rect.height, 42);
     this.ctx.stroke();
     this.ctx.restore();
   }
 
+  private drawCameraBackground() {
+    this.ctx.save();
+
+    if (this.cameraBackgroundMode === 'blur' && this.cameraVideo.readyState >= 2) {
+      this.ctx.filter = 'blur(24px) saturate(1.12) brightness(0.72)';
+      this.drawCover(this.cameraVideo);
+      this.ctx.filter = 'none';
+      this.ctx.fillStyle = 'rgba(2, 6, 23, 0.32)';
+      this.ctx.fillRect(0, 0, this.baseWidth, this.baseHeight);
+      this.ctx.restore();
+      return;
+    }
+
+    if (this.cameraBackgroundMode === 'corporate') {
+      const gradient = this.ctx.createLinearGradient(0, 0, this.baseWidth, this.baseHeight);
+      gradient.addColorStop(0, '#0f172a');
+      gradient.addColorStop(0.5, '#063b4d');
+      gradient.addColorStop(1, '#064e3b');
+      this.ctx.fillStyle = gradient;
+      this.ctx.fillRect(0, 0, this.baseWidth, this.baseHeight);
+      this.ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+      for (let index = 0; index < 7; index += 1) {
+        const x = (this.baseWidth / 6) * index - 80;
+        this.ctx.fillRect(x, 0, 2, this.baseHeight);
+      }
+      this.ctx.restore();
+      return;
+    }
+
+    this.ctx.fillStyle = this.cameraBackgroundColor;
+    this.ctx.fillRect(0, 0, this.baseWidth, this.baseHeight);
+    this.ctx.restore();
+  }
+
+  private drawCamera() {
+    if (!this.cameraVideo.srcObject || this.cameraVideo.readyState < 2) {
+      return;
+    }
+
+    const rect = this.getCurrentCameraRect();
+    const isModeTransition = this.previousCameraDisplayMode !== this.cameraDisplayMode && this.transitionBlend < 1;
+
+    if (isModeTransition && this.animationFromRect) {
+      this.drawCameraFrame(this.animationFromRect, this.previousCameraDisplayMode, 1 - this.transitionBlend);
+      this.drawCameraFrame(rect, this.cameraDisplayMode, this.transitionBlend);
+      return;
+    }
+
+    this.drawCameraFrame(rect, this.cameraDisplayMode, 1);
+  }
+
   private loop = () => {
+    this.updateAnimatedCameraRect();
+
     if (this.screenVideo.srcObject && this.screenVideo.readyState >= 2) {
       this.drawCover(this.screenVideo);
     } else {

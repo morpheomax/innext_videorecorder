@@ -29,6 +29,7 @@ export interface EditorClip {
   fadeIn?: number;
   fadeOut?: number;
   filter?: 'none' | 'warm' | 'cool' | 'mono' | 'dramatic';
+  reversed?: boolean;
 }
 
 export interface EditorAsset {

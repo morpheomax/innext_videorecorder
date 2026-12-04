@@ -44,6 +44,18 @@ export class CaptureManager {
     return await this.enumerateDevices();
   }
 
+  async requestCameraAccess() {
+    const probe = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    probe.getTracks().forEach((track) => track.stop());
+    return await this.enumerateDevices();
+  }
+
+  async requestMicrophoneAccess() {
+    const probe = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    probe.getTracks().forEach((track) => track.stop());
+    return await this.enumerateDevices();
+  }
+
   async enumerateDevices() {
     const devices = await navigator.mediaDevices.enumerateDevices();
 
