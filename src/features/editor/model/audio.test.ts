@@ -67,6 +67,18 @@ describe('fades and ducking', () => {
     expect(duckGain(music, 4, clips, { ...options, audible: (target) => target.id !== 'voice' })).toBe(1);
   });
 
+  it('ducks a whole track, and ducked tracks do not trigger each other', () => {
+    const music = clip({ id: 'music', trackId: 'audio-2' });
+    const sfx = clip({ id: 'sfx', trackId: 'audio-2', startTime: 5, trimEnd: 2 });
+    const voice = clip({ id: 'voice', trackId: 'audio-1', startTime: 2, trimEnd: 2 });
+    const trackDuck = (target: EditorClip) => (target.trackId === 'audio-2' ? -6 : null);
+    const clips = [music, sfx, voice];
+    expect(duckGain(music, 3, clips, { trackDuck })).toBeCloseTo(dbToGain(-6));
+    // At 5.5 s only the (ducked) sfx clip plays besides the music: no ducking.
+    expect(duckGain(music, 5.5, clips, { trackDuck })).toBe(1);
+    expect(duckGain(voice, 3, clips, { trackDuck })).toBe(1);
+  });
+
   it('maps the volume line height', () => {
     expect(volumeToY(1, 100)).toBe(50);
     expect(volumeFromY(25, 100)).toBe(1.5);

@@ -39,6 +39,8 @@ export interface ProjectRecord {
   tracks?: EditorTrackDefinition[];
   trackVolumes?: Record<string, number>;
   trackPans?: Record<string, number>;
+  /** Ducking depth (dB) per track that lowers itself while other tracks have sound. */
+  trackDucking?: Record<string, number>;
   mutedTrackIds?: string[];
   soloTrackIds?: string[];
   lockedTrackIds?: string[];

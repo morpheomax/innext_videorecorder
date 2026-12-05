@@ -29,6 +29,9 @@ export interface TimelineTrackRowProps {
   setOpenTrackControl: React.Dispatch<React.SetStateAction<{ trackId: EditorTrackId; type: 'volume' | 'pan' } | null>>;
   updateTrackVolume: (trackId: EditorTrackId, value: number) => void;
   updateTrackPan: (trackId: EditorTrackId, value: number) => void;
+  /** Ducking depth (dB) of an audio track, null when off. */
+  getTrackDucking: (trackId: EditorTrackId) => number | null;
+  updateTrackDucking: (trackId: EditorTrackId, value: number | null) => void;
   toggleTrackMuted: (trackId: EditorTrackId) => void;
   toggleTrackSolo: (trackId: EditorTrackId) => void;
   toggleTrackLocked: (trackId: EditorTrackId) => void;
@@ -92,6 +95,8 @@ export function TimelineTrackRow({
   setOpenTrackControl,
   updateTrackVolume,
   updateTrackPan,
+  getTrackDucking,
+  updateTrackDucking,
   toggleTrackMuted,
   toggleTrackSolo,
   toggleTrackLocked,
@@ -185,10 +190,10 @@ export function TimelineTrackRow({
             <button
               type="button"
               className="h-5 rounded bg-white/[0.06] px-1.5 font-mono tabular-nums text-zinc-300 hover:text-white"
-              title={`Volumen ${Math.round(getTrackVolume(track.id) * 100)}%`}
+              title={`Volumen ${Math.round(getTrackVolume(track.id) * 100)}%${getTrackDucking(track.id) !== null ? ` · ducking ${getTrackDucking(track.id)} dB` : ''}`}
               onClick={() => setOpenTrackControl((current) => current?.trackId === track.id && current.type === 'volume' ? null : { trackId: track.id, type: 'volume' })}
             >
-              {Math.round(getTrackVolume(track.id) * 100)}%
+              {Math.round(getTrackVolume(track.id) * 100)}%{getTrackDucking(track.id) !== null ? ' ↓' : ''}
             </button>
             <button
               type="button"
@@ -201,13 +206,32 @@ export function TimelineTrackRow({
             {openTrackControl?.trackId === track.id ? (
               <div className="absolute left-0 top-7 z-[120] w-52 rounded-lg border border-white/10 bg-[#181b20] p-3 shadow-2xl shadow-black/50">
                 {openTrackControl.type === 'volume' ? (
-                  <label className="block">
+                  <div className="block">
                     <div className="mb-2 flex items-center justify-between text-xs text-zinc-300">
                       <span>Volumen de pista</span>
                       <span className="font-mono">{Math.round(getTrackVolume(track.id) * 100)}%</span>
                     </div>
-                    <input type="range" min="0" max="2" step="0.05" value={getTrackVolume(track.id)} onChange={(event) => updateTrackVolume(track.id, Number(event.target.value))} className="ui-range" />
-                  </label>
+                    <input type="range" min="0" max="2" step="0.05" value={getTrackVolume(track.id)} onChange={(event) => updateTrackVolume(track.id, Number(event.target.value))} className="ui-range" aria-label={`Volumen de pista ${track.label}`} />
+                    <label className="mt-3 flex items-center justify-between gap-2 text-xs text-zinc-300" title="Baja toda la pista (por ejemplo la musica) mientras otras pistas tienen voz o sonido">
+                      <span>Ducking automatico</span>
+                      <input
+                        type="checkbox"
+                        className="h-3.5 w-3.5 accent-emerald-400"
+                        checked={getTrackDucking(track.id) !== null}
+                        onChange={(event) => updateTrackDucking(track.id, event.target.checked ? -12 : null)}
+                        aria-label={`Ducking automatico de ${track.label}`}
+                      />
+                    </label>
+                    {getTrackDucking(track.id) !== null ? (
+                      <span className="mt-2 block">
+                        <span className="mb-1 flex items-center justify-between text-[11px] text-zinc-400">
+                          <span>Cuanto baja</span>
+                          <span className="font-mono">{getTrackDucking(track.id)} dB</span>
+                        </span>
+                        <input type="range" min="-30" max="-3" step="1" value={getTrackDucking(track.id) ?? -12} onChange={(event) => updateTrackDucking(track.id, Number(event.target.value))} className="ui-range" aria-label={`Ducking de ${track.label}`} />
+                      </span>
+                    ) : null}
+                  </div>
                 ) : (
                   <label className="block">
                     <div className="mb-2 flex items-center justify-between text-xs text-zinc-300">

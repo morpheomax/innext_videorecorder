@@ -6,8 +6,9 @@
 import { ease, valueAt } from '../../features/editor/model/keyframes';
 import { hasActiveEffects, renderEffects } from './effects-render';
 import { duckGain, fadeShape, type DuckOptions } from '../../features/editor/model/audio';
+import { resolveEffectsAt } from '../../features/editor/model/effects';
 import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isVisualClip } from '../../features/editor/timeline-utils';
-import type { ClipAdjustments, ClipMask, ClipTransition, EditorClip, TransitionType } from '../../features/editor/types';
+import type { ClipAdjustments, ClipMask, ClipTransition, EditorClip, EffectInstance, TransitionType } from '../../features/editor/types';
 
 export type Canvas2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -51,6 +52,8 @@ export interface RenderLayer {
   textReveal: number;
   /** Mask at this instant, in frame fractions (feather in base pixels). */
   mask: ClipMask | null;
+  /** The clip's effect stack with animated params resolved at this time. */
+  effects: EffectInstance[] | undefined;
   /** Earlier transform samples drawn semi-transparent for motion blur (oldest first). */
   ghosts: Array<{ x: number; y: number; scale: number; rotation: number }> | null;
 }
@@ -299,6 +302,7 @@ function baseLayer(clip: EditorClip, localTime: number, tail = false, skip: Fade
     crop: { left: crop('cropLeft'), right: crop('cropRight'), top: crop('cropTop'), bottom: crop('cropBottom') },
     textReveal: clamp(valueAt(clip, 'textReveal', localTime), 0, 1),
     mask: resolveMask(clip, localTime),
+    effects: resolveEffectsAt(clip.effects, localTime),
     ghosts: null,
   };
 }
@@ -407,7 +411,7 @@ export function clipAudioGain(clip: EditorClip, time: number, clips?: EditorClip
   const outgoing = clips ? findOverlapPartner(clips, clip) : null;
   const incoming = clips ? findOverlapIncoming(clips, clip) : null;
   let gain = valueAt(clip, 'volume', localTime) * fadeShape(clip.audio?.fadeCurve, fadeMultiplier(clip, localTime, { fadeIn: outgoing !== null, fadeOut: incoming !== null }));
-  if (clips && clip.audio?.duck) {
+  if (clips) {
     gain *= duckGain(clip, time, clips, duck);
   }
 
@@ -471,7 +475,7 @@ function needsColorPass(clip: EditorClip) {
 
 /** Color looks, masks, motion blur and effects render the layer on its own canvas first. */
 function needsLayerPass(layer: RenderLayer) {
-  return needsColorPass(layer.clip) || layer.mask !== null || (layer.ghosts?.length ?? 0) > 0 || hasActiveEffects(layer.clip.effects);
+  return needsColorPass(layer.clip) || layer.mask !== null || (layer.ghosts?.length ?? 0) > 0 || hasActiveEffects(layer.effects);
 }
 
 function effectContext(layer: RenderLayer, frame: FrameSize) {
@@ -501,7 +505,7 @@ function drawAdjustmentLayer(ctx: Canvas2D, layer: RenderLayer, frame: FrameSize
   if (layer.mask) {
     applyMaskPass(pass.ctx, layer.mask, frame);
   }
-  const output = renderEffects(pass.canvas, layer.clip.effects, effectContext(layer, frame));
+  const output = renderEffects(pass.canvas, layer.effects, effectContext(layer, frame));
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (layer.reveal) {
@@ -840,7 +844,7 @@ export function drawLayer(ctx: Canvas2D, layer: RenderLayer, source: MediaSource
       if (layer.mask) {
         applyMaskPass(pass.ctx, layer.mask, frame);
       }
-      const output = renderEffects(pass.canvas, layer.clip.effects, effectContext(layer, frame));
+      const output = renderEffects(pass.canvas, layer.effects, effectContext(layer, frame));
 
       ctx.save();
       clipToReveal(ctx);

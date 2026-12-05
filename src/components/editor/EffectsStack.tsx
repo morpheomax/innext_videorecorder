@@ -8,6 +8,10 @@ import {
   EFFECT_CATEGORY_LABEL,
   EFFECT_DEFINITIONS,
   effectDefinition,
+  effectKeyframeAt,
+  effectParamAt,
+  removeEffectKeyframe,
+  setEffectKeyframe,
   numberParam,
   parseCubeLut,
   type EffectCategory,
@@ -25,6 +29,10 @@ interface EffectsStackProps {
   notify: (message: string) => void;
   /** Pixel effects need WebGL2; shown as a warning when missing. */
   glAvailable: boolean;
+  /** Playhead time inside the clip (seconds), for animated params. */
+  localTime: number;
+  /** Moves the playhead inside the clip before adding a key when it is outside. */
+  ensurePlayheadInside: () => number;
 }
 
 function newEffectId() {
@@ -45,11 +53,24 @@ function formatParam(param: EffectParamDef, value: number) {
 }
 
 /** Effect stack editor: add, reorder, toggle, remove and tune effects. */
-export function EffectsStack({ effects, onChange, onBegin, onEnd, notify, glAvailable }: EffectsStackProps) {
+export function EffectsStack({ effects, onChange, onBegin, onEnd, notify, glAvailable, localTime, ensurePlayheadInside }: EffectsStackProps) {
   const categories = Object.keys(EFFECT_CATEGORY_LABEL) as EffectCategory[];
 
   const update = (id: string, patch: Partial<EffectInstance>, live = false) => onChange(effects.map((effect) => (effect.id === id ? { ...effect, ...patch } : effect)), live);
   const setParams = (effect: EffectInstance, params: Record<string, EffectParamValue>, live = false) => update(effect.id, { params: { ...effect.params, ...params } }, live);
+  /** Slider edit: with keyframes it keys the value at the playhead, otherwise sets the static value. */
+  const setNumber = (effect: EffectInstance, key: string, value: number) => {
+    if (effect.keyframes?.[key]?.length) {
+      onChange(effects.map((entry) => (entry.id === effect.id ? setEffectKeyframe(entry, key, localTime, value) : entry)), true);
+    } else {
+      setParams(effect, { [key]: value }, true);
+    }
+  };
+  const toggleKey = (effect: EffectInstance, key: string) => {
+    const at = ensurePlayheadInside();
+    const next = effectKeyframeAt(effect, key, at) ? removeEffectKeyframe(effect, key, at) : setEffectKeyframe(effect, key, at, effectParamAt(effect, key, at));
+    onChange(effects.map((entry) => (entry.id === effect.id ? next : entry)));
+  };
   const move = (index: number, direction: -1 | 1) => {
     const next = [...effects];
     const [item] = next.splice(index, 1);
@@ -82,7 +103,7 @@ export function EffectsStack({ effects, onChange, onBegin, onEnd, notify, glAvai
         ))}
       </select>
       {!glAvailable && effects.some((effect) => effectDefinition(effect.type).engine === 'gl') ? (
-        <p className="rounded-md border border-amber-300/25 bg-amber-300/10 px-2 py-1.5 text-[11px] text-amber-100">Este navegador no tiene WebGL2: los efectos de color, croma y distorsion no se veran.</p>
+        <p className="rounded-md border border-amber-300/25 bg-amber-300/10 px-2 py-1.5 text-[11px] text-amber-100">Este navegador no tiene WebGL2: los efectos de color, croma y distorsion se calculan con el procesador. Se ven igual, pero el preview puede ir mas lento.</p>
       ) : null}
       {effects.length === 0 ? <p className="ui-hint">Los efectos se aplican en orden, de arriba hacia abajo. Sombra, resplandor y contorno van al final.</p> : null}
       {effects.map((effect, index) => {
@@ -123,20 +144,28 @@ export function EffectsStack({ effects, onChange, onBegin, onEnd, notify, glAvai
                 ) : (
                   <label key={param.key} className="block">
                     <div className="mb-1 flex items-center justify-between text-xs">
-                      <span className="text-zinc-400">{param.label}</span>
-                      <span className="font-mono tabular-nums text-zinc-300">{formatParam(param, numberParam(effect, param.key))}</span>
+                      <span className="flex items-center gap-1 text-zinc-400">
+                        <KeyToggle
+                          label={`${definition.label}: ${param.label}`}
+                          active={Boolean(effectKeyframeAt(effect, param.key, localTime))}
+                          animated={Boolean(effect.keyframes?.[param.key]?.length)}
+                          onToggle={() => toggleKey(effect, param.key)}
+                        />
+                        {param.label}
+                      </span>
+                      <span className="font-mono tabular-nums text-zinc-300">{formatParam(param, effectParamAt(effect, param.key, localTime))}</span>
                     </div>
                     <input
                       type="range"
                       min={param.min}
                       max={param.max}
                       step={param.step}
-                      value={numberParam(effect, param.key)}
+                      value={effectParamAt(effect, param.key, localTime)}
                       onPointerDown={onBegin}
                       onPointerUp={onEnd}
                       onKeyDown={onBegin}
                       onKeyUp={onEnd}
-                      onChange={(event) => setParams(effect, { [param.key]: Number(event.target.value) }, true)}
+                      onChange={(event) => setNumber(effect, param.key, Number(event.target.value))}
                       className="w-full accent-emerald-400"
                       aria-label={`${definition.label}: ${param.label}`}
                     />
@@ -148,6 +177,26 @@ export function EffectsStack({ effects, onChange, onBegin, onEnd, notify, glAvai
         );
       })}
     </div>
+  );
+}
+
+function KeyToggle({ label, active, animated, onToggle }: { label: string; active: boolean; animated: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={(event) => {
+        event.preventDefault();
+        onToggle();
+      }}
+      className={['flex h-4 w-4 items-center justify-center rounded transition-colors', active ? 'text-amber-300' : animated ? 'text-amber-300/50 hover:text-amber-300' : 'text-zinc-600 hover:text-zinc-300'].join(' ')}
+      title={active ? 'Quitar keyframe en el playhead' : 'Agregar keyframe en el playhead'}
+      aria-label={`${active ? 'Quitar' : 'Agregar'} keyframe de ${label}`}
+      aria-pressed={active}
+    >
+      <svg viewBox="0 0 24 24" className="h-2.5 w-2.5" fill={active ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
+        <path d="M12 3.5 20.5 12 12 20.5 3.5 12Z" />
+      </svg>
+    </button>
   );
 }
 

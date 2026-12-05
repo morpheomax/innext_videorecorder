@@ -23,6 +23,7 @@ interface UseEditorProjectStorageOptions {
   setTracks: Dispatch<SetStateAction<EditorTrackDefinition[]>>;
   setTrackVolumes: Dispatch<SetStateAction<Record<string, number>>>;
   setTrackPans: Dispatch<SetStateAction<Record<string, number>>>;
+  setTrackDucking: Dispatch<SetStateAction<Record<string, number>>>;
   setMutedTrackIds: Dispatch<SetStateAction<Set<string>>>;
   setSoloTrackIds: Dispatch<SetStateAction<Set<string>>>;
   setLockedTrackIds: Dispatch<SetStateAction<Set<string>>>;
@@ -58,6 +59,7 @@ export function useEditorProjectStorage({
   setTracks,
   setTrackVolumes,
   setTrackPans,
+  setTrackDucking,
   setMutedTrackIds,
   setSoloTrackIds,
   setLockedTrackIds,
@@ -144,6 +146,7 @@ export function useEditorProjectStorage({
       setTracks(snapshot.project.tracks?.length ? snapshot.project.tracks : [...EDITOR_TRACKS]);
       setTrackVolumes(snapshot.project.trackVolumes ?? {});
       setTrackPans(snapshot.project.trackPans ?? {});
+      setTrackDucking(snapshot.project.trackDucking ?? {});
       setMutedTrackIds(new Set(snapshot.project.mutedTrackIds ?? []));
       setSoloTrackIds(new Set(snapshot.project.soloTrackIds ?? []));
       setLockedTrackIds(new Set(snapshot.project.lockedTrackIds ?? []));

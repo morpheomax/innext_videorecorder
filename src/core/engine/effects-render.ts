@@ -1,9 +1,10 @@
 /**
  * Renders a clip's effect stack on an already composed layer image (frame-sized, transparent
  * outside the clip). Pixel effects run as WebGL2 shader passes; shadow, glow and stroke use
- * Canvas2D. Shared by the preview and the exporter. Without WebGL2 the pixel effects are
- * skipped and the Canvas2D ones still apply.
+ * Canvas2D. Shared by the preview and the exporter. Without WebGL2 (or after its context is
+ * lost) the pixel effects run on the CPU (effects-cpu.ts): slower, same look.
  */
+import { applyCpuEffect } from './effects-cpu';
 import {
   activeEffects,
   base64ToBytes,
@@ -158,6 +159,9 @@ interface GlState {
 }
 
 let glState: GlState | null | undefined;
+/** When the last WebGL setup was tried (ms); a lost context is retried at most this often. */
+let glRetryAt = 0;
+const GL_RETRY_MS = 3000;
 
 function compile(gl: WebGL2RenderingContext, type: number, source: string) {
   const shader = gl.createShader(type)!;
@@ -237,6 +241,15 @@ function resizeGl(state: GlState, width: number, height: number) {
 }
 
 function getGl(width: number, height: number) {
+  if (glState && glState.gl.isContextLost()) {
+    // GPU reset or too many contexts: drop the dead state and retry later (CPU meanwhile).
+    glState = null;
+    glRetryAt = Date.now() + GL_RETRY_MS;
+  }
+  if (glState === null && glRetryAt > 0 && Date.now() >= glRetryAt) {
+    glState = undefined;
+    glRetryAt = 0;
+  }
   if (glState === undefined) {
     glState = typeof document === 'undefined' && typeof OffscreenCanvas === 'undefined' ? null : initGl(width, height);
   }
@@ -246,7 +259,7 @@ function getGl(width: number, height: number) {
   return glState;
 }
 
-/** True when the pixel effects can run here (WebGL2). */
+/** True when the pixel effects run on the GPU here (WebGL2); otherwise they use the CPU. */
 export function supportsGlEffects() {
   if (glState === undefined) {
     getGl(4, 4);
@@ -372,6 +385,34 @@ function runGlEffects(source: CanvasImageSource, effects: EffectInstance[], cont
   return state.canvas;
 }
 
+// ----- CPU fallback -----
+
+let cpuCanvas: { canvas: AnyCanvas; ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D } | null = null;
+
+function runCpuEffects(source: CanvasImageSource, effects: EffectInstance[], context: EffectContext): AnyCanvas {
+  const { width, height } = context;
+  if (!cpuCanvas) {
+    const canvas = createCanvas(width, height);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+    cpuCanvas = { canvas, ctx };
+  }
+  const { canvas, ctx } = cpuCanvas;
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'copy';
+  ctx.drawImage(source, 0, 0, width, height);
+  ctx.globalCompositeOperation = 'source-over';
+  const image = ctx.getImageData(0, 0, width, height);
+  const pixels = { data: image.data, width, height };
+  effects.forEach((effect) => applyCpuEffect(pixels, effect, context));
+  ctx.putImageData(image, 0, 0);
+  return canvas;
+}
+
 // ----- Canvas2D stylize -----
 
 const pool2d: AnyCanvas[] = [];
@@ -449,7 +490,7 @@ export function renderEffects(source: CanvasImageSource, effects: EffectInstance
   const styleEffects = active.filter((effect) => effectDefinition(effect.type).engine === '2d');
   let image: CanvasImageSource = source;
   if (glEffects.length > 0) {
-    image = runGlEffects(image, glEffects, context) ?? image;
+    image = runGlEffects(image, glEffects, context) ?? runCpuEffects(image, glEffects, context);
   }
   styleEffects.forEach((effect, index) => {
     image = runStyleEffect(image, effect, context, index % 2);

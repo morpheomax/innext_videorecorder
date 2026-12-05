@@ -53,7 +53,7 @@ export interface ExportJob {
   getBlob: (clip: EditorClip) => Blob | null;
   trackOrder: (trackId: string) => number;
   /** Volume, pan and audibility (mute/solo) of a track. */
-  trackMix: (trackId: string) => { gain: number; pan: number; audible: boolean };
+  trackMix: (trackId: string) => { gain: number; pan: number; audible: boolean; duck?: number | null };
   signal?: AbortSignal;
   onProgress?: (progress: number, stage: string) => void;
 }
@@ -202,7 +202,29 @@ export async function cleanupStaleExports(keep?: string) {
   }
 }
 
+/**
+ * Seconds mixed before each segment and thrown away, so compressors and filters enter the
+ * segment with settled state instead of restarting every AUDIO_SEGMENT_SECONDS.
+ */
+const AUDIO_PREROLL_SECONDS = 0.5;
+
 async function mixAudioSegment(job: ExportJob, pool: InputPool, sinks: Map<Blob, AudioBufferSink | null>, start: number, end: number, duck: DuckOptions) {
+  const renderFrom = Math.max(0, start - AUDIO_PREROLL_SECONDS);
+  const mixed = await mixAudioRange(job, pool, sinks, renderFrom, end, duck);
+  const skip = Math.round((start - renderFrom) * AUDIO_SAMPLE_RATE);
+  if (skip === 0) {
+    return mixed;
+  }
+  // Same length the segment would have without pre-roll (keeps segments sample-aligned).
+  const length = Math.max(1, Math.min(mixed.length - skip, Math.round((end - start) * AUDIO_SAMPLE_RATE)));
+  const trimmed = new AudioBuffer({ numberOfChannels: mixed.numberOfChannels, length, sampleRate: mixed.sampleRate });
+  for (let channel = 0; channel < mixed.numberOfChannels; channel += 1) {
+    trimmed.copyToChannel(mixed.getChannelData(channel).subarray(skip, skip + length), channel);
+  }
+  return trimmed;
+}
+
+async function mixAudioRange(job: ExportJob, pool: InputPool, sinks: Map<Blob, AudioBufferSink | null>, start: number, end: number, duck: DuckOptions) {
   const length = Math.max(1, Math.round((end - start) * AUDIO_SAMPLE_RATE));
   const context = new OfflineAudioContext(2, length, AUDIO_SAMPLE_RATE);
 
@@ -320,7 +342,7 @@ export async function exportTimeline(job: ExportJob): Promise<ExportResult> {
 
   // Ducking listens to the other clips' levels: decode their peaks once (cached per asset).
   const clipPeaks = new Map<string, Float32Array | null>();
-  if (job.clips.some((clip) => clip.audio?.duck)) {
+  if (job.clips.some((clip) => clip.audio?.duck || job.trackMix(clip.trackId).duck != null)) {
     for (const clip of job.clips) {
       const blob = isMediaClip(clip) ? job.getBlob(clip) : null;
       if (blob) {
@@ -328,7 +350,7 @@ export async function exportTimeline(job: ExportJob): Promise<ExportResult> {
       }
     }
   }
-  const duck: DuckOptions = { peaksFor: (clip) => clipPeaks.get(clip.id), audible: (clip) => job.trackMix(clip.trackId).audible };
+  const duck: DuckOptions = { peaksFor: (clip) => clipPeaks.get(clip.id), audible: (clip) => job.trackMix(clip.trackId).audible, trackDuck: (clip) => job.trackMix(clip.trackId).duck };
 
   try {
     await output.start();

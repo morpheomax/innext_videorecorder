@@ -5,6 +5,7 @@ import { applyAnimationPreset, presetsFor, type AnimationPresetKind } from '../.
 import { GraphEditor } from './GraphEditor';
 import { EffectsStack } from './EffectsStack';
 import { audioValue, FADE_CURVES } from '../../features/editor/model/audio';
+import { LOUDNESS_TARGETS, type LoudnessTarget } from '../../features/editor/model/loudness';
 import { BLEND_MODES } from '../../features/editor/model/effects';
 import { supportsGlEffects } from '../../core/engine/effects-render';
 import { MIN_CLIP_LENGTH as MIN_CLIP_DURATION } from '../../features/editor/model/edit-ops';
@@ -43,8 +44,8 @@ export interface ClipInspectorProps {
   overlapOut?: { type: TransitionType; duration: number } | null;
   /** Short status message (LUT loaded, parse errors). */
   onNotify?: (message: string) => void;
-  /** Sets the clip gain so its loudest peak reaches -1 dB. */
-  onNormalize?: () => void;
+  /** Sets the clip gain for a peak (-1 dB) or loudness (LUFS) target. */
+  onNormalize?: (target: LoudnessTarget) => void;
 }
 
 /** Text field that shows a timecode and accepts timecode, seconds or frames. */
@@ -244,6 +245,7 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
   const animatedList = animatedProperties(clip);
   const easingAtPlayhead = animatedList.map((property) => keyframeAt(clip, property, localTime)).find(Boolean)?.easing;
   const [presetDuration, setPresetDuration] = useState(0.6);
+  const [normalizeTarget, setNormalizeTarget] = useState<LoudnessTarget>('-14');
   const [graphChoice, setGraphChoice] = useState<KeyframeProperty | null>(null);
   const graphProperty = graphChoice && animatedList.includes(graphChoice) ? graphChoice : animatedList[0] ?? null;
 
@@ -664,9 +666,18 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
           </label>
           <p className="ui-hint">Tambien puedes arrastrar la linea amarilla del clip en la timeline. Alt + clic sobre ella agrega un keyframe de volumen.</p>
           {slider({ label: 'Ganancia', value: audioValue(audio, 'gainDb'), min: -24, max: 24, step: 0.1, format: db, onChange: (value) => setAudio({ gainDb: value }, true) })}
-          <button type="button" className="ui-btn ui-btn-sm w-full" onClick={onNormalize} disabled={!onNormalize}>
-            Normalizar (pico a -1 dB)
-          </button>
+          <div className="grid grid-cols-[1fr_auto] gap-1.5">
+            <select className="ui-select h-8 w-full text-xs" aria-label="Objetivo de normalizacion" value={normalizeTarget} onChange={(event) => setNormalizeTarget(event.target.value as LoudnessTarget)}>
+              {LOUDNESS_TARGETS.map((target) => (
+                <option key={target.value} value={target.value}>
+                  {target.label}
+                </option>
+              ))}
+            </select>
+            <button type="button" className="ui-btn ui-btn-sm h-8" onClick={() => onNormalize?.(normalizeTarget)} disabled={!onNormalize} title="Mide el clip (sonoridad BS.1770 o pico) y ajusta la ganancia. Nunca pasa de -1 dB de pico.">
+              Normalizar
+            </button>
+          </div>
           <label className="block">
             <span className="ui-label mb-1.5 block">Curva de los fundidos</span>
             <select className="ui-select h-8 w-full text-xs" aria-label="Curva de los fundidos" value={audio.fadeCurve ?? 'linear'} onChange={(event) => setAudio({ fadeCurve: event.target.value as AudioFadeCurve })}>
@@ -830,6 +841,14 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
             onEnd={onEndEdit}
             notify={(message) => onNotify?.(message)}
             glAvailable={supportsGlEffects()}
+            localTime={localTime}
+            ensurePlayheadInside={() => {
+              if (!playheadInside) {
+                onSeek(clip.startTime);
+                return 0;
+              }
+              return localTime;
+            }}
           />
         </Section>
       ) : null}

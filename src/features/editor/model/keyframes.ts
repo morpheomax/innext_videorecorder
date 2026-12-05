@@ -283,13 +283,13 @@ export function moveKeyframe(clip: EditorClip, property: KeyframeProperty, fromT
 }
 
 /** Moves every keyframe at `fromTime` (all properties) to `toTime`, replacing keys already there. */
-export function moveKeyframesAt(keyframes: ClipKeyframes | undefined, fromTime: number, toTime: number, maxTime: number) {
+export function moveKeyframesAt<K extends string>(keyframes: Partial<Record<K, Keyframe[]>> | undefined, fromTime: number, toTime: number, maxTime: number) {
   if (!keyframes) {
     return keyframes;
   }
   const time = Math.min(maxTime, Math.max(0, toTime));
-  const next: ClipKeyframes = {};
-  (Object.keys(keyframes) as KeyframeProperty[]).forEach((property) => {
+  const next: Partial<Record<K, Keyframe[]>> = {};
+  (Object.keys(keyframes) as K[]).forEach((property) => {
     const keys = keyframes[property] ?? [];
     const moving = keys.find((key) => Math.abs(key.time - fromTime) < SAME_TIME);
     if (!moving) {
@@ -313,7 +313,8 @@ export function clearKeyframes(clip: EditorClip, property: KeyframeProperty) {
 /** All keyframe times of a clip (any property), sorted and unique. */
 export function keyframeTimes(clip: EditorClip) {
   const times: number[] = [];
-  Object.values(clip.keyframes ?? {}).forEach((keys) =>
+  const tracks: Array<Keyframe[] | undefined> = [...Object.values(clip.keyframes ?? {}), ...(clip.effects ?? []).flatMap((effect) => Object.values(effect.keyframes ?? {}))];
+  tracks.forEach((keys) =>
     keys?.forEach((key) => {
       if (!times.some((time) => Math.abs(time - key.time) < SAME_TIME)) {
         times.push(key.time);
@@ -327,14 +328,14 @@ export function keyframeTimes(clip: EditorClip) {
  * Splits keyframes at clip-local `offset`. Both halves get a key at the cut holding the
  * value there, so the animation looks the same after the split.
  */
-export function splitKeyframes(keyframes: ClipKeyframes | undefined, offset: number): [ClipKeyframes | undefined, ClipKeyframes | undefined] {
+export function splitKeyframes<K extends string>(keyframes: Partial<Record<K, Keyframe[]>> | undefined, offset: number): [Partial<Record<K, Keyframe[]>> | undefined, Partial<Record<K, Keyframe[]>> | undefined] {
   if (!keyframes) {
     return [undefined, undefined];
   }
 
-  const left: ClipKeyframes = {};
-  const right: ClipKeyframes = {};
-  (Object.keys(keyframes) as KeyframeProperty[]).forEach((property) => {
+  const left: Partial<Record<K, Keyframe[]>> = {};
+  const right: Partial<Record<K, Keyframe[]>> = {};
+  (Object.keys(keyframes) as K[]).forEach((property) => {
     const keys = keyframes[property];
     if (!keys || keys.length === 0) {
       return;
@@ -351,12 +352,12 @@ export function splitKeyframes(keyframes: ClipKeyframes | undefined, offset: num
 }
 
 /** Shifts keyframes when the clip start is trimmed by `delta` seconds (positive = start moved later). */
-export function shiftKeyframes(keyframes: ClipKeyframes | undefined, delta: number): ClipKeyframes | undefined {
+export function shiftKeyframes<K extends string>(keyframes: Partial<Record<K, Keyframe[]>> | undefined, delta: number): Partial<Record<K, Keyframe[]>> | undefined {
   if (!keyframes || delta === 0) {
     return keyframes;
   }
-  const next: ClipKeyframes = {};
-  (Object.keys(keyframes) as KeyframeProperty[]).forEach((property) => {
+  const next: Partial<Record<K, Keyframe[]>> = {};
+  (Object.keys(keyframes) as K[]).forEach((property) => {
     const keys = keyframes[property];
     if (keys) {
       next[property] = keys.map((key) => ({ ...key, time: Math.max(0, key.time - delta) }));

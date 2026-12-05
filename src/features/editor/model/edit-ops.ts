@@ -7,6 +7,7 @@
  * them (see `findOverlapPartner` in the composition engine).
  */
 import { shiftKeyframes } from './keyframes';
+import { shiftEffects } from './effects';
 import { snapToFrame } from './time';
 import { clipDuration, clipEnd, clipSpeed, isMediaClip, sortClips } from '../timeline-utils';
 import type { EditorClip, EditorTrackId, TransitionType } from '../types';
@@ -283,7 +284,7 @@ export function headroomAfter(clip: EditorClip) {
 /** Moves the clip's left edge by `delta` timeline seconds (negative = earlier, longer clip). */
 export function withStartEdge(clip: EditorClip, delta: number): EditorClip {
   const media = delta * clipSpeed(clip);
-  const next: EditorClip = { ...clip, startTime: clip.startTime + delta, keyframes: shiftKeyframes(clip.keyframes, delta) };
+  const next: EditorClip = { ...clip, startTime: clip.startTime + delta, keyframes: shiftKeyframes(clip.keyframes, delta), effects: shiftEffects(clip.effects, delta) };
   if (!isMediaClip(clip)) {
     // Text and images have no source position: only the length changes.
     next.trimEnd = clip.trimEnd - media;

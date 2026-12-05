@@ -34,6 +34,8 @@ export interface EffectInstance {
   type: EffectType;
   enabled: boolean;
   params: Record<string, EffectParamValue>;
+  /** Animated numeric params: param key → keyframes in clip-local seconds. */
+  keyframes?: Record<string, Keyframe[]>;
 }
 
 /** Clip properties that can be animated with keyframes. */

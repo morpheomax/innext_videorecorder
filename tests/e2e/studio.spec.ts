@@ -255,7 +255,7 @@ test('effects: stack, LUT import, curves, adjustment layer, blend mode and expor
   await page.getByRole('button', { name: '+ Glitch', exact: true }).click();
   const stack = page.getByTestId('effects-stack');
   await expect(stack.getByRole('group', { name: 'Efecto Glitch' })).toBeVisible();
-  await stack.getByLabel('Glitch: Intensidad').fill('0.8');
+  await stack.getByRole('slider', { name: 'Glitch: Intensidad', exact: true }).fill('0.8');
 
   // Add then remove an effect; undo brings it back.
   await stack.getByLabel('Agregar efecto').selectOption('grain');
@@ -294,7 +294,7 @@ test('effects: stack, LUT import, curves, adjustment layer, blend mode and expor
   await expect(adjustment.getByRole('group', { name: 'Efecto Curvas RGB' })).toBeVisible();
 
   await adjustment.getByLabel('Agregar efecto').selectOption('pixelate');
-  await adjustment.getByLabel('Pixelado: Tamano del bloque').fill('40');
+  await adjustment.getByRole('slider', { name: 'Pixelado: Tamano del bloque', exact: true }).fill('40');
   await adjustment.getByRole('button', { name: 'Subir Pixelado' }).click();
   await expect(adjustment.getByRole('group').nth(1)).toHaveAttribute('aria-label', 'Efecto Pixelado');
 
@@ -352,8 +352,15 @@ test('audio: volume line and keyframes, EQ, compressor, ducking, normalize and e
   await page.getByLabel('Ducking').check();
   await expect(page.getByText('Cuanto baja')).toBeVisible();
   await page.getByLabel('Curva de los fundidos').selectOption('smooth');
-  await page.getByRole('button', { name: 'Normalizar (pico a -1 dB)' }).click();
-  await expect(page.getByText(/Normalizado: ganancia|No se encontro audio/)).toBeVisible();
+
+  // Track-level ducking from the track volume control.
+  await page.getByRole('button', { name: /^100%$/ }).first().click();
+  await page.getByRole('checkbox', { name: /^Ducking automatico de / }).first().check();
+  await expect(page.getByRole('button', { name: '100% ↓' }).first()).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByLabel('Objetivo de normalizacion').selectOption('-16');
+  await page.getByRole('button', { name: 'Normalizar', exact: true }).click();
+  await expect(page.getByText(/Normalizado: ganancia .* dB \(medido -?\d+\.\d LUFS\)/)).toBeVisible({ timeout: 15_000 });
 
   await page.getByRole('button', { name: 'Exportar', exact: true }).click();
   const dialog = page.getByRole('dialog');
@@ -407,4 +414,49 @@ test('help page lists the editor shortcuts', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Teclado' })).toBeVisible();
   await expect(page.getByText('Atras / pausa / adelante (x1, x2, x4)')).toBeVisible();
   await expect(page.getByText('Superponer = transicion')).toBeVisible();
+});
+
+test('effects without WebGL2 run on the CPU, and effect params animate with keyframes', async ({ page }) => {
+  // Simulate a browser without WebGL2 (both canvas kinds).
+  await page.addInitScript(() => {
+    for (const proto of [HTMLCanvasElement.prototype, OffscreenCanvas.prototype] as Array<{ getContext: (...args: unknown[]) => unknown }>) {
+      const original = proto.getContext;
+      proto.getContext = function (this: unknown, type: unknown, ...rest: unknown[]) {
+        return type === 'webgl2' ? null : original.call(this, type, ...rest);
+      };
+    }
+  });
+  await recordClip(page, 3);
+  await openEditor(page);
+
+  const clipsOnTimeline = page.locator('div[aria-roledescription="draggable"]').filter({ has: page.locator('button[aria-label="Recortar inicio"]') });
+  await clipsOnTimeline.first().click();
+  await page.locator('summary').filter({ hasText: /^Efectos/ }).click();
+  const stack = page.getByTestId('effects-stack');
+  await stack.getByLabel('Agregar efecto').selectOption('pixelate');
+  await expect(stack.getByText(/se calculan con el procesador/)).toBeVisible();
+
+  // Key the block size at 0 s, then a bigger size later: two keys on the clip.
+  await page.keyboard.press('Home');
+  await stack.getByRole('button', { name: 'Agregar keyframe de Pixelado: Tamano del bloque' }).click();
+  await expect(page.getByRole('button', { name: 'Keyframe en 0.00 s', exact: true })).toBeVisible();
+  await page.locator('body').click({ position: { x: 5, y: 5 } });
+  for (let index = 0; index < 6; index += 1) {
+    await page.keyboard.press('Shift+ArrowRight');
+  }
+  await clipsOnTimeline.first().click({ position: { x: 4, y: 4 } });
+  await page.getByTestId('effects-stack').getByRole('slider', { name: 'Pixelado: Tamano del bloque', exact: true }).fill('60');
+  await expect(page.getByRole('button', { name: 'Keyframe en 2.00 s', exact: true })).toBeVisible();
+  await expect(page.getByTestId('effects-stack').getByRole('button', { name: 'Quitar keyframe de Pixelado: Tamano del bloque' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Exportar', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('radio', { name: '720p' }).click();
+  const download = page.waitForEvent('download', { timeout: 90_000 });
+  await dialog.getByRole('button', { name: 'Exportar' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/\.(mp4|webm)$/);
+  if (process.env.E2E_SAVE_DIR) {
+    await file.saveAs(`${process.env.E2E_SAVE_DIR}/cpu-${file.suggestedFilename()}`);
+  }
 });

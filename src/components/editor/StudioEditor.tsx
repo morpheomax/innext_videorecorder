@@ -27,6 +27,7 @@ import { cleanupStaleExports, exportTimeline as runWebCodecsExport, supportsWebC
 import { getAssetPeaks, waveformKeyFor } from '../../core/audio/waveform-generator';
 import { createClipAudioChain, type ClipAudioChain } from '../../core/audio/clip-audio-chain';
 import { normalizeGainDb, volumeFromY, type DuckOptions } from '../../features/editor/model/audio';
+import { loudnessGainDb, type LoudnessTarget } from '../../features/editor/model/loudness';
 import { slicePeaks } from '../../core/audio/waveform-peaks';
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
 import type { ExportQuality } from '../../core/export/mp4-transcoder';
@@ -37,7 +38,7 @@ import { draftIdFor, isDraftProject } from '../../features/editor/project-drafts
 import { Icon } from '../ui/Icon';
 import { EDITOR_TRACKS } from '../../features/editor/tracks';
 import type { ClipTransition, EditorAsset, EditorClip, EditorTrackDefinition, EditorTrackId, EffectType, KeyframeProperty, TransitionType } from '../../features/editor/types';
-import { createEffect, effectDefinition } from '../../features/editor/model/effects';
+import { createEffect, effectDefinition, moveEffectKeysAt } from '../../features/editor/model/effects';
 import { useEditorSelection } from '../../features/editor/use-editor-selection';
 import { useEditorProjects } from '../../features/editor/use-editor-projects';
 import { useEditorHistory } from '../../features/editor/use-editor-history';
@@ -365,6 +366,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const [collapsedTrackIds, setCollapsedTrackIds] = useState<Set<EditorTrackId>>(() => new Set());
   const [trackVolumes, setTrackVolumes] = useState<Record<string, number>>({});
   const [trackPans, setTrackPans] = useState<Record<string, number>>({});
+  const [trackDucking, setTrackDucking] = useState<Record<string, number>>({});
   const [mutedTrackIds, setMutedTrackIds] = useState<Set<EditorTrackId>>(() => new Set());
   const [soloTrackIds, setSoloTrackIds] = useState<Set<EditorTrackId>>(() => new Set());
   const [lockedTrackIds, setLockedTrackIds] = useState<Set<EditorTrackId>>(() => new Set());
@@ -568,6 +570,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     setTracks,
     setTrackVolumes,
     setTrackPans,
+    setTrackDucking,
     setMutedTrackIds,
     setSoloTrackIds,
     setLockedTrackIds,
@@ -722,7 +725,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         autoSaveTimerRef.current = null;
       }
     };
-  }, [clips, tracks, markers, inPoint, outPoint, projectName, projectFormat, projectFps, trackVolumes, trackPans, mutedTrackIds, soloTrackIds, lockedTrackIds, collapsedTrackIds, snapEnabled]);
+  }, [clips, tracks, markers, inPoint, outPoint, projectName, projectFormat, projectFps, trackVolumes, trackPans, trackDucking, mutedTrackIds, soloTrackIds, lockedTrackIds, collapsedTrackIds, snapEnabled]);
 
   useEffect(() => {
     const onFullscreenChange = () => {
@@ -1059,7 +1062,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         const snapped = snapEnabled && Math.abs(raw - playheadLocal) <= threshold ? playheadLocal : raw;
         const to = Math.min(length, Math.max(0, snapToFrame(snapped, projectFps)));
         setSnapGuideTime(snapped === playheadLocal ? playhead.get() : null);
-        setClips(base.map((entry) => (entry.id === target.id ? { ...entry, keyframes: moveKeyframesAt(entry.keyframes, drag.time, to, length) } : entry)));
+        setClips(base.map((entry) => (entry.id === target.id ? { ...entry, keyframes: moveKeyframesAt(entry.keyframes, drag.time, to, length), effects: moveEffectKeysAt(entry.effects, drag.time, to, length) } : entry)));
         return;
       }
 
@@ -2116,6 +2119,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     const duckOptions: DuckOptions = {
       peaksFor: (other) => (other.blob ? assetPeaks.get(waveformKeyFor(other.blob, other.assetId)) : null),
       audible: (other) => !mutedTrackIds.has(other.trackId) && (!hasSoloTracks || soloTrackIds.has(other.trackId)),
+      trackDuck: (other) => trackDucking[other.trackId] ?? null,
     };
     // Video clips still on screen as the outgoing side of a dissolve.
     const tailTimes = new Map(
@@ -2573,14 +2577,29 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     ensureToast('Texto agregado en el playhead.');
   }
 
-  /** Gain so the loudest peak in the clip's range reaches -1 dB (from the decoded asset peaks). */
-  async function normalizeClip(clip: EditorClip) {
+  /**
+   * Clip gain for a target: peak at -1 dB (from the asset peaks) or integrated loudness in
+   * LUFS (BS.1770, decoded in chunks), never above a -1 dB peak.
+   */
+  async function normalizeClip(clip: EditorClip, target: LoudnessTarget) {
     if (!clip.blob) {
       ensureToast('Este clip no tiene medio para analizar.');
       return;
     }
-    const peaks = await getAssetPeaks(waveformKeyFor(clip.blob, clip.assetId), clip.blob);
-    const gainDb = peaks ? normalizeGainDb(peaks, clip) : null;
+    let gainDb: number | null = null;
+    let detail = '';
+    if (target === 'peak') {
+      const peaks = await getAssetPeaks(waveformKeyFor(clip.blob, clip.assetId), clip.blob);
+      gainDb = peaks ? normalizeGainDb(peaks, clip) : null;
+    } else {
+      ensureToast('Midiendo la sonoridad del clip...');
+      const { measureLoudness } = await import('../../core/audio/loudness-measure');
+      const measured = await measureLoudness(clip.blob, clip.trimStart, clip.trimEnd).catch(() => null);
+      if (measured) {
+        gainDb = loudnessGainDb(measured.lufs, measured.peak, Number(target));
+        detail = Number.isFinite(measured.lufs) ? ` (medido ${measured.lufs.toFixed(1)} LUFS)` : '';
+      }
+    }
     if (gainDb === null) {
       ensureToast('No se encontro audio para normalizar en este clip.');
       return;
@@ -2588,7 +2607,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     const current = clipsRef.current.find((entry) => entry.id === clip.id);
     if (current) {
       updateClip(clip.id, { audio: { ...current.audio, gainDb } });
-      ensureToast(`Normalizado: ganancia ${gainDb > 0 ? '+' : ''}${gainDb.toFixed(1)} dB.`);
+      ensureToast(`Normalizado: ganancia ${gainDb > 0 ? '+' : ''}${gainDb.toFixed(1)} dB${detail}.`);
     }
   }
 
@@ -3249,6 +3268,19 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     setTrackPans((current) => ({ ...current, [trackId]: value }));
   }
 
+  /** Track ducking depth in dB, or null to turn it off. */
+  function updateTrackDucking(trackId: EditorTrackId, value: number | null) {
+    setTrackDucking((current) => {
+      const next = { ...current };
+      if (value === null) {
+        delete next[trackId];
+      } else {
+        next[trackId] = value;
+      }
+      return next;
+    });
+  }
+
   function toggleTrackMuted(trackId: EditorTrackId) {
     setMutedTrackIds((current) => {
       const next = new Set(current);
@@ -3376,6 +3408,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       tracks,
       trackVolumes,
       trackPans,
+      trackDucking,
       mutedTrackIds: Array.from(mutedTrackIds),
       soloTrackIds: Array.from(soloTrackIds),
       lockedTrackIds: Array.from(lockedTrackIds),
@@ -3511,6 +3544,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
           gain: getTrackVolume(trackId),
           pan: getTrackPan(trackId),
           audible: !mutedTrackIds.has(trackId) && (!hasSolo || soloTrackIds.has(trackId)),
+          duck: trackDucking[trackId] ?? null,
         }),
         signal: controller.signal,
         onProgress: (progress, stage) => {
@@ -4040,7 +4074,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                           onToggleReverse={() => toggleClipReverse(selectedClip)}
                           fps={projectFps}
                           onNotify={ensureToast}
-                          onNormalize={isMediaClip(selectedClip) ? () => normalizeClip(selectedClip) : undefined}
+                          onNormalize={isMediaClip(selectedClip) ? (target) => void normalizeClip(selectedClip, target) : undefined}
                           overlapIn={(() => {
                             const outgoing = overlapBefore(clips, selectedClip);
                             return outgoing ? { type: selectedClip.transitionIn?.type ?? 'dissolve', duration: clipEnd(outgoing) - selectedClip.startTime } : null;
@@ -4265,6 +4299,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                         setOpenTrackControl={setOpenTrackControl}
                         updateTrackVolume={updateTrackVolume}
                         updateTrackPan={updateTrackPan}
+                        getTrackDucking={(trackId) => trackDucking[trackId] ?? null}
+                        updateTrackDucking={updateTrackDucking}
                         toggleTrackMuted={toggleTrackMuted}
                         toggleTrackSolo={toggleTrackSolo}
                         toggleTrackLocked={toggleTrackLocked}

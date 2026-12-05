@@ -1,5 +1,6 @@
 import { MIN_CLIP_LENGTH } from './model/edit-ops';
 import { splitKeyframes } from './model/keyframes';
+import { splitEffects } from './model/effects';
 import { clipDuration, clipEnd, clipSpeed, sortClips } from './timeline-utils';
 import type { EditorClip } from './types';
 
@@ -46,9 +47,10 @@ export function splitClipAt(source: EditorClip, time: number, rightId: string): 
   const offset = time - source.startTime;
   const mediaOffset = offset * clipSpeed(source);
   const [leftKeys, rightKeys] = splitKeyframes(source.keyframes, offset);
+  const [leftEffects, rightEffects] = splitEffects(source.effects, offset);
   // Entry effects stay on the left piece, exit effects on the right one.
-  const left: EditorClip = { ...source, keyframes: leftKeys, fadeOut: 0, transitionOut: undefined };
-  const right: EditorClip = { ...source, id: rightId, name: `${source.name} B`, startTime: time, keyframes: rightKeys, fadeIn: 0, transitionIn: undefined };
+  const left: EditorClip = { ...source, keyframes: leftKeys, effects: leftEffects, fadeOut: 0, transitionOut: undefined };
+  const right: EditorClip = { ...source, id: rightId, name: `${source.name} B`, startTime: time, keyframes: rightKeys, effects: rightEffects, fadeIn: 0, transitionIn: undefined };
   if (source.reversed) {
     const splitTrim = source.trimEnd - mediaOffset;
     return [

@@ -103,6 +103,16 @@ export interface DuckOptions {
   peaksFor?: (clip: EditorClip) => Float32Array | null | undefined;
   /** Whether the clip's track is heard (mute/solo). Defaults to true. */
   audible?: (clip: EditorClip) => boolean;
+  /** Ducking depth (dB) set on the clip's track, or null when the track does not duck. */
+  trackDuck?: (clip: EditorClip) => number | null | undefined;
+}
+
+/** Ducking depth for a clip: its own setting first, then its track's. Null = not ducked. */
+export function duckAmountFor(clip: EditorClip, options: DuckOptions = {}) {
+  if (clip.audio?.duck) {
+    return audioValue(clip.audio, 'duckAmount');
+  }
+  return options.trackDuck?.(clip) ?? null;
 }
 
 function hasSound(other: EditorClip, time: number, options: DuckOptions) {
@@ -121,10 +131,11 @@ function hasSound(other: EditorClip, time: number, options: DuckOptions) {
  * other non-ducked clip has sound, ramping in and out over a short window.
  */
 export function duckGain(clip: EditorClip, time: number, clips: EditorClip[], options: DuckOptions = {}) {
-  if (!clip.audio?.duck) {
+  const amount = duckAmountFor(clip, options);
+  if (amount === null) {
     return 1;
   }
-  const voices = clips.filter((other) => other.id !== clip.id && isMediaClip(other) && !other.muted && !other.reversed && !other.audio?.duck && (options.audible?.(other) ?? true));
+  const voices = clips.filter((other) => other.id !== clip.id && isMediaClip(other) && !other.muted && !other.reversed && duckAmountFor(other, options) === null && (options.audible?.(other) ?? true));
   if (voices.length === 0) {
     return 1;
   }
@@ -135,7 +146,7 @@ export function duckGain(clip: EditorClip, time: number, clips: EditorClip[], op
       hits += 1;
     }
   }
-  return dbToGain(audioValue(clip.audio, 'duckAmount') * (hits / DUCK_SAMPLES));
+  return dbToGain(amount * (hits / DUCK_SAMPLES));
 }
 
 /** Volume (0..2) for a point on the clip's volume line, from its height in pixels. */

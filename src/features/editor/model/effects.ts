@@ -2,7 +2,8 @@
  * Effect stack model: definitions, defaults and the pure math behind LUTs, curves and color
  * wheels. Rendering lives in core/engine/effects-render.ts.
  */
-import type { BlendMode, EffectInstance, EffectParamValue, EffectType } from '../types';
+import { interpolate, moveKeyframesAt, shiftKeyframes, splitKeyframes } from './keyframes';
+import type { BlendMode, EffectInstance, EffectParamValue, EffectType, Keyframe, KeyframeEasing } from '../types';
 
 export type EffectCategory = 'color' | 'key' | 'stylize' | 'distort';
 
@@ -207,6 +208,95 @@ export function hexToRgb(hex: string): [number, number, number] {
 
 export function activeEffects(effects: EffectInstance[] | undefined) {
   return (effects ?? []).filter((effect) => effect.enabled && (effect.type !== 'lut' || Boolean(effect.params.lutData)));
+}
+
+// ----- Animated params -----
+
+/** Two keyframes closer than this (seconds) are the same key. */
+const SAME_KEY = 1 / 240;
+
+/** Numeric value of a param at clip-local time (keyframes win over the static value). */
+export function effectParamAt(effect: EffectInstance, key: string, localTime: number) {
+  const keys = effect.keyframes?.[key];
+  if (keys && keys.length > 0) {
+    return interpolate(keys, localTime) ?? numberParam(effect, key);
+  }
+  return numberParam(effect, key);
+}
+
+export function effectKeyframeAt(effect: EffectInstance, key: string, localTime: number) {
+  return effect.keyframes?.[key]?.find((entry) => Math.abs(entry.time - localTime) < SAME_KEY) ?? null;
+}
+
+function withEffectTrack(effect: EffectInstance, key: string, keys: Keyframe[]): EffectInstance {
+  const next = { ...effect.keyframes };
+  if (keys.length === 0) {
+    delete next[key];
+  } else {
+    next[key] = keys;
+  }
+  return { ...effect, keyframes: Object.keys(next).length > 0 ? next : undefined };
+}
+
+/** Adds or replaces the param keyframe at `localTime`. */
+export function setEffectKeyframe(effect: EffectInstance, key: string, localTime: number, value: number, easing: KeyframeEasing = 'ease-in-out'): EffectInstance {
+  const time = Math.max(0, localTime);
+  const existing = effectKeyframeAt(effect, key, time);
+  const keys = (effect.keyframes?.[key] ?? []).filter((entry) => Math.abs(entry.time - time) >= SAME_KEY);
+  const next: Keyframe = existing ? { ...existing, time, value } : { time, value, easing };
+  return withEffectTrack(effect, key, [...keys, next].sort((a, b) => a.time - b.time));
+}
+
+export function removeEffectKeyframe(effect: EffectInstance, key: string, localTime: number): EffectInstance {
+  return withEffectTrack(effect, key, (effect.keyframes?.[key] ?? []).filter((entry) => Math.abs(entry.time - localTime) >= SAME_KEY));
+}
+
+export function clearEffectKeyframes(effect: EffectInstance, key: string): EffectInstance {
+  return withEffectTrack(effect, key, []);
+}
+
+/** Effects with their animated params resolved at `localTime` (same objects when nothing is animated). */
+export function resolveEffectsAt(effects: EffectInstance[] | undefined, localTime: number) {
+  if (!effects?.some((effect) => effect.keyframes)) {
+    return effects;
+  }
+  return effects.map((effect) => {
+    if (!effect.keyframes) {
+      return effect;
+    }
+    const params = { ...effect.params };
+    Object.keys(effect.keyframes).forEach((key) => {
+      params[key] = effectParamAt(effect, key, localTime);
+    });
+    return { ...effect, params };
+  });
+}
+
+/** Splits every effect's keyframes at clip-local `offset` (see splitKeyframes). */
+export function splitEffects(effects: EffectInstance[] | undefined, offset: number): [EffectInstance[] | undefined, EffectInstance[] | undefined] {
+  if (!effects) {
+    return [undefined, undefined];
+  }
+  const left = effects.map((effect) => ({ ...effect, keyframes: splitKeyframes(effect.keyframes, offset)[0] as Record<string, Keyframe[]> | undefined }));
+  // The right piece gets fresh ids so both halves stay independent in the inspector.
+  const right = effects.map((effect) => ({ ...effect, id: `${effect.id}-b`, keyframes: splitKeyframes(effect.keyframes, offset)[1] as Record<string, Keyframe[]> | undefined }));
+  return [left, right];
+}
+
+/** Shifts effect keyframes when the clip start moves by `delta` (see shiftKeyframes). */
+export function shiftEffects(effects: EffectInstance[] | undefined, delta: number) {
+  if (!effects || delta === 0 || !effects.some((effect) => effect.keyframes)) {
+    return effects;
+  }
+  return effects.map((effect) => (effect.keyframes ? { ...effect, keyframes: shiftKeyframes(effect.keyframes, delta) as Record<string, Keyframe[]> } : effect));
+}
+
+/** Moves every effect keyframe at `fromTime` to `toTime` (timeline diamond drag). */
+export function moveEffectKeysAt(effects: EffectInstance[] | undefined, fromTime: number, toTime: number, maxTime: number) {
+  if (!effects?.some((effect) => effect.keyframes)) {
+    return effects;
+  }
+  return effects.map((effect) => (effect.keyframes ? { ...effect, keyframes: moveKeyframesAt(effect.keyframes, fromTime, toTime, maxTime) as Record<string, Keyframe[]> } : effect));
 }
 
 // ----- Blend modes -----
