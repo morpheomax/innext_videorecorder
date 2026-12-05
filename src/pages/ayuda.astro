@@ -3,6 +3,40 @@ import SiteLayout from '../layouts/SiteLayout.astro';
 
 const title = 'Ayuda y flujo | Studio Recorder';
 const description = 'Guia rapida de uso del estudio de grabacion streaming y editor multipista local.';
+
+const features = [
+  { title: 'Edicion exacta al fotograma', text: 'Mueve clips libremente a un fotograma o timecode exacto (hh:mm:ss:ff), con iman opcional a bordes, playhead y marcadores. El modo ripple es opcional.' },
+  { title: 'Superponer = transicion', text: 'Arrastra un clip sobre otro en la misma pista: la zona superpuesta es el fundido. Cambia el tipo con doble clic y el largo con sus tiradores.' },
+  { title: 'Herramientas de precision', text: 'Cuchilla, rodar corte, deslizar contenido y deslizar clip; seleccion con rectangulo, marcadores con nombre y color, y rango de entrada/salida para quitar o exportar.' },
+  { title: 'Animacion', text: 'Keyframes con curvas bezier y editor de curvas; presets de entrada, salida y enfasis; punto de anclaje, recorte, mascaras animadas y desenfoque de movimiento.' },
+  { title: 'Efectos y color', text: 'Pila de efectos por clip en WebGL: croma, LUT .cube, curvas RGB, ruedas lift/gamma/gain, nitidez, grano, glitch, pixelado, sombra, resplandor y contorno. Modos de fusion y capas de ajuste.' },
+  { title: 'Audio', text: 'Linea de volumen en el clip con keyframes (Alt + clic), normalizar, curvas de fundido, ecualizador de 3 bandas, compresor, filtro de ruido y ducking automatico de la musica cuando hay voz.' },
+  { title: 'Texto y subtitulos', text: 'Plantillas de titulos, texto enriquecido, efecto maquina de escribir y subtitulos que se importan y exportan en SRT o VTT.' },
+  { title: 'Exportacion y proyectos', text: 'MP4 o WebM hasta 4K, mas rapido que tiempo real en Chrome y Edge, todo o solo el rango de entrada/salida. Proyectos en el navegador o en archivos .srproj.' },
+];
+
+const shortcuts = [
+  { action: 'Reproducir o pausar', keys: 'Espacio' },
+  { action: 'Atras / pausa / adelante (x1, x2, x4)', keys: 'J / K / L' },
+  { action: 'Fotograma anterior o siguiente', keys: '← / →' },
+  { action: 'Saltar 10 fotogramas', keys: 'Shift + ← / →' },
+  { action: 'Mover el clip seleccionado 1 fotograma', keys: 'Alt + ← / →' },
+  { action: 'Corte anterior o siguiente', keys: '↑ / ↓' },
+  { action: 'Marcador anterior o siguiente', keys: 'Shift + ↑ / ↓' },
+  { action: 'Inicio o final de la timeline', keys: 'Inicio / Fin' },
+  { action: 'Marcar entrada o salida', keys: 'I / O' },
+  { action: 'Borrar entrada, salida o ambas', keys: 'Alt + I / O / X' },
+  { action: 'Quitar el rango (deja hueco / cierra hueco)', keys: '; / \'' },
+  { action: 'Agregar marcador', keys: 'M' },
+  { action: 'Activar o desactivar el iman', keys: 'N' },
+  { action: 'Cortar el clip en el playhead', keys: 'S' },
+  { action: 'Eliminar / eliminar y cerrar hueco', keys: 'Supr / Shift + Supr' },
+  { action: 'Seleccion, cuchilla, rodar, deslizar contenido, deslizar clip, mano', keys: 'V C B Y U H' },
+  { action: 'Volver a seleccion', keys: 'Esc' },
+  { action: 'Deshacer / rehacer', keys: 'Ctrl/Cmd + Z / Shift + Z' },
+  { action: 'Acercar o alejar la timeline', keys: 'Ctrl/Cmd + + / -' },
+  { action: 'Editor en pantalla completa', keys: 'F11' },
+];
 ---
 
 <SiteLayout title={title} description={description}>
@@ -33,15 +67,26 @@ const description = 'Guia rapida de uso del estudio de grabacion streaming y edi
       <p class="text-sm uppercase tracking-[0.3em] text-sky-300">Editor</p>
       <h2 class="mt-4 text-3xl font-semibold text-white">Edita con un flujo multipista profesional</h2>
       <ul class="mt-6 grid gap-3 text-sm text-slate-300 md:grid-cols-2">
-        <li class="rounded-2xl border border-white/8 bg-slate-950/35 px-4 py-4">Timeline multipista: trim, split, ripple, snapping, undo/redo y seleccion multiple.</li>
-        <li class="rounded-2xl border border-white/8 bg-slate-950/35 px-4 py-4">Keyframes en posicion, escala, rotacion, opacidad y volumen, con curvas de interpolacion.</li>
-        <li class="rounded-2xl border border-white/8 bg-slate-950/35 px-4 py-4">Transiciones de entrada y salida, disolvencia cruzada entre clips y fundidos.</li>
-        <li class="rounded-2xl border border-white/8 bg-slate-950/35 px-4 py-4">Correccion de color (brillo, contraste, saturacion, temperatura, vineta) y looks en un clic.</li>
-        <li class="rounded-2xl border border-white/8 bg-slate-950/35 px-4 py-4">Velocidad de 0.25x a 4x y reproduccion en reversa.</li>
-        <li class="rounded-2xl border border-white/8 bg-slate-950/35 px-4 py-4">Plantillas de texto y subtitulos: importa y exporta SRT o VTT.</li>
-        <li class="rounded-2xl border border-white/8 bg-slate-950/35 px-4 py-4">Exporta MP4 o WebM hasta 4K, mas rapido que tiempo real (Chrome y Edge).</li>
-        <li class="rounded-2xl border border-white/8 bg-slate-950/35 px-4 py-4">Guarda proyectos en el navegador o exporta un archivo .srproj para llevarlos a otro equipo.</li>
+        {features.map((item) => (
+          <li class="rounded-2xl border border-white/8 bg-slate-950/35 px-4 py-4">
+            <strong class="block text-white">{item.title}</strong>
+            <span class="mt-1 block leading-6 text-slate-400">{item.text}</span>
+          </li>
+        ))}
       </ul>
+    </section>
+
+    <section class="mt-8 rounded-[32px] border border-white/8 bg-white/4 p-8">
+      <p class="text-sm uppercase tracking-[0.3em] text-violet-300">Atajos del editor</p>
+      <h2 class="mt-4 text-3xl font-semibold text-white">Teclado</h2>
+      <div class="mt-6 grid gap-x-8 gap-y-2 text-sm md:grid-cols-2">
+        {shortcuts.map((entry) => (
+          <div class="flex items-center justify-between gap-4 border-b border-white/6 py-2">
+            <span class="text-slate-300">{entry.action}</span>
+            <kbd class="shrink-0 rounded-md border border-white/10 bg-slate-950/50 px-2 py-0.5 font-mono text-xs text-slate-200">{entry.keys}</kbd>
+          </div>
+        ))}
+      </div>
     </section>
 
     <section class="mt-8 rounded-[32px] border border-white/8 bg-white/4 p-8">

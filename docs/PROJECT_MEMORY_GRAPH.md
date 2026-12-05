@@ -134,6 +134,14 @@ flowchart TD
 - Pending: thumbnails/posters, project file import/export, broader storage tests, responsive editor redesign, advanced effects/transitions/subtitles/keyframes and complete export QA.
 - Validation: `npm test`, `npm run check`, `npm run build`, `git diff --check`.
 
+### Editor v2 (A–G) — After Effects / DaVinci level (2026-12)
+
+- Completed: frame-exact free placement and overlap transitions (A+B), precision tools, markers, I/O range and J/K/L (C), bezier keyframes, graph editor, presets, masks and motion blur (D), WebGL2 effects stack, LUTs, curves, wheels, blend modes and adjustment layers (E), volume line, normalize, ducking, EQ, compressor and high-pass (F), help, README and hosting (G).
+- Files: `src/features/editor/model/` (time, edit-ops, snap, range, markers, keyframes, animation-presets, effects, audio), `src/core/engine/effects-render.ts`, `src/core/audio/clip-audio-chain.ts`, `src/components/editor/timeline/`, `GraphEditor.tsx`, `EffectsStack.tsx`.
+- Decisions: same-track overlap = transition (max 50% of the shorter clip, never three clips); free move by default with optional magnet and ripple; preview and export share composition, effects and audio chain.
+- Pending: keyframed effect parameters, WebGL-less fallback for pixel effects, LUFS loudness, per-track ducking.
+- Validation: `npm test` (116), `npm run lint`, `npm run check`, `npm run build`, `npx playwright test` (10), `npm run build:hosting`.
+
 ## Tomorrow Resume
 
 1. Run `npm test`, `npm run check` and `npm run build` before new edits.

@@ -1,6 +1,6 @@
 # Estado de Sesion — Studio Recorder
 
-Fecha: 2026-12-04
+Fecha: 2026-12-05
 
 ## Fase actual
 - Roadmap por fases 0-5 completado en la rama `improvements/phase-0-1`.
@@ -15,11 +15,21 @@ Fecha: 2026-12-04
 - Fase 4: keyframes con curvas, transiciones (incluida disolvencia cruzada), color y looks, velocidad 0.25x-4x, texto enriquecido con plantillas, subtitulos SRT/VTT.
 - Fase 5: `.htaccess` para Apache, pagina 404, pruebas e2e con Playwright (`npm run test:e2e`), README y ayuda actualizados, aviso en pantallas angostas.
 
+## Editor v2 (2026-12): nivel After Effects / DaVinci
+- A+B: posicionamiento libre exacto al fotograma (timecode `hh:mm:ss:ff`, fps del proyecto), iman a todas las pistas, ripple opcional; superponer dos clips en la misma pista crea la transicion (maximo 50% del clip mas corto, nunca tres a la vez) con crossfade de audio equal-power. Historial con clips, pistas y marcadores.
+- C: herramientas cuchilla/rodar/deslizar contenido/deslizar clip/mano, seleccion con rectangulo, marcadores, rango I/O (quitar, extraer, exportar solo el rango), J/K/L, playhead fuera de React.
+- D: keyframes bezier y editor de curvas, presets de animacion, anclaje, recorte, mascaras animadas, desenfoque de movimiento, maquina de escribir.
+- E: pila de efectos WebGL2 (croma, LUT .cube, curvas RGB, ruedas, nitidez, grano, glitch, pixelado) + sombra/resplandor/contorno en Canvas2D, modos de fusion y capas de ajuste.
+- F: linea de volumen con keyframes, normalizar, curvas de fundido, EQ 3 bandas, compresor, pasa altos y ducking automatico, igual en preview y exportacion.
+- G: ayuda (`/ayuda`) con funciones y atajos, README, e2e por bloque (9 pruebas) y `hosting/` regenerado.
+
 ## Pendiente conocido
-- Undo/redo cubre clips, no pistas ni ajustes del proyecto.
-- El playhead sigue en estado de React (re-render por frame durante la reproduccion).
-- Timeline y logica de arrastre siguen dentro de `StudioEditor.tsx`.
-- Chroma key, mascaras, LUT y editor de curvas no implementados.
+- Los parametros de los efectos no se animan con keyframes (la opacidad de la capa de ajuste si).
+- Sin WebGL2 no hay respaldo para croma, LUT, curvas, ruedas, nitidez, grano, glitch ni pixelado (se muestra un aviso).
+- El compresor de la exportacion se reinicia en cada segmento de audio de 10 s.
+- Normalizar usa el pico del canal izquierdo decodificado a 8 kHz (aproximado); no hay medicion LUFS.
+- Ducking por clip, no por pista; la deteccion de voz es por nivel, no por contenido.
+- `StudioEditor.tsx` sigue siendo grande; la timeline ya esta en `components/editor/timeline/`.
 - Los medios del pool que no se usan en la timeline no se guardan con el proyecto.
 
 ## Estado funcional

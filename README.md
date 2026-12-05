@@ -38,14 +38,17 @@ Studio Recorder aims to be a lightweight open source alternative for:
 
 **Editor**
 
-- Multitrack timeline: drag and drop, ripple insert, snapping, trim, split, duplicate, copy/paste, multi-select, undo/redo
-- Track volume, pan, mute, solo, lock and reordering
+- Frame-exact multitrack timeline: free placement on any frame or timecode (`hh:mm:ss:ff`), optional magnet to clip edges, playhead and markers on every track, optional ripple mode
+- Overlap = transition: dropping a clip over another on the same track turns the overlap into a cross-fade (type and length editable on the timeline), with equal-power audio crossfades
+- Precision tools: blade, roll, slip, slide and hand; rectangle selection and multi-track moves; named color markers; in/out range to lift, extract or export; J/K/L shuttle and frame stepping
+- Track volume, pan, mute, solo, lock and reordering; undo/redo covers clips, tracks and markers
 - Media pool: each source file listed once, reusable after its clips are deleted
-- Keyframes for position, scale, rotation, opacity and volume with easing curves
-- Transitions: fade, cross-dissolve between touching clips, slides, wipes, zooms and blur
+- Animation: keyframes with bezier easing and a graph editor, entrance/exit/emphasis presets, anchor point, crop, animated rectangle/ellipse masks and motion blur
+- Effects (WebGL2, same pipeline in preview and export): chroma key with spill removal, `.cube` LUTs stored in the project, RGB curves, lift/gamma/gain wheels, sharpen, film grain, glitch/RGB split, pixelate, drop shadow, glow and stroke; blend modes and adjustment layers
 - Color: brightness, contrast, saturation, temperature, hue, blur, vignette, presets and one-click looks
+- Audio: rubber-band volume line with keyframes, normalize to peak, fade curves, 3-band EQ, compressor, high-pass noise filter and automatic ducking, identical in preview and export
 - Speed from 0.25x to 4x and reverse playback
-- Rich text: fonts, weight, alignment, stroke, shadow, wrapping, plus title templates
+- Rich text: fonts, weight, alignment, stroke, shadow, wrapping, typewriter reveal, plus title templates
 - Subtitles: type them, or import/export SRT and VTT
 - Projects saved in the browser with autosave drafts, and portable `.srproj` files (project + media) for backup or moving to another computer
 
@@ -155,22 +158,24 @@ On other hosts, replicate those rules: HTTPS, correct MIME types for workers and
 ```text
 src/
   components/
-    editor/        StudioEditor (orchestrator), ClipInspector, ExportDialog, SidebarPanels, top bar
+    editor/        StudioEditor (orchestrator), ClipInspector, GraphEditor, EffectsStack, ExportDialog, SidebarPanels
+      timeline/    clips, track rows, ruler, markers and tool definitions
     studio/        StudioApp (recording studio and library)
     ui/            shared icons
   core/
-    audio/         mixer and waveform peaks (worker)
+    audio/         mixer, waveform peaks (worker) and the per-clip audio chain (EQ, compressor, high-pass)
     capture/       screen, camera and microphone
     compositor/    live studio canvas
-    engine/        composition (shared by preview and export) and WebCodecs exporter
+    engine/        composition and WebGL effects (shared by preview and export), WebCodecs exporter
     export/        ffmpeg.wasm fallback (lazy loaded)
     platform/      capability detection
     recorder/      MediaRecorder pipeline, WebM duration fix
     storage/       OPFS media store, IndexedDB metadata, .srproj archives
     timing/        worker frame ticker
   features/
-    editor/        timeline ops, history, playback, project hooks
-      model/       keyframes, subtitles (SRT/VTT), presets
+    editor/        history, playback (playhead store, shuttle), project hooks
+      model/       time/timecode, edit ops, snapping, ranges, markers, keyframes, animation presets,
+                   effects (LUT/curves/wheels), audio (normalize, ducking), subtitles, presets
   layouts/
   pages/
 public/            static files, .htaccess
@@ -184,6 +189,9 @@ tests/e2e/         Playwright specs
 - All media processing stays in the browser. Media files live in OPFS (IndexedDB fallback), metadata in IndexedDB.
 - `core/engine/composition.ts` resolves the layers of a frame (keyframes, transitions, effects, text) and draws them. The editor preview and the exporter both use it, so the export matches the preview.
 - The exporter decodes frames at exact media times with mediabunny (WebCodecs), mixes audio offline in 10-second segments and streams the file to OPFS.
+- Pixel effects run in one shared WebGL2 context (`core/engine/effects-render.ts`) with ping-pong framebuffers; without WebGL2 the Canvas2D effects (shadow, glow, stroke) and the color adjustments still apply. Adjustment layers re-process everything already drawn below them.
+- Clip audio goes through the same node chain (`core/audio/clip-audio-chain.ts`) on the preview `AudioContext` and the export `OfflineAudioContext`; gain envelopes (volume keyframes, fades, crossfades, ducking) come from `clipAudioGain`.
+- The playhead lives in an external store (`useSyncExternalStore`), so playback does not re-render the whole editor.
 
 See `docs/ARCH.md` for the architecture overview.
 

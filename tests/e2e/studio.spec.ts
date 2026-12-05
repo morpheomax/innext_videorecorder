@@ -366,3 +366,45 @@ test('audio: volume line and keyframes, EQ, compressor, ducking, normalize and e
     await file.saveAs(`${process.env.E2E_SAVE_DIR}/audio-${file.suggestedFilename()}`);
   }
 });
+
+test('a .srproj keeps effects, blend mode, adjustment layers and audio settings', async ({ page }, testInfo) => {
+  await recordClip(page, 3);
+  await openEditor(page);
+
+  const clipsOnTimeline = page.locator('div[aria-roledescription="draggable"]').filter({ has: page.locator('button[aria-label="Recortar inicio"]') });
+  await clipsOnTimeline.first().click();
+  await page.locator('summary').filter({ hasText: /^Efectos/ }).click();
+  await page.getByTestId('effects-stack').getByLabel('Agregar efecto').selectOption('pixelate');
+  await page.getByLabel('Modo de fusion').selectOption('multiply');
+  await page.locator('summary', { hasText: 'Ecualizador y dinamica' }).click();
+  await page.getByLabel('Ducking').check();
+  await page.getByRole('button', { name: 'Efectos', exact: true }).click();
+  await page.getByRole('button', { name: 'Agregar capa de ajuste' }).click();
+  await expect(clipsOnTimeline).toHaveCount(2);
+
+  await page.getByRole('button', { name: 'Proyectos', exact: true }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Exportar .srproj' }).click();
+  const archive = testInfo.outputPath('effects.srproj');
+  await (await download).saveAs(archive);
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Editor', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Proyectos', exact: true }).click();
+  await page.locator('input[type=file][accept*=".srproj"]').setInputFiles(archive);
+  await expect(clipsOnTimeline).toHaveCount(2, { timeout: 15_000 });
+  await expect(clipsOnTimeline.filter({ hasText: 'Ajuste' })).toHaveCount(1);
+
+  await clipsOnTimeline.filter({ hasNotText: 'Ajuste' }).first().click();
+  await expect(page.getByTestId('effects-stack').getByRole('group', { name: 'Efecto Pixelado' })).toBeVisible();
+  await expect(page.getByLabel('Modo de fusion')).toHaveValue('multiply');
+  await page.locator('summary', { hasText: 'Ecualizador y dinamica' }).click();
+  await expect(page.getByLabel('Ducking')).toBeChecked();
+});
+
+test('help page lists the editor shortcuts', async ({ page }) => {
+  await page.goto('/ayuda/');
+  await expect(page.getByRole('heading', { name: 'Teclado' })).toBeVisible();
+  await expect(page.getByText('Atras / pausa / adelante (x1, x2, x4)')).toBeVisible();
+  await expect(page.getByText('Superponer = transicion')).toBeVisible();
+});
