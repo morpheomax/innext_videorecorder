@@ -111,3 +111,80 @@ test('overlapping clips on one track creates a transition, frame nudges and expo
     await file.saveAs(`${process.env.E2E_SAVE_DIR}/${file.suggestedFilename()}`);
   }
 });
+
+test('precision tools: blade, rectangle selection, markers, in/out extract and J/K/L', async ({ page }) => {
+  await recordClip(page, 4);
+  await openEditor(page);
+
+  const clipsOnTimeline = page.locator('div[aria-roledescription="draggable"]').filter({ has: page.locator('button[aria-label="Recortar inicio"]') });
+  const blur = () => page.locator('body').click({ position: { x: 5, y: 5 } });
+  const totalFrames = async () => {
+    const text = (await page.getByTestId('transport-timecode').textContent()) ?? '';
+    const [, hh, mm, ss, ff] = /\/\s*(\d+):(\d+):(\d+):(\d+)/.exec(text) ?? [];
+    return ((Number(hh) * 60 + Number(mm)) * 60 + Number(ss)) * 30 + Number(ff);
+  };
+
+  // Blade (C): click in the middle of the clip cuts it there.
+  await blur();
+  await page.keyboard.press('c');
+  await expect(page.getByRole('radio', { name: 'Herramienta cuchilla' })).toHaveAttribute('aria-checked', 'true');
+  const box = (await clipsOnTimeline.first().boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(clipsOnTimeline).toHaveCount(2);
+
+  // Roll (B): dragging the cut makes the left piece longer and the right one shorter.
+  await page.keyboard.press('b');
+  const widths = () => clipsOnTimeline.evaluateAll((elements) => elements.map((element) => Math.round(element.getBoundingClientRect().width)));
+  const [leftBefore, rightBefore] = await widths();
+  const handle = (await clipsOnTimeline.first().locator('button[aria-label="Recortar final"]').boundingBox())!;
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handle.x + 40, handle.y + handle.height / 2, { steps: 5 });
+  await page.mouse.up();
+  const [leftAfter, rightAfter] = await widths();
+  expect(leftAfter).toBeGreaterThan(leftBefore + 20);
+  expect(rightAfter).toBeLessThan(rightBefore - 20);
+  expect(Math.abs(leftAfter + rightAfter - leftBefore - rightBefore)).toBeLessThanOrEqual(2);
+
+  // Back to select (V) and drag a rectangle from the empty lane over both clips.
+  await page.keyboard.press('v');
+  const pieces = await clipsOnTimeline.evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().toJSON()));
+  const rightmost = Math.max(...pieces.map((rect) => rect.right));
+  const y = pieces[0].top + pieces[0].height / 2;
+  await page.mouse.move(rightmost + 60, y);
+  await page.mouse.down();
+  await page.mouse.move(rightmost - 20, y + 4, { steps: 4 });
+  await page.mouse.move(pieces[0].left + 10, y + 6, { steps: 6 });
+  await expect(page.getByTestId('marquee')).toBeVisible();
+  await page.mouse.up();
+  await expect(page.getByText('2 seleccionados')).toBeVisible();
+
+  // Marker at the playhead (M).
+  await page.keyboard.press('m');
+  await expect(page.getByRole('button', { name: 'Marcador Marcador 1' })).toBeVisible();
+
+  // In at 1 s, out at 2 s, extract (') closes the gap: one second shorter.
+  const before = await totalFrames();
+  const timeInput = page.locator('#timeline-time-input');
+  await timeInput.fill('1');
+  await timeInput.press('Enter');
+  await blur();
+  await page.keyboard.press('i');
+  await timeInput.fill('2');
+  await timeInput.press('Enter');
+  await blur();
+  await page.keyboard.press('o');
+  await expect(page.getByTestId('timeline-range')).toBeVisible();
+  await page.keyboard.press("'");
+  await expect.poll(totalFrames).toBe(before - 30);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(totalFrames).toBe(before);
+
+  // Shuttle: L twice plays at 2x, K stops.
+  await page.keyboard.press('Home');
+  await page.keyboard.press('l');
+  await page.keyboard.press('l');
+  await expect(page.getByTestId('shuttle-rate')).toHaveText('2x ▶');
+  await page.keyboard.press('k');
+  await expect(page.getByTestId('shuttle-rate')).toHaveCount(0);
+});

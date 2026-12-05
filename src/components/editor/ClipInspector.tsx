@@ -25,6 +25,8 @@ export interface ClipInspectorProps {
   onNudge: (frames: number) => void;
   /** Sets a clip edge to a timeline time (respects media and neighbors). */
   onTrimEdge: (edge: 'start' | 'end', time: number) => void;
+  /** Slip: shifts the media inside the clip by whole frames. */
+  onSlip: (frames: number) => void;
   onToggleReverse: () => void;
   /** Applies an entry/exit transition (next to a cut it becomes an overlap with the neighbor). */
   onTransition: (side: 'transitionIn' | 'transitionOut', value: ClipTransition | undefined) => void;
@@ -210,7 +212,7 @@ function TransitionEditor({ label, value, maxDuration, onChange }: { label: stri
   );
 }
 
-export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit, onEndEdit, onSeek, onSplit, onCopy, onDuplicate, onDelete, onNudge, onToggleReverse, onTrimEdge, onTransition, fps, overlapIn, overlapOut }: ClipInspectorProps) {
+export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit, onEndEdit, onSeek, onSplit, onCopy, onDuplicate, onDelete, onNudge, onToggleReverse, onTrimEdge, onSlip, onTransition, fps, overlapIn, overlapOut }: ClipInspectorProps) {
   const duration = clipDuration(clip);
   const localTime = clamp(currentTime - clip.startTime, 0, duration);
   const playheadInside = currentTime >= clip.startTime && currentTime <= clip.startTime + duration;
@@ -274,6 +276,16 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
           <TimecodeField label="Duracion" value={duration} fps={fps} onCommit={(value) => onTrimEdge('end', clip.startTime + value)} />
           <TimecodeField label="Fin" value={clipEnd(clip)} fps={fps} onCommit={(value) => onTrimEdge('end', value)} />
         </div>
+        {isMediaClip(clip) ? (
+          <div className="mt-1.5 grid grid-cols-[1fr_1fr_auto] items-end gap-1.5">
+            <TimecodeField label="Entrada fuente" value={clip.trimStart} fps={fps} onCommit={(value) => onUpdate({ trimStart: Math.min(value, clip.trimEnd - 0.1) })} />
+            <TimecodeField label="Salida fuente" value={clip.trimEnd} fps={fps} onCommit={(value) => onUpdate({ trimEnd: Math.max(value, clip.trimStart + 0.1) })} />
+            <div className="flex gap-0.5" role="group" aria-label="Deslizar contenido">
+              <button type="button" title="Deslizar contenido 1 fotograma antes (herramienta Y)" aria-label="Deslizar contenido 1 fotograma antes" className="ui-btn ui-btn-sm h-7 px-1.5 font-mono text-[10px]" onClick={() => onSlip(-1)}>‹</button>
+              <button type="button" title="Deslizar contenido 1 fotograma despues (herramienta Y)" aria-label="Deslizar contenido 1 fotograma despues" className="ui-btn ui-btn-sm h-7 px-1.5 font-mono text-[10px]" onClick={() => onSlip(1)}>›</button>
+            </div>
+          </div>
+        ) : null}
         <div className="mt-3 flex flex-wrap gap-1">
           <button type="button" title="Cortar en el playhead (S)" aria-label="Cortar en el playhead" className="ui-btn ui-btn-sm ui-icon-btn" onClick={onSplit}>
             <ToolbarIcon name="cut" />

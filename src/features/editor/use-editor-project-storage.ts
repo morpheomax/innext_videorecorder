@@ -18,6 +18,8 @@ interface UseEditorProjectStorageOptions {
   setClips: Dispatch<SetStateAction<EditorClip[]>>;
   setProjectFormat: Dispatch<SetStateAction<StudioFormat>>;
   setProjectFps: (fps: number | undefined) => void;
+  /** Restores markers and in/out points (raw values from the saved project). */
+  setTimelineMarks: (project: Pick<ProjectRecord, 'markers' | 'inPoint' | 'outPoint'>) => void;
   setTracks: Dispatch<SetStateAction<EditorTrackDefinition[]>>;
   setTrackVolumes: Dispatch<SetStateAction<Record<string, number>>>;
   setTrackPans: Dispatch<SetStateAction<Record<string, number>>>;
@@ -52,6 +54,7 @@ export function useEditorProjectStorage({
   setClips,
   setProjectFormat,
   setProjectFps,
+  setTimelineMarks,
   setTracks,
   setTrackVolumes,
   setTrackPans,
@@ -134,6 +137,7 @@ export function useEditorProjectStorage({
 
       setProjectFormat(snapshot.project.format ?? '16:9');
       setProjectFps(snapshot.project.fps);
+      setTimelineMarks(snapshot.project);
       // A draft restores into the project it belongs to (or an unsaved session).
       setCurrentProjectId(isDraftProject(snapshot.project) ? (snapshot.project.draftOf ?? null) : snapshot.project.id);
       setProjectName(snapshot.project.name);

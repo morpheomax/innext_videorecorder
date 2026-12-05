@@ -1,9 +1,11 @@
+import { useState } from 'react';
 import { useDraggable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
 import { keyframeTimes } from '../../../features/editor/model/keyframes';
 import { formatDurationFrames } from '../../../features/editor/model/time';
 import { clipDuration, clipSpeed } from '../../../features/editor/timeline-utils';
 import type { EditorClip, EditorTrackId } from '../../../features/editor/types';
+import { TOOL_CURSOR, type TimelineTool } from './timeline-types';
 
 export function TimelineTrackDragHandle({ trackId, label }: { trackId: EditorTrackId; label: string }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
@@ -44,6 +46,9 @@ export interface TimelineClipItemProps {
   /** The clip starts inside the previous one (transition drawn by the track row). */
   overlapsBefore: boolean;
   overlapsAfter: boolean;
+  tool: TimelineTool;
+  /** Pointer down on the clip body with a tool other than select (blade, slip, slide, hand). */
+  onToolPointerDown: (event: React.PointerEvent<HTMLDivElement>, clip: EditorClip) => void;
 }
 
 export function TimelineClipItem({
@@ -62,12 +67,16 @@ export function TimelineClipItem({
   fps,
   overlapsBefore,
   overlapsAfter,
+  tool,
+  onToolPointerDown,
 }: TimelineClipItemProps) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: `clip:${clip.id}`,
     data: { type: 'clip', clipId: clip.id },
-    disabled: isTrackLocked,
+    disabled: isTrackLocked || tool !== 'select',
   });
+  // Blade preview line (pixels from the clip's left edge).
+  const [bladeX, setBladeX] = useState<number | null>(null);
 
   return (
     <div
@@ -76,7 +85,7 @@ export function TimelineClipItem({
       {...listeners}
       className={[
         'absolute inset-y-1 z-10 select-none overflow-hidden rounded-md border px-2 transition-colors',
-        isTrackLocked ? 'cursor-not-allowed' : 'cursor-grab active:cursor-grabbing',
+        isTrackLocked ? 'cursor-not-allowed' : TOOL_CURSOR[tool],
         isTrackCollapsed ? 'py-0.5' : 'py-1',
         isSelected
           ? 'z-20 border-white/80 ring-1 ring-white/40'
@@ -96,18 +105,39 @@ export function TimelineClipItem({
         opacity: isDragging ? 0.28 : activeClipDragId === clip.id ? 0.5 : 1,
         touchAction: 'none',
       }}
-      onClick={(event) => onSelect(clip.id, event.metaKey || event.ctrlKey, event.shiftKey)}
+      onClick={(event) => {
+        if (tool === 'select' || tool === 'roll') {
+          onSelect(clip.id, event.metaKey || event.ctrlKey, event.shiftKey);
+        }
+      }}
+      onPointerDown={(event) => {
+        // Keep dnd-kit's own handler (this prop replaces the spread listener).
+        listeners?.onPointerDown?.(event);
+        if (tool !== 'select' && tool !== 'roll' && event.button === 0) {
+          onToolPointerDown(event, clip);
+        }
+      }}
+      onPointerMove={(event) => {
+        if (tool === 'blade') {
+          setBladeX(event.clientX - event.currentTarget.getBoundingClientRect().left);
+        }
+      }}
+      onPointerLeave={() => setBladeX(null)}
+      data-clip-id={clip.id}
     >
+      {tool === 'blade' && bladeX !== null && !isTrackLocked ? (
+        <span className="pointer-events-none absolute inset-y-0 z-30 w-px bg-rose-300 shadow-[0_0_6px_rgba(253,164,175,0.9)]" style={{ left: bladeX }} aria-hidden="true" />
+      ) : null}
       <button
         type="button"
         aria-label="Recortar inicio"
-        className="absolute left-0 top-0 z-20 h-full w-2 cursor-ew-resize bg-white/0 transition-colors hover:bg-white/40"
+        className={['absolute left-0 top-0 z-20 h-full w-2 bg-white/0 transition-colors hover:bg-white/40', tool === 'roll' ? 'cursor-col-resize hover:bg-amber-300/70' : 'cursor-ew-resize', tool === 'select' || tool === 'roll' ? '' : 'pointer-events-none'].join(' ')}
         onPointerDown={(event) => onBeginTrimStart(event, clip)}
       />
       <button
         type="button"
         aria-label="Recortar final"
-        className="absolute right-0 top-0 z-20 h-full w-2 cursor-ew-resize bg-white/0 transition-colors hover:bg-white/40"
+        className={['absolute right-0 top-0 z-20 h-full w-2 bg-white/0 transition-colors hover:bg-white/40', tool === 'roll' ? 'cursor-col-resize hover:bg-amber-300/70' : 'cursor-ew-resize', tool === 'select' || tool === 'roll' ? '' : 'pointer-events-none'].join(' ')}
         onPointerDown={(event) => onBeginTrimEnd(event, clip)}
       />
       {!isTrackCollapsed ? <div className="pointer-events-none absolute inset-x-2 bottom-1 top-5 overflow-hidden">

@@ -1,4 +1,5 @@
 import type { EditorClip, EditorTrackDefinition } from '../../features/editor/types';
+import type { TimelineMarker } from '../../features/editor/model/markers';
 import type { StudioFormat } from '../compositor/stream-compositor';
 import { getMeta, openDatabase, requestToPromise, setMeta, STORES, transactionDone } from './db';
 import { mediaStore, type AssetRecord } from './media-store';
@@ -30,6 +31,11 @@ export interface ProjectRecord {
   format?: StudioFormat;
   /** Project frame rate (24, 25, 30, 60). */
   fps?: number;
+  /** Named points on the ruler. */
+  markers?: TimelineMarker[];
+  /** In/out points (I/O keys), seconds. */
+  inPoint?: number | null;
+  outPoint?: number | null;
   tracks?: EditorTrackDefinition[];
   trackVolumes?: Record<string, number>;
   trackPans?: Record<string, number>;

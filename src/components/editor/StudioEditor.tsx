@@ -16,7 +16,10 @@ import { EditorTopBar } from './EditorTopBar';
 import { ExportDialog, type ExportSettings } from './ExportDialog';
 import { ClipInspector } from './ClipInspector';
 import { TimelineTrackRow } from './timeline/TimelineTrackRow';
-import { TIMELINE_LABEL_WIDTH, type DropIndicator } from './timeline/timeline-types';
+import { TIMELINE_LABEL_WIDTH, TIMELINE_TOOLS, type DropIndicator, type TimelineTool } from './timeline/timeline-types';
+import { MarkerPopover, PlayheadLine, PlayheadTimecode, TimelineRuler, usePlayheadAutoScroll } from './timeline/TimelineRuler';
+import { addMarker, adjacentMarkerTime, normalizeMarkers, removeMarker, updateMarker, type MarkerColor, type TimelineMarker } from '../../features/editor/model/markers';
+import { clipsInRange, extractRange, liftRange, resolveRange } from '../../features/editor/model/range';
 import { CaptionsPanel, EffectsPanel, TextPanel, TransitionsPanel } from './SidebarPanels';
 import { parseSubtitles, toSrt, toVtt } from '../../features/editor/model/subtitles';
 import { CAPTION_STYLE } from '../../features/editor/model/presets';
@@ -50,6 +53,9 @@ import {
   placeClipFree,
   removeTransition,
   rippleDelete,
+  rollEdit,
+  slideEdit,
+  slipEdit,
   trimClipEdge,
   type PlaceMode,
   type PlaceResult,
@@ -77,8 +83,16 @@ interface StudioEditorProps {
   onBackToStudio: () => void;
 }
 
-/** Edge trim in progress; `baseClips` is the timeline when the drag started. */
-type DragMode = { type: 'trim-start' | 'trim-end'; clipId: string; startX: number; baseClips: EditorClip[] };
+/** Pointer edit in progress; `baseClips` is the timeline when the drag started. */
+type DragMode =
+  | { type: 'trim-start' | 'trim-end' | 'slip' | 'slide'; clipId: string; startX: number; baseClips: EditorClip[] }
+  | { type: 'roll'; leftId: string; rightId: string; startX: number; baseClips: EditorClip[] };
+
+/** Rectangle selection, timeline pan (hand tool) or marker drag in progress. */
+type PointerGesture =
+  | { type: 'marquee'; startX: number; startY: number; x: number; y: number; additive: boolean; base: Set<string>; moved: boolean; clickTime: number }
+  | { type: 'pan'; startX: number; startY: number; scrollLeft: number; scrollTop: number }
+  | { type: 'marker'; id: string; startX: number; baseTime: number; moved: boolean };
 
 type ActiveTimelineDrag =
   | { type: 'clip'; clipId: string }
@@ -150,7 +164,6 @@ const EDITOR_FORMAT_OPTIONS: Array<{ value: StudioFormat; label: string }> = [
 ];
 
 type ExportFormat = 'webm' | 'mp4';
-type TimelineTool = 'select' | 'hand';
 
 function formatSeconds(seconds: number) {
   const total = Math.max(0, seconds);
@@ -367,6 +380,17 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const [editorFullscreen, setEditorFullscreen] = useState(false);
   const [externalPreviewOpen, setExternalPreviewOpen] = useState(false);
   const [timelineTool, setTimelineTool] = useState<TimelineTool>('select');
+  const [markers, setMarkers] = useState<TimelineMarker[]>([]);
+  const markersRef = useRef(markers);
+  markersRef.current = markers;
+  const [inPoint, setInPoint] = useState<number | null>(null);
+  const [outPoint, setOutPoint] = useState<number | null>(null);
+  const [exportRangeOnly, setExportRangeOnly] = useState(false);
+  const [markerPopover, setMarkerPopover] = useState<{ id: string; left: number; top: number } | null>(null);
+  const gestureRef = useRef<PointerGesture | null>(null);
+  const pointerUpHandlerRef = useRef<() => void>(() => undefined);
+  const timelineContentRef = useRef<HTMLDivElement | null>(null);
+  const [marqueeBox, setMarqueeBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const [activeTimelineDrag, setActiveTimelineDrag] = useState<ActiveTimelineDrag>(null);
   const [trackDropTargetId, setTrackDropTargetId] = useState<EditorTrackId | null>(null);
 
@@ -427,8 +451,10 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   } = useEditorHistory({
     setClips,
     setTracks,
+    setMarkers,
     getCurrentClips: () => clipsRef.current,
     getCurrentTracks: () => tracksRef.current,
+    getCurrentMarkers: () => markersRef.current,
     onClipsDetached: releaseClipNodes,
     onUrlReleased: (url) => URL.revokeObjectURL(url),
     onSelectionRestore: (historyClips) => setSelectedClipId((current) => (historyClips.some((clip) => clip.id === current) ? current : historyClips[0]?.id ?? null)),
@@ -491,12 +517,16 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   }
 
   const {
+    playhead,
     currentTime,
     setCurrentTime,
     isPlaying,
     setIsPlaying,
+    rate: playbackRate,
     seekTo,
     togglePlayback,
+    pausePlayback,
+    shuttle,
   } = useEditorPlayback({
     totalDuration,
     syncMediaPlayback,
@@ -522,6 +552,12 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     setClips,
     setProjectFormat,
     setProjectFps: (fps) => setProjectFps(normalizeFps(fps)),
+    setTimelineMarks: (project) => {
+      setMarkers(normalizeMarkers(project.markers));
+      setInPoint(typeof project.inPoint === 'number' ? project.inPoint : null);
+      setOutPoint(typeof project.outPoint === 'number' ? project.outPoint : null);
+      setMarkerPopover(null);
+    },
     setTracks,
     setTrackVolumes,
     setTrackPans,
@@ -614,26 +650,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     }
   }, [selectedClipId]);
 
-  useEffect(() => {
-    const scroller = timelineScrollRef.current;
-    if (!scroller) {
-      return;
-    }
-
-    const playheadLeft = TIMELINE_LABEL_WIDTH + currentTime * zoom;
-    const visibleLeft = scroller.scrollLeft + TIMELINE_LABEL_WIDTH;
-    const visibleRight = scroller.scrollLeft + scroller.clientWidth;
-    const gutter = 96;
-
-    if (playheadLeft < visibleLeft + gutter) {
-      scroller.scrollLeft = Math.max(0, playheadLeft - TIMELINE_LABEL_WIDTH - gutter);
-      return;
-    }
-
-    if (playheadLeft > visibleRight - gutter) {
-      scroller.scrollLeft = Math.max(0, playheadLeft - scroller.clientWidth + gutter);
-    }
-  }, [currentTime, zoom, isPlaying, isTimelineScrubbing]);
+  usePlayheadAutoScroll(playhead, timelineScrollRef, zoom);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -697,7 +714,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         autoSaveTimerRef.current = null;
       }
     };
-  }, [clips, tracks, projectName, projectFormat, projectFps, trackVolumes, trackPans, mutedTrackIds, soloTrackIds, lockedTrackIds, collapsedTrackIds, snapEnabled]);
+  }, [clips, tracks, markers, inPoint, outPoint, projectName, projectFormat, projectFps, trackVolumes, trackPans, mutedTrackIds, soloTrackIds, lockedTrackIds, collapsedTrackIds, snapEnabled]);
 
   useEffect(() => {
     const onFullscreenChange = () => {
@@ -781,6 +798,14 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         return;
       }
 
+      if (event.key === 'Escape') {
+        setMarkerPopover(null);
+        if (timelineTool !== 'select') {
+          setTimelineTool('select');
+        }
+        return;
+      }
+
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
         event.preventDefault();
         const direction = event.key === 'ArrowLeft' ? -1 : 1;
@@ -795,7 +820,12 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
       if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
         event.preventDefault();
-        jumpToEditPoint(event.key === 'ArrowUp' ? -1 : 1);
+        const direction = event.key === 'ArrowUp' ? -1 : 1;
+        if (event.shiftKey) {
+          jumpToMarker(direction);
+        } else {
+          jumpToEditPoint(direction);
+        }
         return;
       }
 
@@ -805,21 +835,82 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         return;
       }
 
-      if (event.key.toLowerCase() === 'n' && !event.metaKey && !event.ctrlKey) {
-        event.preventDefault();
-        toggleSnap();
-        return;
-      }
-
       if (event.key === 'Home') {
         event.preventDefault();
         seekTo(0);
         return;
       }
 
-      if (event.key.toLowerCase() === 's' && !event.metaKey && !event.ctrlKey && selectedClipId) {
+      if (event.metaKey || event.ctrlKey) {
+        return;
+      }
+
+      // Letter shortcuts use the physical key so Alt combinations work on every layout.
+      if (event.altKey) {
+        if (event.code === 'KeyI') {
+          event.preventDefault();
+          setRangePoint('in', null);
+        } else if (event.code === 'KeyO') {
+          event.preventDefault();
+          setRangePoint('out', null);
+        } else if (event.code === 'KeyX') {
+          event.preventDefault();
+          clearRange();
+        }
+        return;
+      }
+
+      const tool = TIMELINE_TOOLS.find((entry) => `Key${entry.key}` === event.code);
+      if (tool && !event.shiftKey) {
         event.preventDefault();
-        splitClip(selectedClipId);
+        selectTool(tool.id);
+        return;
+      }
+
+      switch (event.code) {
+        case 'KeyJ':
+          event.preventDefault();
+          shuttle(-1);
+          return;
+        case 'KeyK':
+          event.preventDefault();
+          pausePlayback();
+          return;
+        case 'KeyL':
+          event.preventDefault();
+          shuttle(1);
+          return;
+        case 'KeyI':
+          event.preventDefault();
+          setRangePoint('in', playhead.get());
+          return;
+        case 'KeyO':
+          event.preventDefault();
+          setRangePoint('out', playhead.get());
+          return;
+        case 'KeyM':
+          event.preventDefault();
+          addMarkerAtPlayhead();
+          return;
+        case 'KeyN':
+          event.preventDefault();
+          toggleSnap();
+          return;
+        case 'KeyS':
+          if (selectedClipId) {
+            event.preventDefault();
+            splitClip(selectedClipId);
+          }
+          return;
+        case 'Semicolon':
+          event.preventDefault();
+          removeRange(false);
+          return;
+        case 'Quote':
+          event.preventDefault();
+          removeRange(true);
+          return;
+        default:
       }
   };
 
@@ -911,29 +1002,87 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         return;
       }
 
+      if (gestureRef.current) {
+        handleGestureMove(gestureRef.current, event);
+        return;
+      }
+
       if (!dragRef.current) {
         return;
       }
 
       const drag = dragRef.current;
       const base = drag.baseClips;
+      const deltaSeconds = (event.clientX - drag.startX) / zoom;
+      const threshold = SNAP_PIXELS / zoom;
+
+      if (drag.type === 'roll') {
+        const left = base.find((entry) => entry.id === drag.leftId);
+        const right = base.find((entry) => entry.id === drag.rightId);
+        if (!left || !right) {
+          return;
+        }
+        const cut = clipEnd(left) + deltaSeconds;
+        const snap = snapEnabled
+          ? snapRange(cut, 0, collectSnapTargets(base, { excludeIds: new Set([left.id, right.id]), playhead: playhead.get(), markers: markerTimes() }), threshold)
+          : { value: cut, guide: null };
+        setSnapGuideTime(snap.guide);
+        setClips(rollEdit(base, left.id, right.id, snap.value - clipEnd(left), projectFps));
+        return;
+      }
+
       const clip = base.find((entry) => entry.id === drag.clipId);
       if (!clip) {
         return;
       }
+
+      if (drag.type === 'slip') {
+        // Dragging right reveals earlier media, like sliding the film strip under a window.
+        setClips(slipEdit(base, clip.id, -deltaSeconds, projectFps));
+        return;
+      }
+
+      if (drag.type === 'slide') {
+        const start = clip.startTime + deltaSeconds;
+        const snap = snapEnabled
+          ? snapRange(start, clipDuration(clip), collectSnapTargets(base, { excludeIds: new Set([clip.id]), playhead: playhead.get(), markers: markerTimes() }), threshold)
+          : { value: start, guide: null };
+        setSnapGuideTime(snap.guide);
+        setClips(slideEdit(base, clip.id, snap.value - clip.startTime, projectFps));
+        return;
+      }
+
       const edge = drag.type === 'trim-start' ? 'start' : 'end';
-      const deltaSeconds = (event.clientX - drag.startX) / zoom;
       const proposed = (edge === 'start' ? clip.startTime : clipEnd(clip)) + deltaSeconds;
       const snap = snapEnabled
-        ? snapRange(proposed, 0, collectSnapTargets(base, { excludeIds: new Set([clip.id]), playhead: currentTime }), SNAP_PIXELS / zoom)
+        ? snapRange(proposed, 0, collectSnapTargets(base, { excludeIds: new Set([clip.id]), playhead: playhead.get(), markers: markerTimes() }), threshold)
         : { value: proposed, guide: null };
       setSnapGuideTime(snap.guide);
       setClips(trimClipEdge(base, clip.id, edge, snap.value, projectFps));
   };
 
+  pointerUpHandlerRef.current = () => {
+    const gesture = gestureRef.current;
+    gestureRef.current = null;
+    if (gesture?.type === 'marquee') {
+      setMarqueeBox(null);
+      if (!gesture.moved) {
+        // A plain click on an empty lane moves the playhead there.
+        seekTo(gesture.clickTime);
+      }
+    }
+    if (gesture?.type === 'marker' && !gesture.moved) {
+      const marker = markers.find((entry) => entry.id === gesture.id);
+      if (marker) {
+        seekTo(marker.time);
+      }
+    }
+  };
+
   useEffect(() => {
     const onMove = (event: PointerEvent) => pointerMoveHandlerRef.current(event);
     const onUp = () => {
+      pointerUpHandlerRef.current();
       dragRef.current = null;
       previewDragRef.current = null;
       timelineScrubRef.current = false;
@@ -1037,7 +1186,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       ensureToast('La pista de destino esta bloqueada.');
       return;
     }
-    insertLibraryClipIntoTrack(entry.template.id, trackId, currentTime);
+    insertLibraryClipIntoTrack(entry.template.id, trackId, playhead.get());
   }
 
   function removePoolEntry(entry: MediaPoolEntry) {
@@ -1074,6 +1223,38 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     ensureToast('Orden de canales actualizado.');
   }
 
+  /** The selected clips that move together with `clipId`, when it is part of a multi-selection. */
+  function dragGroupFor(clipId: string, source: EditorClip[]) {
+    const group = source.filter((clip) => selectedClipIds.has(clip.id) && !isTrackLocked(clip.trackId));
+    return group.length > 1 && group.some((clip) => clip.id === clipId) ? group : null;
+  }
+
+  /**
+   * Moving a multi-selection: every clip shifts by the same time and the same number of tracks
+   * (each must land on a compatible, unlocked track).
+   */
+  function computeGroupMove(source: EditorClip[], group: EditorClip[], active: EditorClip, trackId: EditorTrackId, rawStart: number): ClipPlacement {
+    const ids = new Set(group.map((clip) => clip.id));
+    const snap = snapEnabled
+      ? snapRange(Math.max(0, rawStart), clipDuration(active), collectSnapTargets(source, { excludeIds: ids, playhead: playhead.get(), markers: markerTimes() }), SNAP_PIXELS / zoom)
+      : { value: Math.max(0, rawStart), guide: null };
+    const trackShift = getTrackOrder(trackId) - getTrackOrder(active.trackId);
+    const trackFor = trackShift === 0
+      ? undefined
+      : (clip: EditorClip) => {
+          const target = tracks[getTrackOrder(clip.trackId) + trackShift];
+          return target && getCompatibleTrackIds(clip.kind).includes(target.id) && !isTrackLocked(target.id) ? target.id : null;
+        };
+    const next = moveClipsBy(source, ids, snap.value - active.startTime, projectFps, trackFor);
+    const moved = next?.find((clip) => clip.id === active.id);
+    return {
+      clips: next,
+      startTime: moved?.startTime ?? snap.value,
+      guide: snap.guide,
+      reason: next ? `Mover ${group.length} clips` : 'La seleccion no cabe ahi',
+    };
+  }
+
   /** Computes the timeline after dropping `clipId` (and the rest of the selection). Null when rejected. */
   function applyDraggedClipMove(clipId: string, trackId: EditorTrackId, rawStart: number): EditorClip[] | null {
     const source = clipsRef.current;
@@ -1081,47 +1262,343 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     if (!active) {
       return null;
     }
-    const group = source.filter((clip) => selectedClipIds.has(clip.id) && !isTrackLocked(clip.trackId));
-
-    if (group.length > 1 && group.some((clip) => clip.id === clipId)) {
-      // Several clips move together by the same offset and stay on their tracks.
-      const ids = new Set(group.map((clip) => clip.id));
-      const snap = snapEnabled
-        ? snapRange(Math.max(0, rawStart), clipDuration(active), collectSnapTargets(source, { excludeIds: ids, playhead: currentTime }), SNAP_PIXELS / zoom)
-        : { value: Math.max(0, rawStart), guide: null };
-      const next = moveClipsBy(source, ids, snap.value - active.startTime, projectFps);
-      if (!next) {
-        ensureToast('No hay espacio para mover la seleccion sin tapar otros clips.');
-      }
-      return next;
-    }
-
-    const placement = computeClipPlacement(source, active, trackId, rawStart);
+    const group = dragGroupFor(clipId, source);
+    const placement = group ? computeGroupMove(source, group, active, trackId, rawStart) : computeClipPlacement(source, active, trackId, rawStart);
     if (!placement.clips) {
-      ensureToast(placement.reason);
+      ensureToast(group ? 'No hay espacio para mover la seleccion sin tapar otros clips.' : placement.reason);
       return null;
     }
     return placement.clips;
   }
 
-  function beginTrimStart(event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip) {
+  /** Snap targets besides clip edges: markers and in/out points. */
+  function markerTimes() {
+    return [...markers.map((marker) => marker.time), ...(inPoint !== null ? [inPoint] : []), ...(outPoint !== null ? [outPoint] : [])];
+  }
+
+  /** Neighbor that shares the cut at `edge` of `clip` (touching within a frame, or overlapping). */
+  function findCutPartner(clip: EditorClip, edge: 'start' | 'end') {
+    const tolerance = 1 / projectFps / 2;
+    const others = clips.filter((entry) => entry.trackId === clip.trackId && entry.id !== clip.id);
+    return edge === 'end'
+      ? others.find((entry) => entry.startTime > clip.startTime && entry.startTime <= clipEnd(clip) + tolerance) ?? null
+      : others.find((entry) => entry.startTime < clip.startTime && clipEnd(entry) >= clip.startTime - tolerance) ?? null;
+  }
+
+  function beginEdgeDrag(event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip, edge: 'start' | 'end') {
     event.stopPropagation();
     if (isTrackLocked(clip.trackId)) {
       ensureToast('La pista esta bloqueada. Desbloqueala para editarla.');
       return;
     }
+    if (timelineTool === 'roll') {
+      const partner = findCutPartner(clip, edge);
+      if (!partner) {
+        ensureToast('Rodar corte necesita un clip pegado en ese borde.');
+        return;
+      }
+      beginHistoryTransaction(clips);
+      const [leftId, rightId] = edge === 'end' ? [clip.id, partner.id] : [partner.id, clip.id];
+      dragRef.current = { type: 'roll', leftId, rightId, startX: event.clientX, baseClips: clips };
+      return;
+    }
     beginHistoryTransaction(clips);
-    dragRef.current = { type: 'trim-start', clipId: clip.id, startX: event.clientX, baseClips: clips };
+    dragRef.current = { type: edge === 'start' ? 'trim-start' : 'trim-end', clipId: clip.id, startX: event.clientX, baseClips: clips };
+  }
+
+  function beginTrimStart(event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip) {
+    beginEdgeDrag(event, clip, 'start');
   }
 
   function beginTrimEnd(event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip) {
+    beginEdgeDrag(event, clip, 'end');
+  }
+
+  function selectTool(tool: TimelineTool) {
+    setTimelineTool(tool);
+    const definition = TIMELINE_TOOLS.find((entry) => entry.id === tool);
+    if (definition && tool !== 'select') {
+      ensureToast(`${definition.label} (${definition.key}): ${definition.hint}`);
+    }
+  }
+
+  function timeFromLaneClientX(clientX: number) {
+    const content = timelineContentRef.current;
+    if (!content) {
+      return 0;
+    }
+    return Math.max(0, (clientX - content.getBoundingClientRect().left - TIMELINE_LABEL_WIDTH) / zoom);
+  }
+
+  function beginPan(event: React.PointerEvent) {
+    const scroller = timelineScrollRef.current;
+    if (!scroller) {
+      return;
+    }
+    event.preventDefault();
+    gestureRef.current = { type: 'pan', startX: event.clientX, startY: event.clientY, scrollLeft: scroller.scrollLeft, scrollTop: scroller.scrollTop };
+  }
+
+  /** Cuts `targets` at `time` (blade tool). */
+  function bladeAt(time: number, targets: EditorClip[]) {
+    const cut = snapToFrame(time, projectFps);
+    let next = clipsRef.current;
+    let pieces = 0;
+    for (const target of targets) {
+      const source = next.find((entry) => entry.id === target.id);
+      const split = source ? splitClipAt(source, cut, createClipId()) : null;
+      if (split) {
+        next = next.flatMap((entry) => (entry.id === target.id ? split : [entry]));
+        pieces += 1;
+      }
+    }
+    if (pieces === 0) {
+      ensureToast('No se puede cortar tan cerca del borde de un clip.');
+      return;
+    }
+    endHistoryTransaction();
+    pushHistorySnapshot(clipsRef.current);
+    setClips(next.sort(sortClips));
+    ensureToast(pieces > 1 ? `${pieces} clips cortados en ${formatTime(cut)}.` : `Clip cortado en ${formatTime(cut)}.`);
+  }
+
+  function handleToolPointerDown(event: React.PointerEvent<HTMLDivElement>, clip: EditorClip) {
+    if (timelineTool === 'hand') {
+      beginPan(event);
+      return;
+    }
     event.stopPropagation();
     if (isTrackLocked(clip.trackId)) {
       ensureToast('La pista esta bloqueada. Desbloqueala para editarla.');
       return;
     }
+    if (timelineTool === 'blade') {
+      const raw = timeFromLaneClientX(event.clientX);
+      const snap = snapEnabled
+        ? snapRange(raw, 0, [playhead.get(), ...markerTimes()], SNAP_PIXELS / zoom)
+        : { value: raw, guide: null };
+      const targets = event.shiftKey
+        ? clips.filter((entry) => !isTrackLocked(entry.trackId) && entry.startTime < snap.value && clipEnd(entry) > snap.value)
+        : [clip];
+      bladeAt(snap.value, targets);
+      return;
+    }
+    if (timelineTool === 'slip' || timelineTool === 'slide') {
+      if (timelineTool === 'slip' && !isMediaClip(clip)) {
+        ensureToast('Deslizar contenido solo funciona con video o audio.');
+        return;
+      }
+      setSelectedClipId(clip.id);
+      setSelectedClipIds(new Set([clip.id]));
+      beginHistoryTransaction(clips);
+      dragRef.current = { type: timelineTool, clipId: clip.id, startX: event.clientX, baseClips: clips };
+    }
+  }
+
+  function handleLanePointerDown(event: React.PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) {
+      return;
+    }
+    if (timelineTool === 'hand') {
+      beginPan(event);
+      return;
+    }
+    const time = timeFromLaneClientX(event.clientX);
+    if (timelineTool !== 'select') {
+      seekTo(time);
+      return;
+    }
+    const content = timelineContentRef.current;
+    if (!content) {
+      seekTo(time);
+      return;
+    }
+    const rect = content.getBoundingClientRect();
+    const additive = event.shiftKey || event.metaKey || event.ctrlKey;
+    gestureRef.current = {
+      type: 'marquee',
+      startX: event.clientX - rect.left,
+      startY: event.clientY - rect.top,
+      x: event.clientX - rect.left,
+      y: event.clientY - rect.top,
+      additive,
+      base: additive ? new Set(selectedClipIds) : new Set(),
+      moved: false,
+      clickTime: time,
+    };
+  }
+
+  function handleGestureMove(gesture: PointerGesture, event: PointerEvent) {
+    if (gesture.type === 'pan') {
+      const scroller = timelineScrollRef.current;
+      if (scroller) {
+        scroller.scrollLeft = gesture.scrollLeft - (event.clientX - gesture.startX);
+        scroller.scrollTop = gesture.scrollTop - (event.clientY - gesture.startY);
+      }
+      return;
+    }
+
+    if (gesture.type === 'marker') {
+      const deltaSeconds = (event.clientX - gesture.startX) / zoom;
+      if (!gesture.moved && Math.abs(event.clientX - gesture.startX) < 3) {
+        return;
+      }
+      gesture.moved = true;
+      const raw = Math.max(0, gesture.baseTime + deltaSeconds);
+      const snap = snapEnabled
+        ? snapRange(raw, 0, collectSnapTargets(clips, { playhead: playhead.get() }), SNAP_PIXELS / zoom)
+        : { value: raw, guide: null };
+      setSnapGuideTime(snap.guide);
+      setMarkers((current) => updateMarker(current, gesture.id, { time: snap.value }, projectFps));
+      return;
+    }
+
+    const content = timelineContentRef.current;
+    if (!content) {
+      return;
+    }
+    const rect = content.getBoundingClientRect();
+    gesture.x = event.clientX - rect.left;
+    gesture.y = event.clientY - rect.top;
+    if (!gesture.moved && Math.hypot(gesture.x - gesture.startX, gesture.y - gesture.startY) < 4) {
+      return;
+    }
+    gesture.moved = true;
+    const left = Math.min(gesture.startX, gesture.x);
+    const top = Math.min(gesture.startY, gesture.y);
+    const width = Math.abs(gesture.x - gesture.startX);
+    const height = Math.abs(gesture.y - gesture.startY);
+    setMarqueeBox({ left, top, width, height });
+
+    // Clips on the lanes the box crosses whose time range intersects it.
+    const startTime = Math.max(0, (left - TIMELINE_LABEL_WIDTH) / zoom);
+    const endTime = Math.max(0, (left + width - TIMELINE_LABEL_WIDTH) / zoom);
+    const boxTop = rect.top + top;
+    const boxBottom = boxTop + height;
+    const laneIds = tracks
+      .filter((track) => {
+        const lane = laneRefs.current[track.id]?.getBoundingClientRect();
+        return lane && lane.bottom > boxTop && lane.top < boxBottom;
+      })
+      .map((track) => track.id);
+    const hit = clips.filter((clip) => laneIds.includes(clip.trackId) && clip.startTime < endTime && clipEnd(clip) > startTime).map((clip) => clip.id);
+    const next = new Set([...gesture.base, ...hit]);
+    setSelectedClipIds(next);
+    setSelectedClipId(hit[0] ?? [...next][0] ?? null);
+  }
+
+  // ----- Markers -----
+
+  function addMarkerAtPlayhead() {
+    const result = addMarker(markers, playhead.get(), projectFps, `marker-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`);
+    if (!result.created) {
+      ensureToast(`Ya hay un marcador en ${formatTime(result.marker.time)}. Doble clic para editarlo.`);
+      return;
+    }
+    endHistoryTransaction();
+    pushHistorySnapshot(clips);
+    setMarkers(result.markers);
+    ensureToast(`${result.marker.label} en ${formatTime(result.marker.time)}.`);
+  }
+
+  function changeMarker(id: string, patch: { label?: string; color?: MarkerColor }) {
+    endHistoryTransaction();
+    pushHistorySnapshot(clips);
+    setMarkers((current) => updateMarker(current, id, patch, projectFps));
+  }
+
+  function deleteMarker(id: string) {
+    endHistoryTransaction();
+    pushHistorySnapshot(clips);
+    setMarkers((current) => removeMarker(current, id));
+    setMarkerPopover(null);
+  }
+
+  function jumpToMarker(direction: 1 | -1) {
+    const target = adjacentMarkerTime(markers, playhead.get(), direction, projectFps);
+    if (target === null) {
+      ensureToast(markers.length === 0 ? 'No hay marcadores. Pulsa M para agregar uno.' : 'No hay mas marcadores en esa direccion.');
+      return;
+    }
+    seekTo(target);
+  }
+
+  function beginMarkerDrag(event: React.PointerEvent<HTMLButtonElement>, marker: TimelineMarker) {
+    event.stopPropagation();
+    if (event.button !== 0) {
+      return;
+    }
     beginHistoryTransaction(clips);
-    dragRef.current = { type: 'trim-end', clipId: clip.id, startX: event.clientX, baseClips: clips };
+    gestureRef.current = { type: 'marker', id: marker.id, startX: event.clientX, baseTime: marker.time, moved: false };
+  }
+
+  // ----- In/out range -----
+
+  function setRangePoint(which: 'in' | 'out', time: number | null) {
+    const value = time === null ? null : snapToFrame(Math.max(0, time), projectFps);
+    if (which === 'in') {
+      setInPoint(value);
+      if (value !== null && outPoint !== null && outPoint <= value) {
+        setOutPoint(null);
+      }
+    } else {
+      setOutPoint(value);
+      if (value !== null && inPoint !== null && inPoint >= value) {
+        setInPoint(null);
+      }
+    }
+    if (value === null) {
+      ensureToast(which === 'in' ? 'Entrada quitada.' : 'Salida quitada.');
+    } else {
+      ensureToast(`${which === 'in' ? 'Entrada' : 'Salida'} en ${formatTime(value)}.`);
+    }
+  }
+
+  function clearRange() {
+    setInPoint(null);
+    setOutPoint(null);
+    setExportRangeOnly(false);
+    ensureToast('Rango de entrada y salida quitado.');
+  }
+
+  /** Lift (leave a gap) or extract (close it) the in/out range on unlocked tracks. */
+  function removeRange(ripple: boolean) {
+    if (inPoint === null && outPoint === null) {
+      ensureToast('Marca primero una entrada (I) y una salida (O).');
+      return;
+    }
+    const range = resolveRange(inPoint, outPoint, totalDuration, projectFps);
+    if (!range) {
+      ensureToast('El rango esta vacio.');
+      return;
+    }
+    const trackIds = new Set(tracks.filter((track) => !isTrackLocked(track.id)).map((track) => track.id));
+    const next = ripple ? extractRange(clips, range, trackIds, createClipId, projectFps) : liftRange(clips, range, trackIds, createClipId);
+    if (!next) {
+      ensureToast('El rango corta una transicion por la mitad. Ajusta la entrada o la salida.');
+      return;
+    }
+    endHistoryTransaction();
+    pushHistorySnapshot(clips);
+    setClips(next);
+    if (ripple) {
+      setOutPoint(null);
+    }
+    ensureToast(ripple ? `Rango extraido (${formatTime(range.end - range.start)}).` : 'Rango levantado: queda un hueco.');
+  }
+
+  function slipSelected(frames: number) {
+    if (!selectedClip || isTrackLocked(selectedClip.trackId)) {
+      return;
+    }
+    const next = slipEdit(clips, selectedClip.id, frames / projectFps, projectFps);
+    if (next === clips) {
+      ensureToast('No hay mas material de la fuente en esa direccion.');
+      return;
+    }
+    endHistoryTransaction();
+    pushHistorySnapshot(clips);
+    setClips(next);
   }
 
   function handleTimelineDragStart(event: DragStartEvent) {
@@ -1187,7 +1664,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
       const duration = clipDuration(clip);
       const rawStart = getDragStartTimeFromEvent(event, clip, overTrackId);
-      const placement = computeClipPlacement(clips, clip, overTrackId, rawStart);
+      const group = dragGroupFor(clip.id, clips);
+      const placement = group ? computeGroupMove(clips, group, clip, overTrackId, rawStart) : computeClipPlacement(clips, clip, overTrackId, rawStart);
       setSnapGuideTime(placement.guide);
       setDropIndicator({
         trackId: overTrackId,
@@ -1294,7 +1772,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     return { width: previewSize.width, height: previewSize.height, baseWidth: previewSize.width };
   }
 
-  function getPreviewLayers(time = currentTime) {
+  function getPreviewLayers(time = playhead.get()) {
     return resolveVisualLayers(clips, time, getTrackOrder);
   }
 
@@ -1321,7 +1799,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
   /** Sets transform values; animated properties get a keyframe at the playhead instead. */
   function applyAnimatedPatch(clip: EditorClip, patch: Partial<Record<KeyframeProperty, number>>) {
-    const localTime = clamp(currentTime - clip.startTime, 0, clipDuration(clip));
+    const localTime = clamp(playhead.get() - clip.startTime, 0, clipDuration(clip));
     let next: EditorClip = { ...clip };
     (Object.keys(patch) as KeyframeProperty[]).forEach((property) => {
       const value = patch[property];
@@ -1381,7 +1859,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
     const duration = clipDuration(clip);
     const snap = snapEnabled
-      ? snapRange(wanted, duration, collectSnapTargets(source, { excludeIds: new Set([clip.id]), playhead: currentTime }), SNAP_PIXELS / zoom)
+      ? snapRange(wanted, duration, collectSnapTargets(source, { excludeIds: new Set([clip.id]), playhead: playhead.get(), markers: markerTimes() }), SNAP_PIXELS / zoom)
       : { value: wanted, guide: null };
     const onTimeline = source.some((entry) => entry.id === clip.id);
     let result: PlaceResult;
@@ -1529,6 +2007,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   }
 
   function syncMediaPlayback() {
+    const time = playhead.get();
+    // J (backwards) cannot play media elements in reverse: frames are seeked and audio muted.
+    const backwards = isPlaying && playbackRate < 0;
     const hasSoloTracks = soloTrackIds.size > 0;
     // Video clips still on screen as the outgoing side of a dissolve.
     const tailTimes = new Map(
@@ -1543,10 +2024,10 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         return;
       }
 
-      const active = isClipActive(clip, currentTime);
+      const active = isClipActive(clip, time);
       const tailTime = tailTimes.get(clip.id);
-      const trackAudible = !mutedTrackIds.has(clip.trackId) && (!hasSoloTracks || soloTrackIds.has(clip.trackId));
-      node.gain.gain.value = trackAudible ? clipAudioGain(clip, currentTime, clips) * getTrackVolume(clip.trackId) : 0;
+      const trackAudible = !backwards && !mutedTrackIds.has(clip.trackId) && (!hasSoloTracks || soloTrackIds.has(clip.trackId));
+      node.gain.gain.value = trackAudible ? clipAudioGain(clip, time, clips) * getTrackVolume(clip.trackId) : 0;
       node.panner.pan.value = getTrackPan(clip.trackId);
 
       if (!active && tailTime === undefined) {
@@ -1556,17 +2037,17 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         return;
       }
 
-      const speed = clipSpeed(clip);
+      const speed = clipSpeed(clip) * (isPlaying ? Math.abs(playbackRate) : 1);
       if (node.element.playbackRate !== speed) {
         node.element.playbackRate = speed;
       }
-      const targetTime = tailTime ?? mediaTimeAt(clip, currentTime - clip.startTime);
-      const seekThreshold = clip.reversed ? 0.04 : 0.18 * speed;
+      const targetTime = tailTime ?? mediaTimeAt(clip, time - clip.startTime);
+      const seekThreshold = clip.reversed || backwards ? 0.04 : 0.18 * speed;
       if (Math.abs(node.element.currentTime - targetTime) > seekThreshold) {
         node.element.currentTime = targetTime;
       }
 
-      if (clip.reversed) {
+      if (clip.reversed || backwards) {
         if (!node.element.paused) {
           node.element.pause();
         }
@@ -1637,7 +2118,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       ctx.restore();
     }
 
-    if (!isExporting && selectedClip && isVisualClip(selectedClip) && isClipActive(selectedClip, currentTime)) {
+    if (!isExporting && selectedClip && isVisualClip(selectedClip) && isClipActive(selectedClip, playhead.get())) {
       const bounds = getVisualClipBounds(selectedClip);
       if (bounds) {
         ctx.save();
@@ -1956,7 +2437,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       name: cleanText.split('\n')[0].slice(0, 24) || 'Texto',
       kind: 'text',
       trackId,
-      startTime: currentTime,
+      startTime: playhead.get(),
       trimStart: 0,
       trimEnd: 4,
       duration: 4,
@@ -2157,7 +2638,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       name: `Sub: ${cleanText.slice(0, 18)}`,
       kind: 'text',
       trackId,
-      startTime: currentTime,
+      startTime: playhead.get(),
       trimStart: 0,
       trimEnd: 3.5,
       duration: 3.5,
@@ -2313,7 +2794,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       return;
     }
 
-    const pieces = splitClipAt(source, snapToFrame(currentTime, projectFps), createClipId());
+    const pieces = splitClipAt(source, snapToFrame(playhead.get(), projectFps), createClipId());
     if (!pieces) {
       ensureToast('Mueve el cabezal dentro del clip para poder cortarlo.');
       return;
@@ -2376,7 +2857,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
   function jumpToEditPoint(direction: 1 | -1) {
     const points = editPoints();
-    const here = snapToFrame(currentTime, projectFps);
+    const here = snapToFrame(playhead.get(), projectFps);
     const target = direction > 0 ? points.find((point) => point > here + 1e-6) : [...points].reverse().find((point) => point < here - 1e-6);
     if (target !== undefined) {
       seekTo(target);
@@ -2384,7 +2865,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   }
 
   function stepFrames(frames: number) {
-    seekTo(Math.max(0, (frameOf(currentTime, projectFps) + frames) / projectFps));
+    seekTo(Math.max(0, (frameOf(playhead.get(), projectFps) + frames) / projectFps));
   }
 
   function duplicateClip(clipId: string) {
@@ -2454,7 +2935,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       return;
     }
 
-    const clone = { ...cloneClipForInsertion(source, Math.max(0, currentTime)), trackId };
+    const clone = { ...cloneClipForInsertion(source, Math.max(0, playhead.get())), trackId };
     setClips((current) => {
       endHistoryTransaction();
       pushHistorySnapshot(current);
@@ -2505,10 +2986,10 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       return;
     }
 
-    const playheadX = currentTime * zoom;
+    const playheadX = playhead.get() * zoom;
     const viewportCenter = scroller.scrollLeft + (scroller.clientWidth - TIMELINE_LABEL_WIDTH) / 2;
     const playheadOffsetFromCenter = playheadX - viewportCenter;
-    const nextPlayheadX = currentTime * nextZoom;
+    const nextPlayheadX = playhead.get() * nextZoom;
 
     setZoom(nextZoom);
 
@@ -2727,6 +3208,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       duration: totalDuration,
       format: projectFormat,
       fps: projectFps,
+      markers,
+      inPoint,
+      outPoint,
       tracks,
       trackVolumes,
       trackPans,
@@ -2825,7 +3309,11 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     exportStartedAtRef.current = performance.now();
     setExportResult(null);
 
+    const range = exportRangeOnly ? resolveRange(inPoint, outPoint, totalDuration, projectFps) : null;
     if (!supportsWebCodecsExport()) {
+      if (range) {
+        ensureToast('Este navegador exporta la timeline completa: el rango I/O necesita WebCodecs.');
+      }
       exportTimelineRealtime();
       return;
     }
@@ -2847,8 +3335,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     const hasSolo = soloTrackIds.size > 0;
     try {
       const result = await runWebCodecsExport({
-        clips,
-        duration: totalDuration,
+        clips: range ? clipsInRange(clips, range, createClipId) : clips,
+        duration: range ? range.end - range.start : totalDuration,
         format: projectFormat,
         baseWidth: previewSize.width,
         resolution: exportSettings.resolution,
@@ -2969,6 +3457,15 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         progress={exportProgress}
         stage={exportStage}
         result={exportResult}
+        range={(() => {
+          if (inPoint === null && outPoint === null) {
+            return null;
+          }
+          const range = resolveRange(inPoint, outPoint, totalDuration, projectFps);
+          return range ? { label: `${formatTime(range.start)} - ${formatTime(range.end)}`, duration: range.end - range.start } : null;
+        })()}
+        rangeOnly={exportRangeOnly}
+        onRangeOnlyChange={setExportRangeOnly}
       />
 
       <section className="flex h-full min-h-0 flex-col overflow-hidden bg-[#0b0c0f]">
@@ -3249,7 +3746,12 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                     <button type="button" title="Fotograma anterior (←)" aria-label="Fotograma anterior" className="ui-btn ui-btn-ghost ui-icon-btn" onClick={() => stepFrames(-1)}><ToolbarIcon name="rewind-small" /></button>
                     <button type="button" title={isPlaying ? 'Pausar (Espacio)' : 'Reproducir (Espacio)'} aria-label={isPlaying ? 'Pausar' : 'Reproducir'} className="ui-btn ui-icon-btn ui-btn-primary mx-0.5" onClick={togglePlayback}><ToolbarIcon name={isPlaying ? 'pause' : 'play'} /></button>
                     <button type="button" title="Fotograma siguiente (→)" aria-label="Fotograma siguiente" className="ui-btn ui-btn-ghost ui-icon-btn" onClick={() => stepFrames(1)}><ToolbarIcon name="forward-small" /></button>
-                    <span className="ml-2 font-mono text-xs tabular-nums text-zinc-300">{formatTime(currentTime)}<span className="text-zinc-600"> / {formatTime(totalDuration)}</span></span>
+                    <span className="ml-2 font-mono text-xs tabular-nums text-zinc-300" data-testid="transport-timecode"><PlayheadTimecode playhead={playhead} format={formatTime} /><span className="text-zinc-600"> / {formatTime(totalDuration)}</span></span>
+                    {isPlaying && playbackRate !== 1 ? (
+                      <span className="ui-badge ml-2 bg-sky-400/15 font-mono text-sky-100" title="J/K/L: atras, pausa, adelante. Pulsa J o L de nuevo para ir mas rapido." data-testid="shuttle-rate">
+                        {playbackRate < 0 ? '◀ ' : ''}{Math.abs(playbackRate)}x{playbackRate > 0 ? ' ▶' : ''}
+                      </span>
+                    ) : null}
                   </div>
 
                   <div className="ml-auto flex items-center gap-2">
@@ -3371,6 +3873,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                           onDelete={() => deleteClip(selectedClip.id)}
                           onNudge={(frames) => nudgeClips(frames, selectedClip.id)}
                           onTrimEdge={(edge, time) => trimSelectedEdge(selectedClip.id, edge, time)}
+                          onSlip={slipSelected}
                           onTransition={(side, value) => applyClipTransition(selectedClip, side, value)}
                           onToggleReverse={() => toggleClipReverse(selectedClip)}
                           fps={projectFps}
@@ -3433,9 +3936,22 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
             />
             {selectedClipIds.size > 1 ? <span className="ui-badge shrink-0 bg-emerald-400/10 text-emerald-200">{selectedClipIds.size} seleccionados</span> : null}
             <div className="ui-divider" />
-            <div className="ui-segmented shrink-0">
-              <button type="button" title="Seleccionar (V)" aria-label="Herramienta seleccionar" className="ui-segment" data-active={timelineTool === 'select'} onClick={() => setTimelineTool('select')}><ToolbarIcon name="select" /></button>
-              <button type="button" title="Mover vista" aria-label="Herramienta mano" className="ui-segment" data-active={timelineTool === 'hand'} onClick={() => setTimelineTool('hand')}><ToolbarIcon name="hand" /></button>
+            <div className="ui-segmented shrink-0" role="radiogroup" aria-label="Herramienta de la timeline">
+              {TIMELINE_TOOLS.map((tool) => (
+                <button
+                  key={tool.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={timelineTool === tool.id}
+                  title={`${tool.label} (${tool.key}): ${tool.hint}`}
+                  aria-label={`Herramienta ${tool.label.toLowerCase()}`}
+                  className="ui-segment px-1.5"
+                  data-active={timelineTool === tool.id}
+                  onClick={() => selectTool(tool.id)}
+                >
+                  {tool.id === 'select' || tool.id === 'hand' ? <ToolbarIcon name={tool.id} /> : tool.id === 'blade' ? <ToolbarIcon name="cut" /> : <span className="font-mono text-[10px] font-semibold">{tool.key}</span>}
+                </button>
+              ))}
             </div>
             <div className="flex shrink-0 items-center gap-0.5">
               <button type="button" title="Cortar en playhead (S)" aria-label="Cortar" className="ui-btn ui-btn-ghost ui-btn-sm ui-icon-btn" onClick={() => selectedClip && splitClip(selectedClip.id)} disabled={!selectedClip}><ToolbarIcon name="cut" /></button>
@@ -3453,6 +3969,19 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
             </div>
             <button type="button" title={snapEnabled ? 'Iman activado (N)' : 'Iman desactivado (N)'} aria-label="Alternar iman" aria-pressed={snapEnabled} className="ui-btn ui-btn-ghost ui-btn-sm ui-icon-btn" data-active={snapEnabled} onClick={toggleSnap}><ToolbarIcon name="snap" /></button>
             <button type="button" title="Borrar y cerrar hueco (Shift + Supr)" aria-label="Borrar y cerrar hueco" className="ui-btn ui-btn-ghost ui-btn-sm px-2 text-[11px]" onClick={() => deleteSelectedClips(true)} disabled={!selectedClip}>Ripple ⌫</button>
+            <div className="ui-divider" />
+            <div className="flex shrink-0 items-center gap-0.5" role="group" aria-label="Entrada, salida y marcadores">
+              <button type="button" title="Marcar entrada en el playhead (I). Alt + I la quita." aria-label="Marcar entrada" className="ui-btn ui-btn-ghost ui-btn-sm px-1.5 font-mono text-[11px]" data-active={inPoint !== null} onClick={() => setRangePoint('in', playhead.get())}>I</button>
+              <button type="button" title="Marcar salida en el playhead (O). Alt + O la quita." aria-label="Marcar salida" className="ui-btn ui-btn-ghost ui-btn-sm px-1.5 font-mono text-[11px]" data-active={outPoint !== null} onClick={() => setRangePoint('out', playhead.get())}>O</button>
+              {inPoint !== null || outPoint !== null ? (
+                <>
+                  <button type="button" title="Levantar el rango: borra lo que hay entre I y O y deja el hueco (;)" aria-label="Levantar rango" className="ui-btn ui-btn-ghost ui-btn-sm px-1.5 text-[11px]" onClick={() => removeRange(false)}>Levantar</button>
+                  <button type="button" title="Extraer el rango: borra lo que hay entre I y O y cierra el hueco (')" aria-label="Extraer rango" className="ui-btn ui-btn-ghost ui-btn-sm px-1.5 text-[11px]" onClick={() => removeRange(true)}>Extraer</button>
+                  <button type="button" title="Quitar entrada y salida (Alt + X)" aria-label="Quitar rango" className="ui-btn ui-btn-ghost ui-btn-sm px-1.5 text-[11px]" onClick={clearRange}>×</button>
+                </>
+              ) : null}
+              <button type="button" title="Agregar marcador en el playhead (M). Shift + ↑/↓ salta entre marcadores." aria-label="Agregar marcador" className="ui-btn ui-btn-ghost ui-btn-sm px-1.5 text-[11px]" onClick={addMarkerAtPlayhead}>◆ M</button>
+            </div>
             <label className="flex shrink-0 items-center gap-1.5 text-[11px] text-zinc-500" htmlFor="editor-fps" title="Fotogramas por segundo del proyecto: los clips se alinean a estos fotogramas">
               <select id="editor-fps" className="ui-select h-7 px-1.5 text-[11px]" value={projectFps} onChange={(event) => setProjectFps(normalizeFps(Number(event.target.value)))}>
                 {PROJECT_FPS_OPTIONS.map((fps) => (
@@ -3476,79 +4005,59 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
           </div> : <div className="flex h-11 items-center justify-between border-b border-white/[0.07] px-3"><h3 className="text-[13px] font-semibold text-white">Timeline</h3><button type="button" className="ui-btn ui-btn-sm" onClick={() => setTimelineCollapsed(false)}>Expandir</button></div>}
 
           <div ref={timelineScrollRef} className="ui-scroll h-[calc(100%-2.75rem)] select-none overflow-auto px-3 pb-2">
-            <div className={['relative', timelineCollapsed ? 'min-h-[48px]' : 'min-h-[420px]'].join(' ')} style={{ width: timelineWidth }}>
-              <div
-                ref={timelineRulerRef}
-                className="sticky top-0 z-20 mb-3 flex h-10 cursor-pointer items-end gap-0 border-b border-white/[0.07] bg-[#0e1013] text-xs text-slate-500"
+            <div ref={timelineContentRef} className={['relative', timelineCollapsed ? 'min-h-[48px]' : 'min-h-[420px]'].join(' ')} style={{ width: timelineWidth }}>
+              <TimelineRuler
+                rulerRef={timelineRulerRef}
+                contentWidth={timelineContentWidth}
+                zoom={zoom}
+                totalDuration={totalDuration}
+                minorStep={rulerMinorStep}
+                majorStep={rulerMajorStep}
+                playhead={playhead}
+                isScrubbing={isTimelineScrubbing}
+                hoverTime={timelineHoverTime}
+                formatTime={formatTime}
+                formatTick={(time) => formatTimelineTime(time, totalDuration)}
+                markers={markers}
+                inPoint={inPoint}
+                outPoint={outPoint}
                 onPointerDown={(event) => {
                   timelineScrubRef.current = true;
                   setIsTimelineScrubbing(true);
                   seekFromRulerClientX(event.clientX);
                 }}
-                onPointerMove={(event) => {
-                  setTimelineHoverTime(getTimeFromRulerClientX(event.clientX));
+                onPointerMove={(event) => setTimelineHoverTime(getTimeFromRulerClientX(event.clientX))}
+                onPointerLeave={() => setTimelineHoverTime(null)}
+                onPlayheadPointerDown={(event) => {
+                  event.stopPropagation();
+                  timelineScrubRef.current = true;
+                  setIsTimelineScrubbing(true);
+                  seekFromRulerClientX(event.clientX);
                 }}
-                onPointerLeave={() => {
-                  setTimelineHoverTime(null);
+                onMarkerPointerDown={beginMarkerDrag}
+                onMarkerEdit={(marker, anchor) => {
+                  const top = anchor.bottom + 230 > window.innerHeight ? Math.max(8, anchor.top - 230) : anchor.bottom + 4;
+                  setMarkerPopover({ id: marker.id, left: Math.min(Math.max(8, anchor.left - 20), window.innerWidth - 250), top });
                 }}
-              >
-                <div className="sticky left-0 z-10 h-full shrink-0 border-r border-white/[0.07] bg-[#0e1013]" style={{ width: TIMELINE_LABEL_WIDTH }} />
-                <div className="relative h-full" style={{ width: timelineContentWidth }}>
-                  {rulerMinorStep < 1
-                    ? Array.from({ length: Math.floor((Math.ceil(totalDuration) + 8) / rulerMinorStep) }, (_, index) => {
-                        const time = index * rulerMinorStep;
-                        if (Math.abs(time - Math.round(time)) < 0.001) {
-                          return null;
-                        }
+              />
 
-                        return (
-                          <div
-                            key={`minor-${time.toFixed(2)}`}
-                            className="pointer-events-none absolute bottom-0 top-4 w-px bg-white/6"
-                            style={{ left: time * zoom }}
-                          />
-                        );
-                      })
-                    : null}
-                  {Array.from({ length: Math.ceil((totalDuration + rulerMajorStep * 4) / rulerMajorStep) + 1 }, (_, index) => index * rulerMajorStep).map((time) => (
-                    <div key={time} className="absolute inset-y-0 border-l border-white/[0.07] pl-2 pt-4" style={{ left: time * zoom, width: rulerMajorStep * zoom }}>
-                      {formatTimelineTime(time, totalDuration)}
-                      <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-white/5" />
-                    </div>
-                  ))}
-                </div>
+              <PlayheadLine playhead={playhead} zoom={zoom} />
+              {inPoint !== null || outPoint !== null ? (
                 <div
-                  className="absolute inset-y-0 z-30 w-px bg-rose-400"
-                  style={{ left: TIMELINE_LABEL_WIDTH + currentTime * zoom }}
-                >
-                  <button
-                    type="button"
-                    aria-label="Mover playhead"
-                    className="absolute left-1/2 top-0 h-full w-4 -translate-x-1/2 cursor-ew-resize bg-transparent"
-                    onPointerDown={(event) => {
-                      event.stopPropagation();
-                      timelineScrubRef.current = true;
-                      setIsTimelineScrubbing(true);
-                      seekFromRulerClientX(event.clientX);
-                    }}
-                  />
-                  <span className={[ 'absolute -left-10 -top-7 rounded-lg border px-2 py-1 text-[10px] font-medium shadow-lg backdrop-blur', isTimelineScrubbing ? 'border-rose-300/40 bg-rose-400/20 text-rose-50' : 'border-white/10 bg-slate-950/90 text-slate-200' ].join(' ')}>
-                    {formatTime(currentTime)}
-                  </span>
-                </div>
-                {timelineHoverTime !== null ? (
-                  <div
-                    className="pointer-events-none absolute inset-y-0 z-20 w-px bg-sky-300/55"
-                    style={{ left: TIMELINE_LABEL_WIDTH + timelineHoverTime * zoom }}
-                  >
-                    <span className="absolute -left-10 -top-7 rounded-lg border border-sky-300/30 bg-sky-400/15 px-2 py-1 text-[10px] font-medium text-sky-50 shadow-lg backdrop-blur">
-                      {formatTime(timelineHoverTime)}
-                    </span>
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="absolute top-0 z-10 h-full w-px bg-rose-400/70" style={{ left: TIMELINE_LABEL_WIDTH + currentTime * zoom }} />
+                  className="pointer-events-none absolute bottom-0 top-10 z-0 border-x border-sky-300/40 bg-sky-400/[0.04]"
+                  style={{ left: TIMELINE_LABEL_WIDTH + (inPoint ?? 0) * zoom, width: Math.max(0, (outPoint ?? Math.max(totalDuration, inPoint ?? 0)) - (inPoint ?? 0)) * zoom }}
+                />
+              ) : null}
+              {markers.map((marker) => (
+                <div key={`guide-${marker.id}`} className="pointer-events-none absolute bottom-0 top-10 z-0 w-px bg-white/10" style={{ left: TIMELINE_LABEL_WIDTH + marker.time * zoom }} />
+              ))}
+              {marqueeBox ? (
+                <div
+                  className="pointer-events-none absolute z-40 rounded-sm border border-sky-300/80 bg-sky-400/10"
+                  style={marqueeBox}
+                  data-testid="marquee"
+                />
+              ) : null}
               {snapGuideTime !== null ? (
                 <div className="pointer-events-none absolute top-0 z-20 h-full w-px bg-emerald-300 shadow-[0_0_18px_rgba(110,231,183,0.95)]" style={{ left: TIMELINE_LABEL_WIDTH + snapGuideTime * zoom }}>
                   <span className="absolute -left-6 top-2 rounded-full border border-emerald-300/40 bg-emerald-400/20 px-2 py-1 text-[10px] font-medium text-emerald-50 shadow-lg">
@@ -3622,6 +4131,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                             applyClipTransition(incoming, 'transitionIn', undefined);
                           }
                         }}
+                        tool={timelineTool}
+                        onToolPointerDown={handleToolPointerDown}
+                        onLanePointerDown={handleLanePointerDown}
                       />
                     );
                   })}
@@ -3668,6 +4180,20 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
           <div className="mt-3 flex gap-2"><button type="button" className="ui-btn ui-btn-sm ui-btn-primary" onClick={() => { setRecoveryPromptVisible(false); if (latestDraft) void loadProject(latestDraft.id); }}>Recuperar</button><button type="button" className="ui-btn ui-btn-sm ui-btn-ghost" onClick={() => setRecoveryPromptVisible(false)}>Ahora no</button></div>
         </div>
       ) : null}
+      {markerPopover ? (() => {
+        const marker = markers.find((entry) => entry.id === markerPopover.id);
+        return marker ? (
+          <MarkerPopover
+            marker={marker}
+            left={markerPopover.left}
+            top={markerPopover.top}
+            formatTime={formatTime}
+            onChange={(patch) => changeMarker(marker.id, patch)}
+            onDelete={() => deleteMarker(marker.id)}
+            onClose={() => setMarkerPopover(null)}
+          />
+        ) : null;
+      })() : null}
       {toast ? (
         <div className="fixed bottom-5 right-5 z-50 rounded-lg border border-emerald-300/20 bg-emerald-400/14 px-4 py-3 text-sm text-emerald-50 shadow-xl backdrop-blur" role="status" aria-live="polite">
           {toast}

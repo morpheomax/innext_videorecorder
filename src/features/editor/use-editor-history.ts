@@ -1,18 +1,22 @@
 import { useRef, type Dispatch, type SetStateAction } from 'react';
+import type { TimelineMarker } from './model/markers';
 import type { EditorClip, EditorTrackDefinition } from './types';
 
-/** One undo step: the clips and the track layout. */
+/** One undo step: the clips, the track layout and the markers. */
 export interface HistorySnapshot {
   clips: EditorClip[];
   tracks: EditorTrackDefinition[];
+  markers: TimelineMarker[];
 }
 
 interface UseEditorHistoryOptions {
   setClips: Dispatch<SetStateAction<EditorClip[]>>;
   setTracks: Dispatch<SetStateAction<EditorTrackDefinition[]>>;
+  setMarkers: Dispatch<SetStateAction<TimelineMarker[]>>;
   /** Latest committed clips (used to detect empty steps and reachable resources). */
   getCurrentClips: () => EditorClip[];
   getCurrentTracks: () => EditorTrackDefinition[];
+  getCurrentMarkers: () => TimelineMarker[];
   /** Clips left the timeline: release playback nodes only (the clip may come back via undo/redo). */
   onClipsDetached: (clips: EditorClip[]) => void;
   /** No snapshot can restore this object URL anymore: it is safe to revoke. */
@@ -44,11 +48,20 @@ function sameTracks(a: EditorTrackDefinition[], b: EditorTrackDefinition[]) {
   return a.length === b.length && a.every((track, index) => track.id === b[index].id && track.label === b[index].label && track.kind === b[index].kind);
 }
 
+function sameMarkers(a: TimelineMarker[], b: TimelineMarker[]) {
+  return a.length === b.length && a.every((marker, index) => {
+    const other = b[index];
+    return marker.id === other.id && marker.time === other.time && marker.label === other.label && marker.color === other.color;
+  });
+}
+
 export function useEditorHistory({
   setClips,
   setTracks,
+  setMarkers,
   getCurrentClips,
   getCurrentTracks,
+  getCurrentMarkers,
   onClipsDetached,
   onUrlReleased,
   onSelectionRestore,
@@ -113,7 +126,7 @@ export function useEditorHistory({
     historyTransactionRef.current = false;
     // A click or slider touch that changed nothing must not leave an empty undo step.
     const last = undoHistoryRef.current[undoHistoryRef.current.length - 1];
-    if (last && sameClipState(last.clips, latestClips ?? getCurrentClips()) && sameTracks(last.tracks, getCurrentTracks())) {
+    if (last && sameClipState(last.clips, latestClips ?? getCurrentClips()) && sameTracks(last.tracks, getCurrentTracks()) && sameMarkers(last.markers, getCurrentMarkers())) {
       undoHistoryRef.current.pop();
     }
   }
@@ -123,7 +136,7 @@ export function useEditorHistory({
       return;
     }
 
-    undoHistoryRef.current.push({ clips: cloneClipState(source), tracks: [...getCurrentTracks()] });
+    undoHistoryRef.current.push({ clips: cloneClipState(source), tracks: [...getCurrentTracks()], markers: [...getCurrentMarkers()] });
     const droppedRedo = redoHistoryRef.current;
     redoHistoryRef.current = [];
     const droppedUndo = undoHistoryRef.current.length > limit ? [undoHistoryRef.current.shift()!] : [];
@@ -132,11 +145,12 @@ export function useEditorHistory({
 
   function restore(target: HistorySnapshot, pushTo: HistorySnapshot[]) {
     const current = getCurrentClips();
-    pushTo.push({ clips: cloneClipState(current), tracks: [...getCurrentTracks()] });
+    pushTo.push({ clips: cloneClipState(current), tracks: [...getCurrentTracks()], markers: [...getCurrentMarkers()] });
     const targetIds = new Set(target.clips.map((clip) => clip.id));
     onClipsDetached(current.filter((clip) => !targetIds.has(clip.id)));
     setClips(cloneClipState(target.clips));
     setTracks([...target.tracks]);
+    setMarkers([...target.markers]);
     onSelectionRestore(target.clips);
   }
 

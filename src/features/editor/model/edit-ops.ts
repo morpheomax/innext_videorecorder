@@ -194,17 +194,32 @@ export function placeClip(clips: EditorClip[], clipId: string, trackId: EditorTr
   return mode === 'ripple' ? placeClipRipple(clips, clipId, trackId, proposedStart, fps) : placeClipFree(clips, clipId, trackId, proposedStart, fps);
 }
 
-/** Moves several clips together by the same offset (free mode). Rejected moves return null. */
-export function moveClipsBy(clips: EditorClip[], ids: Set<string>, delta: number, fps: number) {
+/**
+ * Moves several clips together by the same offset (free mode). `trackFor` may send each clip to
+ * another track (multi-track moves keep their relative layout). Rejected moves return null.
+ */
+export function moveClipsBy(clips: EditorClip[], ids: Set<string>, delta: number, fps: number, trackFor?: (clip: EditorClip) => EditorTrackId | null) {
   const moving = clips.filter((clip) => ids.has(clip.id));
   if (moving.length === 0) {
     return null;
   }
   const minStart = Math.min(...moving.map((clip) => clip.startTime));
   const offset = snapToFrame(Math.max(-minStart, delta), fps);
-  const next = clips.map((clip) => (ids.has(clip.id) ? { ...clip, startTime: snapToFrame(clip.startTime + offset, fps) } : clip));
   const tracks = new Set(moving.map((clip) => clip.trackId));
-  return [...tracks].every((trackId) => isValidOn(next, trackId)) ? next.sort(sortClips) : null;
+  let rejected = false;
+  const next = clips.map((clip) => {
+    if (!ids.has(clip.id)) {
+      return clip;
+    }
+    const trackId = trackFor ? trackFor(clip) : clip.trackId;
+    if (!trackId) {
+      rejected = true;
+      return clip;
+    }
+    tracks.add(trackId);
+    return { ...clip, trackId, startTime: snapToFrame(clip.startTime + offset, fps) };
+  });
+  return !rejected && [...tracks].every((trackId) => isValidOn(next, trackId)) ? next.sort(sortClips) : null;
 }
 
 /** Removes clips and closes the gaps they leave on their tracks. */

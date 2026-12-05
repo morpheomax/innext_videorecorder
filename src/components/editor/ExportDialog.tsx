@@ -25,6 +25,10 @@ interface ExportDialogProps {
   progress: number;
   stage: string | null;
   result: { url: string; fileName: string; sizeBytes: number; seconds: number } | null;
+  /** In/out range of the timeline, when one is marked. */
+  range?: { label: string; duration: number } | null;
+  rangeOnly?: boolean;
+  onRangeOnlyChange?: (value: boolean) => void;
 }
 
 function formatBytes(bytes: number) {
@@ -59,7 +63,7 @@ function Segmented<T extends string | number>({ label, value, options, onChange,
   );
 }
 
-export function ExportDialog({ open, settings, onChange, onStart, onCancel, onClose, projectFormat, duration, fastEngine, exporting, progress, stage, result }: ExportDialogProps) {
+export function ExportDialog({ open, settings, onChange, onStart, onCancel, onClose, projectFormat, duration: fullDuration, fastEngine, exporting, progress, stage, result, range, rangeOnly, onRangeOnlyChange }: ExportDialogProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -82,6 +86,7 @@ export function ExportDialog({ open, settings, onChange, onStart, onCancel, onCl
   }
 
   const size = exportFrameSize(projectFormat, settings.resolution);
+  const duration = range && rangeOnly && fastEngine ? range.duration : fullDuration;
   const set = <K extends keyof ExportSettings>(key: K, value: ExportSettings[K]) => onChange({ ...settings, [key]: value });
 
   return (
@@ -174,6 +179,17 @@ export function ExportDialog({ open, settings, onChange, onStart, onCancel, onCl
                   ]}
                 />
               </>
+            ) : null}
+            {range && fastEngine ? (
+              <Segmented
+                label="Que exportar"
+                value={rangeOnly ? 'range' : 'all'}
+                onChange={(value) => onRangeOnlyChange?.(value === 'range')}
+                options={[
+                  { value: 'all', label: 'Todo' },
+                  { value: 'range', label: `Rango I/O (${range.label})`, hint: 'Solo lo que esta entre la entrada (I) y la salida (O)' },
+                ]}
+              />
             ) : null}
             <Segmented
               label="Calidad"

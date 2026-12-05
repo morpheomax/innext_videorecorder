@@ -7,7 +7,7 @@ import { formatTimecode } from '../../../features/editor/model/time';
 import { clipDuration } from '../../../features/editor/timeline-utils';
 import type { EditorClip, EditorTrackDefinition, EditorTrackId, TransitionType } from '../../../features/editor/types';
 import { TimelineClipItem, TimelineTrackDragHandle } from './TimelineClip';
-import { TIMELINE_LABEL_WIDTH, type DropIndicator } from './timeline-types';
+import { TIMELINE_LABEL_WIDTH, type DropIndicator, type TimelineTool } from './timeline-types';
 
 export interface TimelineTrackRowProps {
   track: EditorTrackDefinition;
@@ -50,6 +50,10 @@ export interface TimelineTrackRowProps {
   fps: number;
   onTransitionType: (incomingId: string, type: TransitionType) => void;
   onTransitionRemove: (incomingId: string) => void;
+  tool: TimelineTool;
+  onToolPointerDown: (event: React.PointerEvent<HTMLDivElement>, clip: EditorClip) => void;
+  /** Pointer down on an empty part of the lane (seek, rectangle selection or pan). */
+  onLanePointerDown: (event: React.PointerEvent<HTMLDivElement>, trackId: EditorTrackId) => void;
 }
 
 const TRANSITION_SHORT: Partial<Record<TransitionType, string>> = {
@@ -106,6 +110,9 @@ export function TimelineTrackRow({
   fps,
   onTransitionType,
   onTransitionRemove,
+  tool,
+  onToolPointerDown,
+  onLanePointerDown,
 }: TimelineTrackRowProps) {
   const [transitionMenu, setTransitionMenu] = useState<{ id: string; left: number; top: number } | null>(null);
   const setTransitionMenuId = (id: string | null) => {
@@ -238,9 +245,7 @@ export function TimelineTrackRow({
           if (event.target !== event.currentTarget) {
             return;
           }
-
-          const rect = event.currentTarget.getBoundingClientRect();
-          seekTo((event.clientX - rect.left) / zoom);
+          onLanePointerDown(event, track.id);
         }}
         onDragOver={(event) => {
           const draggedClipId = draggedLibraryClipIdRef.current;
@@ -348,6 +353,8 @@ export function TimelineTrackRow({
             fps={fps}
             overlapsBefore={Boolean(overlapBefore(laneClips, clip))}
             overlapsAfter={Boolean(overlapAfter(laneClips, clip))}
+            tool={tool}
+            onToolPointerDown={onToolPointerDown}
           />
         ))}
         {transitions.map((transition) => {
