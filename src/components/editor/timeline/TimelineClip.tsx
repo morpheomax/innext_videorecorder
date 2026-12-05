@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useDraggable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
-import { keyframeTimes } from '../../../features/editor/model/keyframes';
+import { keyframeTimes, valueAt } from '../../../features/editor/model/keyframes';
+import { volumeToY } from '../../../features/editor/model/audio';
 import { formatDurationFrames } from '../../../features/editor/model/time';
 import { clipDuration, clipSpeed } from '../../../features/editor/timeline-utils';
 import type { EditorClip, EditorTrackId } from '../../../features/editor/types';
@@ -51,6 +52,8 @@ export interface TimelineClipItemProps {
   onToolPointerDown: (event: React.PointerEvent<HTMLDivElement>, clip: EditorClip) => void;
   /** Pointer down on a keyframe diamond (drag to retime, click to seek). */
   onKeyframePointerDown: (event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip, time: number) => void;
+  /** Pointer down on the volume line (keyIndex null) or on one of its volume keyframes. */
+  onVolumePointerDown: (event: React.PointerEvent<Element>, clip: EditorClip, keyIndex: number | null) => void;
 }
 
 export function TimelineClipItem({
@@ -72,6 +75,7 @@ export function TimelineClipItem({
   tool,
   onToolPointerDown,
   onKeyframePointerDown,
+  onVolumePointerDown,
 }: TimelineClipItemProps) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: `clip:${clip.id}`,
@@ -175,6 +179,9 @@ export function TimelineClipItem({
           </div>
         )}
       </div> : null}
+      {(clip.kind === 'audio' || clip.kind === 'video') && !isTrackCollapsed ? (
+        <VolumeLine clip={clip} width={width} interactive={isSelected && tool === 'select' && !isTrackLocked} onPointerDown={(event, keyIndex) => onVolumePointerDown(event, clip, keyIndex)} />
+      ) : null}
       {clip.transitionIn && !overlapsBefore ? (
         <span
           className="pointer-events-none absolute inset-y-0 left-0 z-0 bg-gradient-to-r from-white/35 to-transparent"
@@ -226,3 +233,61 @@ export function TimelineClipItem({
   );
 }
 
+
+/** Rubber-band volume line (0..200%, 100% at the middle) with draggable volume keyframes. */
+function VolumeLine({ clip, width, interactive, onPointerDown }: { clip: EditorClip; width: number; interactive: boolean; onPointerDown: (event: React.PointerEvent<Element>, keyIndex: number | null) => void }) {
+  const duration = Math.max(clipDuration(clip), 0.001);
+  const keys = clip.keyframes?.volume ?? [];
+  const samples = keys.length > 0 ? 48 : 1;
+  const points = Array.from({ length: samples + 1 }, (_, index) => {
+    const time = (duration * index) / samples;
+    return `${((time / duration) * width).toFixed(1)},${volumeToY(valueAt(clip, 'volume', time), 100).toFixed(2)}`;
+  }).join(' ');
+  const percent = Math.round(valueAt(clip, 'volume', 0) * 100);
+  const stop = (event: React.SyntheticEvent) => event.stopPropagation();
+
+  return (
+    <div className={['absolute inset-x-0 bottom-1 top-5 z-[15]', interactive ? '' : 'pointer-events-none'].join(' ')} data-volume-line={clip.id}>
+      <svg className="absolute inset-0 h-full w-full overflow-visible" viewBox={`0 0 ${Math.max(1, width)} 100`} preserveAspectRatio="none" aria-hidden="true">
+        <polyline points={points} fill="none" stroke={interactive ? 'rgba(253,224,71,0.95)' : 'rgba(255,255,255,0.35)'} strokeWidth={interactive ? 1.5 : 1} vectorEffect="non-scaling-stroke" />
+        {interactive ? (
+          <polyline
+            points={points}
+            fill="none"
+            stroke="transparent"
+            strokeWidth={10}
+            vectorEffect="non-scaling-stroke"
+            className="pointer-events-auto cursor-ns-resize"
+            data-testid="volume-line-hit"
+            onPointerDown={(event) => {
+              event.stopPropagation();
+              onPointerDown(event, null);
+            }}
+            onClick={stop}
+          />
+        ) : null}
+      </svg>
+      {interactive ? (
+        <span className="pointer-events-none absolute right-1 -translate-y-full rounded bg-black/50 px-1 font-mono text-[9px] text-yellow-200" style={{ top: `${volumeToY(valueAt(clip, 'volume', 0), 100)}%` }} data-testid="clip-volume-readout">
+          {percent}%
+        </span>
+      ) : null}
+      {interactive
+        ? keys.map((key, index) => (
+            <button
+              key={index}
+              type="button"
+              aria-label={`Keyframe de volumen ${Math.round(key.value * 100)}% en ${key.time.toFixed(2)} s`}
+              className="absolute z-10 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 cursor-move rounded-full border border-black/50 bg-yellow-300 hover:bg-white"
+              style={{ left: (key.time / duration) * width, top: `${volumeToY(key.value, 100)}%` }}
+              onPointerDown={(event) => {
+                event.stopPropagation();
+                onPointerDown(event, index);
+              }}
+              onClick={stop}
+            />
+          ))
+        : null}
+    </div>
+  );
+}

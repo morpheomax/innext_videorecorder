@@ -31,6 +31,9 @@ import {
 import { clipEnd, clipSpeed, isMediaClip } from '../../features/editor/timeline-utils';
 import type { EditorClip } from '../../features/editor/types';
 import type { StudioFormat } from '../compositor/stream-compositor';
+import { createClipAudioChain } from '../audio/clip-audio-chain';
+import { getAssetPeaks, waveformKeyFor } from '../audio/waveform-generator';
+import type { DuckOptions } from '../../features/editor/model/audio';
 import { clipAudioGain, drawFrame, mediaTimeAt, resolveVisualLayers, type FrameSize, type MediaSource2D, type RenderLayer } from './composition';
 
 export type ExportContainer = 'mp4' | 'webm';
@@ -199,7 +202,7 @@ export async function cleanupStaleExports(keep?: string) {
   }
 }
 
-async function mixAudioSegment(job: ExportJob, pool: InputPool, sinks: Map<Blob, AudioBufferSink | null>, start: number, end: number) {
+async function mixAudioSegment(job: ExportJob, pool: InputPool, sinks: Map<Blob, AudioBufferSink | null>, start: number, end: number, duck: DuckOptions) {
   const length = Math.max(1, Math.round((end - start) * AUDIO_SAMPLE_RATE));
   const context = new OfflineAudioContext(2, length, AUDIO_SAMPLE_RATE);
 
@@ -231,16 +234,18 @@ async function mixAudioSegment(job: ExportJob, pool: InputPool, sinks: Map<Blob,
     }
 
     const speed = clipSpeed(clip);
+    // source → EQ/compressor/gain chain → envelope → pan.
+    const chain = createClipAudioChain(context, clip.audio);
     const gain = context.createGain();
     const panner = context.createStereoPanner();
     panner.pan.value = mix.pan;
-    gain.connect(panner).connect(context.destination);
+    chain.output.connect(gain).connect(panner).connect(context.destination);
 
     // Gain envelope (fades, transitions, volume keyframes) sampled every 20 ms.
     const step = 0.02;
-    gain.gain.setValueAtTime(clipAudioGain(clip, from, job.clips) * mix.gain, from - start);
+    gain.gain.setValueAtTime(clipAudioGain(clip, from, job.clips, duck) * mix.gain, from - start);
     for (let time = from + step; time < to; time += step) {
-      gain.gain.linearRampToValueAtTime(clipAudioGain(clip, time, job.clips) * mix.gain, time - start);
+      gain.gain.linearRampToValueAtTime(clipAudioGain(clip, time, job.clips, duck) * mix.gain, time - start);
     }
     gain.gain.setValueAtTime(0, to - start);
 
@@ -261,7 +266,7 @@ async function mixAudioSegment(job: ExportJob, pool: InputPool, sinks: Map<Blob,
       const source = context.createBufferSource();
       source.buffer = chunk.buffer;
       source.playbackRate.value = speed;
-      source.connect(gain);
+      source.connect(chain.input);
       source.start(when, offset);
       source.stop(to - start);
     }
@@ -313,6 +318,18 @@ export async function exportTimeline(job: ExportJob): Promise<ExportResult> {
   const images = new Map<string, MediaSource2D | null>();
   const timeOf = (index: number) => index / job.fps;
 
+  // Ducking listens to the other clips' levels: decode their peaks once (cached per asset).
+  const clipPeaks = new Map<string, Float32Array | null>();
+  if (job.clips.some((clip) => clip.audio?.duck)) {
+    for (const clip of job.clips) {
+      const blob = isMediaClip(clip) ? job.getBlob(clip) : null;
+      if (blob) {
+        clipPeaks.set(clip.id, await getAssetPeaks(waveformKeyFor(blob, clip.assetId), blob));
+      }
+    }
+  }
+  const duck: DuckOptions = { peaksFor: (clip) => clipPeaks.get(clip.id), audible: (clip) => job.trackMix(clip.trackId).audible };
+
   try {
     await output.start();
 
@@ -355,7 +372,7 @@ export async function exportTimeline(job: ExportJob): Promise<ExportResult> {
 
       if (audioSource && time >= audioRenderedUntil - 0.5 && audioRenderedUntil < job.duration) {
         const segmentEnd = Math.min(job.duration, audioRenderedUntil + AUDIO_SEGMENT_SECONDS);
-        const buffer = await mixAudioSegment(job, pool, audioSinks, audioRenderedUntil, segmentEnd);
+        const buffer = await mixAudioSegment(job, pool, audioSinks, audioRenderedUntil, segmentEnd, duck);
         await audioSource.add(buffer);
         audioRenderedUntil = segmentEnd;
       }

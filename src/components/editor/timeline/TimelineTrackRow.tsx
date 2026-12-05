@@ -53,6 +53,7 @@ export interface TimelineTrackRowProps {
   tool: TimelineTool;
   onToolPointerDown: (event: React.PointerEvent<HTMLDivElement>, clip: EditorClip) => void;
   onKeyframePointerDown: (event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip, time: number) => void;
+  onVolumePointerDown: (event: React.PointerEvent<Element>, clip: EditorClip, keyIndex: number | null) => void;
   /** Pointer down on an empty part of the lane (seek, rectangle selection or pan). */
   onLanePointerDown: (event: React.PointerEvent<HTMLDivElement>, trackId: EditorTrackId) => void;
 }
@@ -114,6 +115,7 @@ export function TimelineTrackRow({
   tool,
   onToolPointerDown,
   onKeyframePointerDown,
+  onVolumePointerDown,
   onLanePointerDown,
 }: TimelineTrackRowProps) {
   const [transitionMenu, setTransitionMenu] = useState<{ id: string; left: number; top: number } | null>(null);
@@ -358,6 +360,7 @@ export function TimelineTrackRow({
             tool={tool}
             onToolPointerDown={onToolPointerDown}
             onKeyframePointerDown={onKeyframePointerDown}
+            onVolumePointerDown={onVolumePointerDown}
           />
         ))}
         {transitions.map((transition) => {

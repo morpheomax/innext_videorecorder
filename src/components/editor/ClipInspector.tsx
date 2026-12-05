@@ -4,12 +4,13 @@ import { animatedProperties, clearKeyframes, DEFAULT_MASK, formatPropertyValue, 
 import { applyAnimationPreset, presetsFor, type AnimationPresetKind } from '../../features/editor/model/animation-presets';
 import { GraphEditor } from './GraphEditor';
 import { EffectsStack } from './EffectsStack';
+import { audioValue, FADE_CURVES } from '../../features/editor/model/audio';
 import { BLEND_MODES } from '../../features/editor/model/effects';
 import { supportsGlEffects } from '../../core/engine/effects-render';
 import { MIN_CLIP_LENGTH as MIN_CLIP_DURATION } from '../../features/editor/model/edit-ops';
 import { formatTimecode, parseTimecode } from '../../features/editor/model/time';
 import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isVisualClip, MAX_SPEED, MIN_SPEED } from '../../features/editor/timeline-utils';
-import type { BlendMode, ClipAdjustments, ClipTransition, EditorClip, EditorTrackDefinition, KeyframeEasing, KeyframeProperty, TextStyle, TransitionType } from '../../features/editor/types';
+import type { AudioFadeCurve, BlendMode, ClipAudio, ClipAdjustments, ClipTransition, EditorClip, EditorTrackDefinition, KeyframeEasing, KeyframeProperty, TextStyle, TransitionType } from '../../features/editor/types';
 import { Icon } from '../ui/Icon';
 import { ToolbarIcon } from './EditorIcons';
 
@@ -42,6 +43,8 @@ export interface ClipInspectorProps {
   overlapOut?: { type: TransitionType; duration: number } | null;
   /** Short status message (LUT loaded, parse errors). */
   onNotify?: (message: string) => void;
+  /** Sets the clip gain so its loudest peak reaches -1 dB. */
+  onNormalize?: () => void;
 }
 
 /** Text field that shows a timecode and accepts timecode, seconds or frames. */
@@ -226,7 +229,7 @@ function TransitionEditor({ label, value, maxDuration, onChange }: { label: stri
   );
 }
 
-export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit, onEndEdit, onSeek, onSplit, onCopy, onDuplicate, onDelete, onNudge, onToggleReverse, onTrimEdge, onSlip, onTransition, fps, overlapIn, overlapOut, onNotify }: ClipInspectorProps) {
+export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit, onEndEdit, onSeek, onSplit, onCopy, onDuplicate, onDelete, onNudge, onToggleReverse, onTrimEdge, onSlip, onTransition, fps, overlapIn, overlapOut, onNotify, onNormalize }: ClipInspectorProps) {
   const duration = clipDuration(clip);
   const localTime = clamp(currentTime - clip.startTime, 0, duration);
   const playheadInside = currentTime >= clip.startTime && currentTime <= clip.startTime + duration;
@@ -304,6 +307,12 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
   function setAdjustment(key: keyof ClipAdjustments, value: number) {
     live({ adjustments: { ...adjustments, [key]: value } });
   }
+
+  const audio = clip.audio ?? {};
+  function setAudio(patch: Partial<ClipAudio>, isLive = false) {
+    (isLive ? live : onUpdate)({ audio: { ...audio, ...patch } });
+  }
+  const db = (value: number) => `${value > 0 ? '+' : ''}${value.toFixed(1)} dB`;
 
   function setStyle(patch: Partial<TextStyle>) {
     onUpdate({ textStyle: { ...style, ...patch } });
@@ -646,13 +655,55 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
       ) : null}
 
       {media ? (
+        <>
         <Section title="Audio">
           {slider({ label: 'Volumen', value: valueAt(clip, 'volume', localTime), min: 0, max: 2, step: 0.01, format: percent, onChange: (value) => animated('volume', value), keyframe: keyframeToggle('volume') })}
           <label className="flex items-center justify-between text-xs">
             <span className="text-zinc-400">Silenciar clip</span>
             <input type="checkbox" checked={clip.muted} onChange={(event) => onUpdate({ muted: event.target.checked })} className="h-3.5 w-3.5 accent-emerald-400" />
           </label>
+          <p className="ui-hint">Tambien puedes arrastrar la linea amarilla del clip en la timeline. Alt + clic sobre ella agrega un keyframe de volumen.</p>
+          {slider({ label: 'Ganancia', value: audioValue(audio, 'gainDb'), min: -24, max: 24, step: 0.1, format: db, onChange: (value) => setAudio({ gainDb: value }, true) })}
+          <button type="button" className="ui-btn ui-btn-sm w-full" onClick={onNormalize} disabled={!onNormalize}>
+            Normalizar (pico a -1 dB)
+          </button>
+          <label className="block">
+            <span className="ui-label mb-1.5 block">Curva de los fundidos</span>
+            <select className="ui-select h-8 w-full text-xs" aria-label="Curva de los fundidos" value={audio.fadeCurve ?? 'linear'} onChange={(event) => setAudio({ fadeCurve: event.target.value as AudioFadeCurve })}>
+              {FADE_CURVES.map((curve) => (
+                <option key={curve.value} value={curve.value} title={curve.hint}>
+                  {curve.label}
+                </option>
+              ))}
+            </select>
+          </label>
         </Section>
+
+        <Section title="Ecualizador y dinamica" defaultOpen={false}>
+          {slider({ label: 'Graves (200 Hz)', value: audioValue(audio, 'eqLow'), min: -12, max: 12, step: 0.5, format: db, onChange: (value) => setAudio({ eqLow: value }, true) })}
+          {slider({ label: 'Medios (1,5 kHz)', value: audioValue(audio, 'eqMid'), min: -12, max: 12, step: 0.5, format: db, onChange: (value) => setAudio({ eqMid: value }, true) })}
+          {slider({ label: 'Agudos (5 kHz)', value: audioValue(audio, 'eqHigh'), min: -12, max: 12, step: 0.5, format: db, onChange: (value) => setAudio({ eqHigh: value }, true) })}
+          {slider({ label: 'Filtro de ruido (pasa altos)', value: audioValue(audio, 'highpass'), min: 0, max: 400, step: 10, format: (value) => (value > 0 ? `${Math.round(value)} Hz` : 'Apagado'), onChange: (value) => setAudio({ highpass: value }, true) })}
+          <label className="flex items-center justify-between text-xs" title="Iguala el volumen bajando los picos fuertes">
+            <span className="text-zinc-400">Compresor</span>
+            <input type="checkbox" checked={Boolean(audio.compressor)} onChange={(event) => setAudio({ compressor: event.target.checked })} className="h-3.5 w-3.5 accent-emerald-400" aria-label="Compresor" />
+          </label>
+          {audio.compressor ? (
+            <>
+              {slider({ label: 'Umbral', value: audioValue(audio, 'compThreshold'), min: -60, max: 0, step: 1, format: (value) => `${Math.round(value)} dB`, onChange: (value) => setAudio({ compThreshold: value }, true) })}
+              {slider({ label: 'Proporcion', value: audioValue(audio, 'compRatio'), min: 1, max: 20, step: 0.5, format: (value) => `${value.toFixed(1)}:1`, onChange: (value) => setAudio({ compRatio: value }, true) })}
+            </>
+          ) : null}
+          <label className="flex items-center justify-between text-xs" title="Baja este clip (por ejemplo la musica) mientras otro clip tiene voz o sonido">
+            <span className="text-zinc-400">Ducking: bajar cuando hay voz</span>
+            <input type="checkbox" checked={Boolean(audio.duck)} onChange={(event) => setAudio({ duck: event.target.checked })} className="h-3.5 w-3.5 accent-emerald-400" aria-label="Ducking" />
+          </label>
+          {audio.duck ? slider({ label: 'Cuanto baja', value: audioValue(audio, 'duckAmount'), min: -30, max: -3, step: 1, format: (value) => `${Math.round(value)} dB`, onChange: (value) => setAudio({ duckAmount: value }, true) }) : null}
+          <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm w-full" onClick={() => onUpdate({ audio: undefined })} disabled={!clip.audio}>
+            Restablecer audio
+          </button>
+        </Section>
+        </>
       ) : null}
 
       <Section title="Tiempo y velocidad" defaultOpen={false}>

@@ -309,3 +309,60 @@ test('effects: stack, LUT import, curves, adjustment layer, blend mode and expor
     await file.saveAs(`${process.env.E2E_SAVE_DIR}/fx-${file.suggestedFilename()}`);
   }
 });
+
+test('audio: volume line and keyframes, EQ, compressor, ducking, normalize and export', async ({ page }) => {
+  await recordClip(page, 3);
+  await openEditor(page);
+
+  const clipsOnTimeline = page.locator('div[aria-roledescription="draggable"]').filter({ has: page.locator('button[aria-label="Recortar inicio"]') });
+  await clipsOnTimeline.first().click();
+  const readout = page.getByTestId('clip-volume-readout');
+  await expect(readout).toHaveText('100%');
+
+  // Drag the volume line down.
+  const line = clipsOnTimeline.first().locator('[data-volume-line]');
+  const box = (await line.boundingBox())!;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width * 0.6, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.6, y + box.height / 4, { steps: 5 });
+  await page.mouse.up();
+  await expect(readout).toHaveText(/^(4\d|5\d)%$/);
+
+  // Undo restores it.
+  await page.locator('body').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('ControlOrMeta+z');
+  await clipsOnTimeline.first().click();
+  await expect(readout).toHaveText('100%');
+
+  // Alt + click adds a volume keyframe (and pins both ends).
+  await page.keyboard.down('Alt');
+  await page.mouse.move(box.x + box.width * 0.5, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.5, y + box.height / 4, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up('Alt');
+  await expect(page.getByRole('button', { name: /^Keyframe de volumen/ })).toHaveCount(3);
+  await expect(page.getByRole('button', { name: /^Keyframe de volumen (4\d|5\d)% en/ })).toHaveCount(1);
+
+  // Processing in the inspector.
+  await page.locator('summary', { hasText: 'Ecualizador y dinamica' }).click();
+  await page.getByLabel('Compresor').check();
+  await expect(page.getByText('Proporcion')).toBeVisible();
+  await page.getByLabel('Ducking').check();
+  await expect(page.getByText('Cuanto baja')).toBeVisible();
+  await page.getByLabel('Curva de los fundidos').selectOption('smooth');
+  await page.getByRole('button', { name: 'Normalizar (pico a -1 dB)' }).click();
+  await expect(page.getByText(/Normalizado: ganancia|No se encontro audio/)).toBeVisible();
+
+  await page.getByRole('button', { name: 'Exportar', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('radio', { name: '720p' }).click();
+  const download = page.waitForEvent('download', { timeout: 90_000 });
+  await dialog.getByRole('button', { name: 'Exportar' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/\.(mp4|webm)$/);
+  if (process.env.E2E_SAVE_DIR) {
+    await file.saveAs(`${process.env.E2E_SAVE_DIR}/audio-${file.suggestedFilename()}`);
+  }
+});

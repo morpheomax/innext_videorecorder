@@ -185,6 +185,32 @@ export interface EditorClip {
   /** Effect stack (WebGL color/key/distort, then Canvas2D stylize). */
   effects?: EffectInstance[];
   blendMode?: BlendMode;
+  /** Clip audio processing (gain, EQ, compressor, high-pass, ducking, fade curve). */
+  audio?: ClipAudio;
+}
+
+export type AudioFadeCurve = 'linear' | 'smooth' | 'exponential';
+
+/** Per-clip audio chain, applied the same way in preview (WebAudio) and export (OfflineAudioContext). */
+export interface ClipAudio {
+  /** Extra gain in dB (normalize writes here). */
+  gainDb?: number;
+  /** 3-band EQ in dB (-12..12): low shelf 200 Hz, peaking 1.5 kHz, high shelf 5 kHz. */
+  eqLow?: number;
+  eqMid?: number;
+  eqHigh?: number;
+  /** High-pass cutoff in Hz (0 = off): removes rumble and hum. */
+  highpass?: number;
+  compressor?: boolean;
+  /** Compressor threshold in dB (-60..0) and ratio (1..20). */
+  compThreshold?: number;
+  compRatio?: number;
+  /** Lower this clip while other (non-ducked) clips have sound. */
+  duck?: boolean;
+  /** Ducking depth in dB (negative). */
+  duckAmount?: number;
+  /** Shape of the audio fade in/out. */
+  fadeCurve?: AudioFadeCurve;
 }
 
 export interface EditorAsset {

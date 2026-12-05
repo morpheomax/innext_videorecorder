@@ -25,6 +25,8 @@ import { parseSubtitles, toSrt, toVtt } from '../../features/editor/model/subtit
 import { CAPTION_STYLE } from '../../features/editor/model/presets';
 import { cleanupStaleExports, exportTimeline as runWebCodecsExport, supportsWebCodecsExport } from '../../core/engine/exporter';
 import { getAssetPeaks, waveformKeyFor } from '../../core/audio/waveform-generator';
+import { createClipAudioChain, type ClipAudioChain } from '../../core/audio/clip-audio-chain';
+import { normalizeGainDb, volumeFromY, type DuckOptions } from '../../features/editor/model/audio';
 import { slicePeaks } from '../../core/audio/waveform-peaks';
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
 import type { ExportQuality } from '../../core/export/mp4-transcoder';
@@ -65,7 +67,7 @@ import { collectSnapTargets, snapRange } from '../../features/editor/model/snap'
 import { DEFAULT_FPS, formatTimecode, frameOf, normalizeFps, parseTimecode, PROJECT_FPS_OPTIONS, snapToFrame, type ProjectFps } from '../../features/editor/model/time';
 import { useEditorProjectStorage } from '../../features/editor/use-editor-project-storage';
 import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isVisualClip, sortClips } from '../../features/editor/timeline-utils';
-import { hasKeyframes, moveKeyframesAt, setKeyframe } from '../../features/editor/model/keyframes';
+import { hasKeyframes, moveKeyframe, moveKeyframesAt, setKeyframe } from '../../features/editor/model/keyframes';
 import {
   clipAudioGain,
   drawFrame,
@@ -88,7 +90,9 @@ interface StudioEditorProps {
 type DragMode =
   | { type: 'trim-start' | 'trim-end' | 'slip' | 'slide'; clipId: string; startX: number; baseClips: EditorClip[] }
   | { type: 'roll'; leftId: string; rightId: string; startX: number; baseClips: EditorClip[] }
-  | { type: 'keyframe'; clipId: string; time: number; startX: number; baseClips: EditorClip[]; moved: boolean };
+  | { type: 'keyframe'; clipId: string; time: number; startX: number; baseClips: EditorClip[]; moved: boolean }
+  /** Volume line: keyIndex null drags the whole line, otherwise one volume keyframe. */
+  | { type: 'volume'; clipId: string; keyIndex: number | null; startX: number; startY: number; height: number; baseClips: EditorClip[] };
 
 /** Rectangle selection, timeline pan (hand tool) or marker drag in progress. */
 type PointerGesture =
@@ -223,6 +227,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       {
         element: HTMLVideoElement | HTMLAudioElement;
         source: MediaElementAudioSourceNode;
+        chain: ClipAudioChain;
         panner: StereoPannerNode;
         gain: GainNode;
       }
@@ -678,6 +683,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         node.element.pause();
         node.element.src = '';
         node.gain.disconnect();
+        node.chain.disconnect();
         node.panner.disconnect();
         node.source.disconnect();
       });
@@ -1018,6 +1024,28 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       const deltaSeconds = (event.clientX - drag.startX) / zoom;
       const threshold = SNAP_PIXELS / zoom;
 
+      if (drag.type === 'volume') {
+        const target = base.find((entry) => entry.id === drag.clipId);
+        if (!target) {
+          return;
+        }
+        const deltaVolume = (-(event.clientY - drag.startY) / Math.max(1, drag.height)) * 2;
+        const keys = target.keyframes?.volume ?? [];
+        const round = (value: number) => Math.round(clamp(value, 0, 2) * 100) / 100;
+        let patch: Partial<EditorClip>;
+        if (drag.keyIndex !== null && keys[drag.keyIndex]) {
+          const key = keys[drag.keyIndex];
+          const to = snapToFrame(key.time + deltaSeconds, projectFps);
+          patch = { keyframes: moveKeyframe(target, 'volume', key.time, to, round(key.value + deltaVolume), clipDuration(target)) };
+        } else if (keys.length > 0) {
+          patch = { keyframes: { ...target.keyframes, volume: keys.map((key) => ({ ...key, value: round(key.value + deltaVolume) })) } };
+        } else {
+          patch = { volume: round(target.volume + deltaVolume) };
+        }
+        setClips(base.map((entry) => (entry.id === target.id ? { ...entry, ...patch } : entry)));
+        return;
+      }
+
       if (drag.type === 'keyframe') {
         const target = base.find((entry) => entry.id === drag.clipId);
         if (!target || (!drag.moved && Math.abs(event.clientX - drag.startX) < 3)) {
@@ -1142,6 +1170,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       const node = mediaNodesRef.current.get(clip.id);
       node?.element.pause();
       node?.gain.disconnect();
+      node?.chain.disconnect();
       node?.panner.disconnect();
       node?.source.disconnect();
       mediaNodesRef.current.delete(clip.id);
@@ -1343,6 +1372,38 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     setSelectedClipId(clip.id);
     beginHistoryTransaction(clips);
     dragRef.current = { type: 'keyframe', clipId: clip.id, time, startX: event.clientX, baseClips: clips, moved: false };
+  }
+
+  function beginVolumeDrag(event: React.PointerEvent<Element>, clip: EditorClip, keyIndex: number | null) {
+    if (event.button !== 0) {
+      return;
+    }
+    if (isTrackLocked(clip.trackId)) {
+      ensureToast('La pista esta bloqueada. Desbloqueala para editarla.');
+      return;
+    }
+    const box = (event.currentTarget.closest('[data-volume-line]') ?? event.currentTarget).getBoundingClientRect();
+    beginHistoryTransaction(clips);
+    let baseClips = clips;
+    let index = keyIndex;
+    if (index === null && event.altKey) {
+      // Alt + click on the line adds a volume keyframe there and drags it.
+      const time = snapToFrame(clamp((event.clientX - box.left) / zoom, 0, clipDuration(clip)), projectFps);
+      const value = volumeFromY(event.clientY - box.top, box.height);
+      let shaped = clip;
+      if (!hasKeyframes(clip, 'volume')) {
+        // First point: pin both ends at the current level so only the new point bends the line.
+        const length = clipDuration(clip);
+        shaped = { ...shaped, keyframes: setKeyframe(shaped, 'volume', 0, clip.volume, 'linear') };
+        shaped = { ...shaped, keyframes: setKeyframe(shaped, 'volume', length, clip.volume, 'linear') };
+      }
+      const keyframes = setKeyframe(shaped, 'volume', time, value, 'linear');
+      baseClips = clips.map((entry) => (entry.id === clip.id ? { ...entry, keyframes } : entry));
+      index = (keyframes?.volume ?? []).findIndex((key) => Math.abs(key.time - time) < 0.001);
+      setClips(baseClips);
+    }
+    setSelectedClipId(clip.id);
+    dragRef.current = { type: 'volume', clipId: clip.id, keyIndex: index, startX: event.clientX, startY: event.clientY, height: box.height, baseClips };
   }
 
   function beginTrimStart(event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip) {
@@ -2006,9 +2067,11 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     }
 
     const source = context.createMediaElementSource(element);
+    const chain = createClipAudioChain(context, clip.audio);
     const panner = context.createStereoPanner();
     const gain = context.createGain();
-    source.connect(panner);
+    source.connect(chain.input);
+    chain.output.connect(panner);
     panner.connect(gain);
     gain.connect(context.destination);
     gain.connect(destination);
@@ -2024,7 +2087,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       element.load();
     }
 
-    const node = { element, source, panner, gain };
+    const node = { element, source, chain, panner, gain };
     mediaNodesRef.current.set(clip.id, node);
     return node;
   }
@@ -2050,6 +2113,10 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     // J (backwards) cannot play media elements in reverse: frames are seeked and audio muted.
     const backwards = isPlaying && playbackRate < 0;
     const hasSoloTracks = soloTrackIds.size > 0;
+    const duckOptions: DuckOptions = {
+      peaksFor: (other) => (other.blob ? assetPeaks.get(waveformKeyFor(other.blob, other.assetId)) : null),
+      audible: (other) => !mutedTrackIds.has(other.trackId) && (!hasSoloTracks || soloTrackIds.has(other.trackId)),
+    };
     // Video clips still on screen as the outgoing side of a dissolve.
     const tailTimes = new Map(
       getPreviewLayers()
@@ -2066,7 +2133,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       const active = isClipActive(clip, time);
       const tailTime = tailTimes.get(clip.id);
       const trackAudible = !backwards && !mutedTrackIds.has(clip.trackId) && (!hasSoloTracks || soloTrackIds.has(clip.trackId));
-      node.gain.gain.value = trackAudible ? clipAudioGain(clip, time, clips) * getTrackVolume(clip.trackId) : 0;
+      node.chain.update(clip.audio);
+      node.gain.gain.value = trackAudible ? clipAudioGain(clip, time, clips, duckOptions) * getTrackVolume(clip.trackId) : 0;
       node.panner.pan.value = getTrackPan(clip.trackId);
 
       if (!active && tailTime === undefined) {
@@ -2503,6 +2571,25 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     setClips((current) => insertClipsWithoutOverlap(current, [clip]));
     setSelectedClipId(clip.id);
     ensureToast('Texto agregado en el playhead.');
+  }
+
+  /** Gain so the loudest peak in the clip's range reaches -1 dB (from the decoded asset peaks). */
+  async function normalizeClip(clip: EditorClip) {
+    if (!clip.blob) {
+      ensureToast('Este clip no tiene medio para analizar.');
+      return;
+    }
+    const peaks = await getAssetPeaks(waveformKeyFor(clip.blob, clip.assetId), clip.blob);
+    const gainDb = peaks ? normalizeGainDb(peaks, clip) : null;
+    if (gainDb === null) {
+      ensureToast('No se encontro audio para normalizar en este clip.');
+      return;
+    }
+    const current = clipsRef.current.find((entry) => entry.id === clip.id);
+    if (current) {
+      updateClip(clip.id, { audio: { ...current.audio, gainDb } });
+      ensureToast(`Normalizado: ganancia ${gainDb > 0 ? '+' : ''}${gainDb.toFixed(1)} dB.`);
+    }
   }
 
   /** Adjustment layer: applies its effects to everything below it while it lasts. */
@@ -3953,6 +4040,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                           onToggleReverse={() => toggleClipReverse(selectedClip)}
                           fps={projectFps}
                           onNotify={ensureToast}
+                          onNormalize={isMediaClip(selectedClip) ? () => normalizeClip(selectedClip) : undefined}
                           overlapIn={(() => {
                             const outgoing = overlapBefore(clips, selectedClip);
                             return outgoing ? { type: selectedClip.transitionIn?.type ?? 'dissolve', duration: clipEnd(outgoing) - selectedClip.startTime } : null;
@@ -4210,6 +4298,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                         tool={timelineTool}
                         onToolPointerDown={handleToolPointerDown}
                         onKeyframePointerDown={beginKeyframeDrag}
+                        onVolumePointerDown={beginVolumeDrag}
                         onLanePointerDown={handleLanePointerDown}
                       />
                     );

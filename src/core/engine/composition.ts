@@ -5,6 +5,7 @@
  */
 import { ease, valueAt } from '../../features/editor/model/keyframes';
 import { hasActiveEffects, renderEffects } from './effects-render';
+import { duckGain, fadeShape, type DuckOptions } from '../../features/editor/model/audio';
 import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isVisualClip } from '../../features/editor/timeline-utils';
 import type { ClipAdjustments, ClipMask, ClipTransition, EditorClip, TransitionType } from '../../features/editor/types';
 
@@ -398,14 +399,17 @@ export function resolveVisualLayers(clips: EditorClip[], time: number, trackOrde
  * Audio gain multiplier of a clip at timeline time (volume keyframes, fades, transitions).
  * Pass the timeline clips to get equal-power crossfades on overlap transitions.
  */
-export function clipAudioGain(clip: EditorClip, time: number, clips?: EditorClip[]) {
+export function clipAudioGain(clip: EditorClip, time: number, clips?: EditorClip[], duck?: DuckOptions) {
   if (!isClipActive(clip, time) || clip.muted || clip.reversed) {
     return 0;
   }
   const localTime = time - clip.startTime;
   const outgoing = clips ? findOverlapPartner(clips, clip) : null;
   const incoming = clips ? findOverlapIncoming(clips, clip) : null;
-  let gain = valueAt(clip, 'volume', localTime) * fadeMultiplier(clip, localTime, { fadeIn: outgoing !== null, fadeOut: incoming !== null });
+  let gain = valueAt(clip, 'volume', localTime) * fadeShape(clip.audio?.fadeCurve, fadeMultiplier(clip, localTime, { fadeIn: outgoing !== null, fadeOut: incoming !== null }));
+  if (clips && clip.audio?.duck) {
+    gain *= duckGain(clip, time, clips, duck);
+  }
 
   if (outgoing) {
     if (time < clipEnd(outgoing)) {
