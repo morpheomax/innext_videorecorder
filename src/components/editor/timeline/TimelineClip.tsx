@@ -99,7 +99,9 @@ export function TimelineClipItem({
             ? 'bg-fuchsia-800/70 text-fuchsia-50'
             : clip.kind === 'image'
               ? 'bg-amber-800/60 text-amber-50'
-              : 'bg-sky-800/70 text-sky-50',
+              : clip.kind === 'adjustment'
+                ? 'bg-violet-800/55 text-violet-50 [background-image:repeating-linear-gradient(135deg,rgba(255,255,255,0.07)_0_6px,transparent_6px_12px)]'
+                : 'bg-sky-800/70 text-sky-50',
       ].join(' ')}
       style={{
         left,
@@ -153,6 +155,11 @@ export function TimelineClipItem({
                 style={{ height: typeof value === 'number' && value <= 1 ? `${Math.max(8, value * 100)}%` : value }}
               />
             ))}
+          </div>
+        ) : clip.kind === 'adjustment' ? (
+          <div className="flex h-full items-center gap-1 pt-3 text-[10px] font-medium uppercase tracking-wide opacity-75">
+            <span>Ajuste</span>
+            {clip.effects?.length ? <span className="rounded bg-white/15 px-1">{clip.effects.length} fx</span> : null}
           </div>
         ) : clip.kind === 'text' ? (
           <div className="space-y-2 pt-6 opacity-60">

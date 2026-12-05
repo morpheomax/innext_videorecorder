@@ -34,7 +34,8 @@ import { describeStorageError, mediaStore } from '../../core/storage/media-store
 import { draftIdFor, isDraftProject } from '../../features/editor/project-drafts';
 import { Icon } from '../ui/Icon';
 import { EDITOR_TRACKS } from '../../features/editor/tracks';
-import type { ClipTransition, EditorAsset, EditorClip, EditorTrackDefinition, EditorTrackId, KeyframeProperty, TransitionType } from '../../features/editor/types';
+import type { ClipTransition, EditorAsset, EditorClip, EditorTrackDefinition, EditorTrackId, EffectType, KeyframeProperty, TransitionType } from '../../features/editor/types';
+import { createEffect, effectDefinition } from '../../features/editor/model/effects';
 import { useEditorSelection } from '../../features/editor/use-editor-selection';
 import { useEditorProjects } from '../../features/editor/use-editor-projects';
 import { useEditorHistory } from '../../features/editor/use-editor-history';
@@ -477,7 +478,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   }
 
   function getCompatibleTrackIds(kind: EditorClip['kind']) {
-    const targetKind = kind === 'audio' ? 'audio' : kind === 'text' ? 'overlay' : 'video';
+    const targetKind = kind === 'audio' ? 'audio' : kind === 'text' || kind === 'adjustment' ? 'overlay' : 'video';
     return tracks.filter((track) => track.kind === targetKind).map((track) => track.id);
   }
 
@@ -486,7 +487,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       return tracks.find((track) => track.id === 'audio-1')?.id ?? getCompatibleTrackIds(kind)[0] ?? tracks[0]?.id ?? EDITOR_TRACKS[0].id;
     }
 
-    if (kind === 'text') {
+    if (kind === 'text' || kind === 'adjustment') {
       return getCompatibleTrackIds(kind)[0] ?? tracks[0]?.id ?? EDITOR_TRACKS[0].id;
     }
 
@@ -2504,6 +2505,42 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     ensureToast('Texto agregado en el playhead.');
   }
 
+  /** Adjustment layer: applies its effects to everything below it while it lasts. */
+  function addAdjustmentLayer() {
+    const trackId = getDefaultTrackId('adjustment');
+    if (isTrackLocked(trackId)) {
+      ensureToast('La pista de superposicion esta bloqueada.');
+      return;
+    }
+    const clip: EditorClip = {
+      id: createClipId(),
+      name: 'Capa de ajuste',
+      kind: 'adjustment',
+      trackId,
+      startTime: playhead.get(),
+      trimStart: 0,
+      trimEnd: 5,
+      duration: 5,
+      volume: 1,
+      muted: false,
+      opacity: 1,
+    };
+    endHistoryTransaction();
+    pushHistorySnapshot(clips);
+    setClips((current) => insertClipsWithoutOverlap(current, [clip]));
+    setSelectedClipId(clip.id);
+    ensureToast('Capa de ajuste agregada en el playhead. Agrega efectos desde el inspector.');
+  }
+
+  function addEffectToSelected(type: EffectType) {
+    if (!selectedClip || !isVisualClip(selectedClip)) {
+      return;
+    }
+    const effect = createEffect(type, `fx-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 6)}`);
+    updateClip(selectedClip.id, { effects: [...(selectedClip.effects ?? []), effect] });
+    ensureToast(`${effectDefinition(type).label} agregado. Ajustalo en el inspector, seccion Efectos.`);
+  }
+
   /** Overlay track for subtitles: an existing empty "Subtitulos" track or a new one on top. */
   function ensureSubtitleTrack(rangeStart: number, rangeEnd: number) {
     const free = tracks.find(
@@ -3451,7 +3488,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     { id: 'text', label: 'Texto', shortLabel: 'T', hint: 'Plantillas de titulos y textos libres' },
     { id: 'captions', label: 'Subtitulos', shortLabel: 'CC', hint: 'Escribe, importa o exporta SRT y VTT' },
     { id: 'transitions', label: 'Transiciones', shortLabel: 'Tr', hint: 'Entradas, salidas y disolvencias' },
-    { id: 'effects', label: 'Efectos', shortLabel: 'Fx', hint: 'Looks de color y filtros' },
+    { id: 'effects', label: 'Efectos', shortLabel: 'Fx', hint: 'Looks, efectos y capas de ajuste' },
     { id: 'projects', label: 'Proyectos', shortLabel: 'P', hint: 'Guardados en este navegador' },
   ];
   const poolUsage = new Map<string, EditorClip[]>();
@@ -3767,7 +3804,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
               ) : null}
 
               {activeSidebarSection === 'effects' ? (
-                <EffectsPanel selected={selectedClip} onUpdate={(patch) => selectedClip && updateClip(selectedClip.id, patch)} onToggleReverse={() => selectedClip && toggleClipReverse(selectedClip)} />
+                <EffectsPanel selected={selectedClip} onUpdate={(patch) => selectedClip && updateClip(selectedClip.id, patch)} onToggleReverse={() => selectedClip && toggleClipReverse(selectedClip)} onAddAdjustmentLayer={addAdjustmentLayer} onAddEffect={addEffectToSelected} />
               ) : null}
 
                   </div>
@@ -3915,6 +3952,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                           onTransition={(side, value) => applyClipTransition(selectedClip, side, value)}
                           onToggleReverse={() => toggleClipReverse(selectedClip)}
                           fps={projectFps}
+                          onNotify={ensureToast}
                           overlapIn={(() => {
                             const outgoing = overlapBefore(clips, selectedClip);
                             return outgoing ? { type: selectedClip.transitionIn?.type ?? 'dissolve', duration: clipEnd(outgoing) - selectedClip.startTime } : null;

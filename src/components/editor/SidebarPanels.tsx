@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react';
 import { FILTER_PRESETS, TRANSITION_TYPES } from '../../core/engine/composition';
 import { COLOR_LOOKS, TEXT_TEMPLATES } from '../../features/editor/model/presets';
+import { effectDefinition } from '../../features/editor/model/effects';
 import { clipDuration, isMediaClip, isVisualClip } from '../../features/editor/timeline-utils';
-import type { ClipTransition, EditorClip, TransitionType } from '../../features/editor/types';
+import type { ClipTransition, EditorClip, EffectType, TransitionType } from '../../features/editor/types';
 import { Icon } from '../ui/Icon';
 
 function formatClock(seconds: number) {
@@ -221,13 +222,40 @@ export function TransitionsPanel({ selected, onApply, onDissolveTrack }: Transit
 
 // ----- Effects -----
 
-export function EffectsPanel({ selected, onUpdate, onToggleReverse }: { selected: EditorClip | null; onUpdate: (patch: Partial<EditorClip>) => void; onToggleReverse: () => void }) {
+const QUICK_EFFECTS: EffectType[] = ['chromaKey', 'lut', 'curves', 'colorWheels', 'glitch', 'glow', 'shadow', 'pixelate'];
+
+export function EffectsPanel({ selected, onUpdate, onToggleReverse, onAddAdjustmentLayer, onAddEffect }: { selected: EditorClip | null; onUpdate: (patch: Partial<EditorClip>) => void; onToggleReverse: () => void; onAddAdjustmentLayer: () => void; onAddEffect: (type: EffectType) => void }) {
+  const adjustmentButton = (
+    <div className="space-y-1.5">
+      <button type="button" className="ui-btn w-full" onClick={onAddAdjustmentLayer}>
+        Agregar capa de ajuste
+      </button>
+      <p className="ui-hint">Una capa de ajuste aplica sus efectos a todos los clips que estan debajo mientras dura.</p>
+    </div>
+  );
   if (!selected || !isVisualClip(selected)) {
-    return <EmptyHint>Selecciona un clip de video, imagen o texto para aplicar looks de color y filtros.</EmptyHint>;
+    return (
+      <div className="space-y-4">
+        {adjustmentButton}
+        <EmptyHint>Selecciona un clip de video, imagen o texto para aplicar looks de color, filtros y efectos.</EmptyHint>
+      </div>
+    );
   }
 
   return (
     <div className="space-y-4">
+      {adjustmentButton}
+      <div className="space-y-2">
+        <p className="ui-section-title">Efectos</p>
+        <div className="grid grid-cols-2 gap-1.5">
+          {QUICK_EFFECTS.map((type) => (
+            <button key={type} type="button" className="ui-btn ui-btn-sm justify-start" title={effectDefinition(type).hint} onClick={() => onAddEffect(type)}>
+              + {effectDefinition(type).label}
+            </button>
+          ))}
+        </div>
+        <p className="ui-hint">Todos los efectos, su orden y parametros estan en el inspector, seccion Efectos.</p>
+      </div>
       <div className="space-y-2">
         <p className="ui-section-title">Looks</p>
         <div className="grid grid-cols-2 gap-2">

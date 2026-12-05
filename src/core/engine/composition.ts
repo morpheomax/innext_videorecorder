@@ -4,6 +4,7 @@
  * canvas context they receive.
  */
 import { ease, valueAt } from '../../features/editor/model/keyframes';
+import { hasActiveEffects, renderEffects } from './effects-render';
 import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isVisualClip } from '../../features/editor/timeline-utils';
 import type { ClipAdjustments, ClipMask, ClipTransition, EditorClip, TransitionType } from '../../features/editor/types';
 
@@ -464,9 +465,50 @@ function needsColorPass(clip: EditorClip) {
   return Boolean(clip.adjustments?.temperature) || Boolean(clip.adjustments?.vignette);
 }
 
-/** Color looks, masks and motion blur render the layer on its own canvas first. */
+/** Color looks, masks, motion blur and effects render the layer on its own canvas first. */
 function needsLayerPass(layer: RenderLayer) {
-  return needsColorPass(layer.clip) || layer.mask !== null || (layer.ghosts?.length ?? 0) > 0;
+  return needsColorPass(layer.clip) || layer.mask !== null || (layer.ghosts?.length ?? 0) > 0 || hasActiveEffects(layer.clip.effects);
+}
+
+function effectContext(layer: RenderLayer, frame: FrameSize) {
+  return { width: frame.width, height: frame.height, unit: frame.width / frame.baseWidth, time: Math.max(0, layer.localTime) };
+}
+
+/**
+ * Adjustment layer: takes everything drawn so far, applies the layer's color, effects and mask,
+ * and lays the result back on top (its opacity mixes the original and the adjusted image).
+ */
+function drawAdjustmentLayer(ctx: Canvas2D, layer: RenderLayer, frame: FrameSize) {
+  const pass = getScratch(frame.width, frame.height);
+  if (!pass) {
+    return;
+  }
+  const unit = frame.width / frame.baseWidth;
+  pass.ctx.save();
+  pass.ctx.setTransform(1, 0, 0, 1, 0, 0);
+  pass.ctx.globalAlpha = 1;
+  pass.ctx.globalCompositeOperation = 'copy';
+  pass.ctx.filter = clipFilterCss(layer.clip, unit, layer.blur);
+  pass.ctx.drawImage(ctx.canvas as CanvasImageSource, 0, 0, frame.width, frame.height);
+  pass.ctx.restore();
+  if (needsColorPass(layer.clip)) {
+    applyColorPass(pass.ctx, layer.clip, frame);
+  }
+  if (layer.mask) {
+    applyMaskPass(pass.ctx, layer.mask, frame);
+  }
+  const output = renderEffects(pass.canvas, layer.clip.effects, effectContext(layer, frame));
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (layer.reveal) {
+    ctx.beginPath();
+    ctx.rect(layer.reveal.x0 * frame.width, layer.reveal.y0 * frame.height, (layer.reveal.x1 - layer.reveal.x0) * frame.width, (layer.reveal.y1 - layer.reveal.y0) * frame.height);
+    ctx.clip();
+  }
+  ctx.globalAlpha = clamp(layer.alpha, 0, 1);
+  ctx.globalCompositeOperation = layer.clip.blendMode ?? 'source-over';
+  ctx.drawImage(output, 0, 0);
+  ctx.restore();
 }
 
 /** Size the media is drawn at before the clip's own scale. */
@@ -762,9 +804,14 @@ export function drawLayer(ctx: Canvas2D, layer: RenderLayer, source: MediaSource
   if (layer.alpha <= 0.001) {
     return;
   }
+  if (layer.clip.kind === 'adjustment') {
+    drawAdjustmentLayer(ctx, layer, frame);
+    return;
+  }
   if (layer.clip.kind !== 'text' && !source) {
     return;
   }
+  const blend = layer.clip.blendMode ?? 'source-over';
 
   const reveal = layer.reveal;
   const clipToReveal = (target: Canvas2D) => {
@@ -789,11 +836,13 @@ export function drawLayer(ctx: Canvas2D, layer: RenderLayer, source: MediaSource
       if (layer.mask) {
         applyMaskPass(pass.ctx, layer.mask, frame);
       }
+      const output = renderEffects(pass.canvas, layer.clip.effects, effectContext(layer, frame));
 
       ctx.save();
       clipToReveal(ctx);
       ctx.globalAlpha = clamp(layer.alpha, 0, 1);
-      ctx.drawImage(pass.canvas, 0, 0);
+      ctx.globalCompositeOperation = blend;
+      ctx.drawImage(output, 0, 0);
       ctx.restore();
       return;
     }
@@ -802,6 +851,7 @@ export function drawLayer(ctx: Canvas2D, layer: RenderLayer, source: MediaSource
   ctx.save();
   clipToReveal(ctx);
   ctx.globalAlpha = clamp(layer.alpha, 0, 1);
+  ctx.globalCompositeOperation = blend;
   drawLayerContent(ctx, layer, source, frame);
   ctx.restore();
 }
@@ -817,6 +867,6 @@ export function drawFrame(ctx: Canvas2D, layers: RenderLayer[], frame: FrameSize
   ctx.restore();
 
   for (const layer of layers) {
-    drawLayer(ctx, layer, layer.clip.kind === 'text' ? null : getSource(layer), frame);
+    drawLayer(ctx, layer, layer.clip.kind === 'text' || layer.clip.kind === 'adjustment' ? null : getSource(layer), frame);
   }
 }

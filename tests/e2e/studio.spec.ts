@@ -242,3 +242,70 @@ test('animation: presets, curve editor, draggable keyframes, mask and export', a
     await file.saveAs(`${process.env.E2E_SAVE_DIR}/anim-${file.suggestedFilename()}`);
   }
 });
+
+test('effects: stack, LUT import, curves, adjustment layer, blend mode and export', async ({ page }, testInfo) => {
+  await recordClip(page, 3);
+  await openEditor(page);
+
+  const clipsOnTimeline = page.locator('div[aria-roledescription="draggable"]').filter({ has: page.locator('button[aria-label="Recortar inicio"]') });
+  await clipsOnTimeline.first().click();
+
+  // Quick add from the sidebar, then tune it in the inspector.
+  await page.getByRole('button', { name: 'Efectos', exact: true }).click();
+  await page.getByRole('button', { name: '+ Glitch', exact: true }).click();
+  const stack = page.getByTestId('effects-stack');
+  await expect(stack.getByRole('group', { name: 'Efecto Glitch' })).toBeVisible();
+  await stack.getByLabel('Glitch: Intensidad').fill('0.8');
+
+  // Add then remove an effect; undo brings it back.
+  await stack.getByLabel('Agregar efecto').selectOption('grain');
+  await expect(stack.getByRole('group', { name: 'Efecto Grano de pelicula' })).toBeVisible();
+  await stack.getByRole('button', { name: 'Quitar Grano de pelicula' }).click();
+  await expect(stack.getByRole('group', { name: 'Efecto Grano de pelicula' })).toHaveCount(0);
+  await page.locator('body').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('ControlOrMeta+z');
+  await clipsOnTimeline.first().click();
+  await expect(page.getByTestId('effects-stack').getByRole('group', { name: 'Efecto Grano de pelicula' })).toBeVisible();
+
+  await page.getByLabel('Modo de fusion').selectOption('screen');
+  await expect(page.getByLabel('Modo de fusion')).toHaveValue('screen');
+
+  // Adjustment layer over the clip: an inverting LUT, a curve and pixelation.
+  await page.getByRole('button', { name: 'Agregar capa de ajuste' }).click();
+  await expect(clipsOnTimeline.filter({ hasText: 'Ajuste' })).toHaveCount(1);
+  await page.keyboard.press('Home');
+  const adjustment = page.getByTestId('effects-stack');
+  await adjustment.getByLabel('Agregar efecto').selectOption('lut');
+  const rows = ['TITLE "Invert"', 'LUT_3D_SIZE 2'];
+  for (let b = 0; b < 2; b += 1) for (let g = 0; g < 2; g += 1) for (let r = 0; r < 2; r += 1) rows.push(`${1 - r} ${1 - g} ${1 - b}`);
+  const lutPath = testInfo.outputPath('invert.cube');
+  writeFileSync(lutPath, rows.join('\n'));
+  await adjustment.getByLabel('Archivo LUT .cube').setInputFiles(lutPath);
+  await expect(adjustment.getByText('Invert · 2³')).toBeVisible();
+
+  await adjustment.getByLabel('Agregar efecto').selectOption('curves');
+  const midtone = adjustment.getByRole('button', { name: 'Medios Maestro' });
+  await midtone.scrollIntoViewIfNeeded();
+  const point = (await midtone.boundingBox())!;
+  await page.mouse.move(point.x + point.width / 2, point.y + point.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(point.x + point.width / 2, point.y - 25, { steps: 5 });
+  await page.mouse.up();
+  await expect(adjustment.getByRole('group', { name: 'Efecto Curvas RGB' })).toBeVisible();
+
+  await adjustment.getByLabel('Agregar efecto').selectOption('pixelate');
+  await adjustment.getByLabel('Pixelado: Tamano del bloque').fill('40');
+  await adjustment.getByRole('button', { name: 'Subir Pixelado' }).click();
+  await expect(adjustment.getByRole('group').nth(1)).toHaveAttribute('aria-label', 'Efecto Pixelado');
+
+  await page.getByRole('button', { name: 'Exportar', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('radio', { name: '720p' }).click();
+  const download = page.waitForEvent('download', { timeout: 90_000 });
+  await dialog.getByRole('button', { name: 'Exportar' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/\.(mp4|webm)$/);
+  if (process.env.E2E_SAVE_DIR) {
+    await file.saveAs(`${process.env.E2E_SAVE_DIR}/fx-${file.suggestedFilename()}`);
+  }
+});

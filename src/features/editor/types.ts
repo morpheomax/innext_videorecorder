@@ -2,7 +2,39 @@ import type { StudioFormat } from '../../core/compositor/stream-compositor';
 
 export type EditorTrackId = string;
 
-export type EditorClipKind = 'video' | 'audio' | 'image' | 'text';
+/** `adjustment`: no content of its own, applies its color and effects to the tracks below. */
+export type EditorClipKind = 'video' | 'audio' | 'image' | 'text' | 'adjustment';
+
+/** How a clip mixes with what is under it (canvas composite operations). */
+export type BlendMode =
+  | 'source-over'
+  | 'multiply'
+  | 'screen'
+  | 'overlay'
+  | 'darken'
+  | 'lighten'
+  | 'color-dodge'
+  | 'color-burn'
+  | 'hard-light'
+  | 'soft-light'
+  | 'difference'
+  | 'exclusion'
+  | 'hue'
+  | 'saturation'
+  | 'color'
+  | 'luminosity'
+  | 'lighter';
+
+export type EffectType = 'chromaKey' | 'lut' | 'curves' | 'colorWheels' | 'sharpen' | 'grain' | 'glitch' | 'pixelate' | 'shadow' | 'glow' | 'stroke';
+export type EffectParamValue = number | string | boolean | number[];
+
+/** One effect in a clip's stack (applied top to bottom). */
+export interface EffectInstance {
+  id: string;
+  type: EffectType;
+  enabled: boolean;
+  params: Record<string, EffectParamValue>;
+}
 
 /** Clip properties that can be animated with keyframes. */
 export type KeyframeProperty =
@@ -150,6 +182,9 @@ export interface EditorClip {
   mask?: ClipMask;
   /** Blurs fast transform animation (position, scale, rotation). */
   motionBlur?: boolean;
+  /** Effect stack (WebGL color/key/distort, then Canvas2D stylize). */
+  effects?: EffectInstance[];
+  blendMode?: BlendMode;
 }
 
 export interface EditorAsset {

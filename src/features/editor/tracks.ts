@@ -29,7 +29,7 @@ export function getDefaultTrackId(kind: EditorClip['kind']): EditorTrackId {
     return 'audio-1';
   }
 
-  if (kind === 'text') {
+  if (kind === 'text' || kind === 'adjustment') {
     return 'overlay-1';
   }
 
@@ -41,7 +41,7 @@ export function getCompatibleTrackIds(kind: EditorClip['kind']) {
     return EDITOR_TRACKS.filter((track) => track.kind === 'audio').map((track) => track.id);
   }
 
-  if (kind === 'text') {
+  if (kind === 'text' || kind === 'adjustment') {
     return EDITOR_TRACKS.filter((track) => track.kind === 'overlay').map((track) => track.id);
   }
 

@@ -3,10 +3,13 @@ import { FILTER_PRESETS, TRANSITION_TYPES } from '../../core/engine/composition'
 import { animatedProperties, clearKeyframes, DEFAULT_MASK, formatPropertyValue, hasKeyframes, keyframeAt, keyframeTimes, propertyInfo, removeKeyframe, setKeyframe, setKeyframeEasing, valueAt, withBaseValue } from '../../features/editor/model/keyframes';
 import { applyAnimationPreset, presetsFor, type AnimationPresetKind } from '../../features/editor/model/animation-presets';
 import { GraphEditor } from './GraphEditor';
+import { EffectsStack } from './EffectsStack';
+import { BLEND_MODES } from '../../features/editor/model/effects';
+import { supportsGlEffects } from '../../core/engine/effects-render';
 import { MIN_CLIP_LENGTH as MIN_CLIP_DURATION } from '../../features/editor/model/edit-ops';
 import { formatTimecode, parseTimecode } from '../../features/editor/model/time';
 import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isVisualClip, MAX_SPEED, MIN_SPEED } from '../../features/editor/timeline-utils';
-import type { ClipAdjustments, ClipTransition, EditorClip, EditorTrackDefinition, KeyframeEasing, KeyframeProperty, TextStyle, TransitionType } from '../../features/editor/types';
+import type { BlendMode, ClipAdjustments, ClipTransition, EditorClip, EditorTrackDefinition, KeyframeEasing, KeyframeProperty, TextStyle, TransitionType } from '../../features/editor/types';
 import { Icon } from '../ui/Icon';
 import { ToolbarIcon } from './EditorIcons';
 
@@ -37,6 +40,8 @@ export interface ClipInspectorProps {
   /** Transition with the previous clip (overlap), if any. */
   overlapIn?: { type: TransitionType; duration: number } | null;
   overlapOut?: { type: TransitionType; duration: number } | null;
+  /** Short status message (LUT loaded, parse errors). */
+  onNotify?: (message: string) => void;
 }
 
 /** Text field that shows a timecode and accepts timecode, seconds or frames. */
@@ -221,16 +226,17 @@ function TransitionEditor({ label, value, maxDuration, onChange }: { label: stri
   );
 }
 
-export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit, onEndEdit, onSeek, onSplit, onCopy, onDuplicate, onDelete, onNudge, onToggleReverse, onTrimEdge, onSlip, onTransition, fps, overlapIn, overlapOut }: ClipInspectorProps) {
+export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit, onEndEdit, onSeek, onSplit, onCopy, onDuplicate, onDelete, onNudge, onToggleReverse, onTrimEdge, onSlip, onTransition, fps, overlapIn, overlapOut, onNotify }: ClipInspectorProps) {
   const duration = clipDuration(clip);
   const localTime = clamp(currentTime - clip.startTime, 0, duration);
   const playheadInside = currentTime >= clip.startTime && currentTime <= clip.startTime + duration;
   const visual = isVisualClip(clip);
   const media = isMediaClip(clip);
+  const adjustmentLayer = clip.kind === 'adjustment';
   const speed = clipSpeed(clip);
   const adjustments = clip.adjustments ?? {};
   const style = clip.textStyle ?? {};
-  const compatibleTracks = tracks.filter((track) => (clip.kind === 'audio' ? track.kind === 'audio' : clip.kind === 'text' ? track.kind === 'overlay' : track.kind === 'video'));
+  const compatibleTracks = tracks.filter((track) => (clip.kind === 'audio' ? track.kind === 'audio' : clip.kind === 'text' || adjustmentLayer ? track.kind === 'overlay' : track.kind === 'video'));
   const times = keyframeTimes(clip);
   const animatedList = animatedProperties(clip);
   const easingAtPlayhead = animatedList.map((property) => keyframeAt(clip, property, localTime)).find(Boolean)?.easing;
@@ -447,18 +453,28 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
           <p className="ui-hint -mt-1">
             El rombo crea un keyframe en el playhead. Con keyframes, mover el clip en el preview anima la propiedad.
           </p>
-          {prop('x')}
-          {prop('y')}
-          {prop('scale')}
-          {prop('rotation')}
+          {adjustmentLayer ? (
+            <p className="ui-hint">Una capa de ajuste aplica su color, mascara y efectos a todo lo que esta debajo. La opacidad mezcla el resultado.</p>
+          ) : (
+            <>
+              {prop('x')}
+              {prop('y')}
+              {prop('scale')}
+              {prop('rotation')}
+            </>
+          )}
           {prop('opacity')}
-          {prop('anchorX', 'Punto de anclaje X')}
-          {prop('anchorY', 'Punto de anclaje Y')}
-          <label className="flex items-center justify-between text-xs" title="Difumina el movimiento rapido de posicion, escala y rotacion, como una camara real">
+          {adjustmentLayer ? null : (
+            <>
+              {prop('anchorX', 'Punto de anclaje X')}
+              {prop('anchorY', 'Punto de anclaje Y')}
+            </>
+          )}
+          {adjustmentLayer ? null : <label className="flex items-center justify-between text-xs" title="Difumina el movimiento rapido de posicion, escala y rotacion, como una camara real">
             <span className="text-zinc-400">Desenfoque de movimiento</span>
             <input type="checkbox" checked={Boolean(clip.motionBlur)} onChange={(event) => onUpdate({ motionBlur: event.target.checked })} className="h-3.5 w-3.5 accent-emerald-400" aria-label="Desenfoque de movimiento" />
-          </label>
-          {clip.kind !== 'text' ? (
+          </label>}
+          {clip.kind !== 'text' && !adjustmentLayer ? (
             <label className="block">
               <span className="ui-label mb-1.5 block">Ajuste al cuadro</span>
               <select className="ui-select h-8 w-full text-xs" value={clip.fit ?? (clip.trackId === 'video-1' ? 'cover' : 'contain')} onChange={(event) => onUpdate({ fit: event.target.value as 'cover' | 'contain' })}>
@@ -569,7 +585,7 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
         </Section>
       ) : null}
 
-      {visual && clip.kind !== 'text' ? (
+      {visual && clip.kind !== 'text' && !adjustmentLayer ? (
         <Section title="Recorte" defaultOpen={false}>
           {prop('cropLeft', 'Izquierda')}
           {prop('cropRight', 'Derecha')}
@@ -737,6 +753,33 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
           <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm w-full" onClick={() => onUpdate({ adjustments: undefined, filter: 'none' })} disabled={!clip.adjustments && (clip.filter ?? 'none') === 'none'}>
             Restablecer color
           </button>
+        </Section>
+      ) : null}
+
+      {visual ? (
+        <Section
+          title="Efectos"
+          defaultOpen={Boolean(clip.effects?.length) || adjustmentLayer}
+          badge={clip.effects?.length ? <span className="rounded bg-violet-400/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-200">{clip.effects.length}</span> : null}
+        >
+          <label className="block">
+            <span className="ui-label mb-1.5 block">Modo de fusion</span>
+            <select className="ui-select h-8 w-full text-xs" aria-label="Modo de fusion" value={clip.blendMode ?? 'source-over'} onChange={(event) => onUpdate({ blendMode: event.target.value === 'source-over' ? undefined : (event.target.value as BlendMode) })}>
+              {BLEND_MODES.map((mode) => (
+                <option key={mode.value} value={mode.value}>
+                  {mode.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <EffectsStack
+            effects={clip.effects ?? []}
+            onChange={(effects, isLive) => (isLive ? live : onUpdate)({ effects: effects.length ? effects : undefined })}
+            onBegin={onBeginEdit}
+            onEnd={onEndEdit}
+            notify={(message) => onNotify?.(message)}
+            glAvailable={supportsGlEffects()}
+          />
         </Section>
       ) : null}
     </div>

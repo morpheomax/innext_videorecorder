@@ -133,7 +133,7 @@ export function useEditorProjectStorage({
         const blob = clip.assetId ? snapshot.files.get(clip.assetId) : undefined;
         return { ...clip, blob, url: blob ? URL.createObjectURL(blob) : undefined };
       });
-      const missingMedia = nextClips.filter((clip) => clip.kind !== 'text' && !clip.blob).length;
+      const missingMedia = nextClips.filter((clip) => clip.kind !== 'text' && clip.kind !== 'adjustment' && !clip.blob).length;
 
       setProjectFormat(snapshot.project.format ?? '16:9');
       setProjectFps(snapshot.project.fps);

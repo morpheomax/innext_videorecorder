@@ -22,7 +22,12 @@ export function sortClips(a: EditorClip, b: EditorClip) {
 }
 
 export function isVisualClip(clip: EditorClip) {
-  return clip.kind === 'video' || clip.kind === 'image' || clip.kind === 'text';
+  return clip.kind === 'video' || clip.kind === 'image' || clip.kind === 'text' || clip.kind === 'adjustment';
+}
+
+/** Clips that live on overlay tracks (titles and adjustment layers). */
+export function isOverlayClip(clip: Pick<EditorClip, 'kind'>) {
+  return clip.kind === 'text' || clip.kind === 'adjustment';
 }
 
 export function isMediaClip(clip: EditorClip) {
