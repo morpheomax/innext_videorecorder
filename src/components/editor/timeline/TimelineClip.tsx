@@ -49,6 +49,8 @@ export interface TimelineClipItemProps {
   tool: TimelineTool;
   /** Pointer down on the clip body with a tool other than select (blade, slip, slide, hand). */
   onToolPointerDown: (event: React.PointerEvent<HTMLDivElement>, clip: EditorClip) => void;
+  /** Pointer down on a keyframe diamond (drag to retime, click to seek). */
+  onKeyframePointerDown: (event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip, time: number) => void;
 }
 
 export function TimelineClipItem({
@@ -69,6 +71,7 @@ export function TimelineClipItem({
   overlapsAfter,
   tool,
   onToolPointerDown,
+  onKeyframePointerDown,
 }: TimelineClipItemProps) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: `clip:${clip.id}`,
@@ -179,13 +182,26 @@ export function TimelineClipItem({
           aria-hidden="true"
         />
       ) : null}
-      {keyframeTimes(clip).map((time) => (
-        <span
-          key={time}
-          className="pointer-events-none absolute bottom-0.5 z-10 h-2 w-2 -translate-x-1/2 rotate-45 rounded-[1px] border border-black/40 bg-amber-300"
+      {keyframeTimes(clip).map((time, index) => (
+        <button
+          // Index keys keep the element (and the drag) alive while its time changes.
+          key={index}
+          type="button"
+          className={[
+            'absolute bottom-0 z-20 flex h-3.5 w-3.5 -translate-x-1/2 items-center justify-center',
+            tool === 'select' && !isTrackLocked ? 'cursor-ew-resize' : 'pointer-events-none',
+          ].join(' ')}
           style={{ left: (time / Math.max(clipDuration(clip), 0.001)) * width }}
-          aria-hidden="true"
-        />
+          title={`Keyframe en ${time.toFixed(2)} s. Arrastra para moverlo, clic para ir.`}
+          aria-label={`Keyframe en ${time.toFixed(2)} s`}
+          onClick={(event) => event.stopPropagation()}
+          onPointerDown={(event) => {
+            event.stopPropagation();
+            onKeyframePointerDown(event, clip, time);
+          }}
+        >
+          <span className="block h-2 w-2 rotate-45 rounded-[1px] border border-black/40 bg-amber-300 hover:bg-white" />
+        </button>
       ))}
       <div className="relative z-10 flex items-baseline gap-2">
         <span className="truncate text-[11px] font-medium">

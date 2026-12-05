@@ -64,7 +64,7 @@ import { collectSnapTargets, snapRange } from '../../features/editor/model/snap'
 import { DEFAULT_FPS, formatTimecode, frameOf, normalizeFps, parseTimecode, PROJECT_FPS_OPTIONS, snapToFrame, type ProjectFps } from '../../features/editor/model/time';
 import { useEditorProjectStorage } from '../../features/editor/use-editor-project-storage';
 import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isVisualClip, sortClips } from '../../features/editor/timeline-utils';
-import { hasKeyframes, setKeyframe } from '../../features/editor/model/keyframes';
+import { hasKeyframes, moveKeyframesAt, setKeyframe } from '../../features/editor/model/keyframes';
 import {
   clipAudioGain,
   drawFrame,
@@ -86,7 +86,8 @@ interface StudioEditorProps {
 /** Pointer edit in progress; `baseClips` is the timeline when the drag started. */
 type DragMode =
   | { type: 'trim-start' | 'trim-end' | 'slip' | 'slide'; clipId: string; startX: number; baseClips: EditorClip[] }
-  | { type: 'roll'; leftId: string; rightId: string; startX: number; baseClips: EditorClip[] };
+  | { type: 'roll'; leftId: string; rightId: string; startX: number; baseClips: EditorClip[] }
+  | { type: 'keyframe'; clipId: string; time: number; startX: number; baseClips: EditorClip[]; moved: boolean };
 
 /** Rectangle selection, timeline pan (hand tool) or marker drag in progress. */
 type PointerGesture =
@@ -1016,6 +1017,23 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       const deltaSeconds = (event.clientX - drag.startX) / zoom;
       const threshold = SNAP_PIXELS / zoom;
 
+      if (drag.type === 'keyframe') {
+        const target = base.find((entry) => entry.id === drag.clipId);
+        if (!target || (!drag.moved && Math.abs(event.clientX - drag.startX) < 3)) {
+          return;
+        }
+        drag.moved = true;
+        const length = clipDuration(target);
+        const raw = drag.time + deltaSeconds;
+        // Snap to the playhead when it is inside the clip.
+        const playheadLocal = playhead.get() - target.startTime;
+        const snapped = snapEnabled && Math.abs(raw - playheadLocal) <= threshold ? playheadLocal : raw;
+        const to = Math.min(length, Math.max(0, snapToFrame(snapped, projectFps)));
+        setSnapGuideTime(snapped === playheadLocal ? playhead.get() : null);
+        setClips(base.map((entry) => (entry.id === target.id ? { ...entry, keyframes: moveKeyframesAt(entry.keyframes, drag.time, to, length) } : entry)));
+        return;
+      }
+
       if (drag.type === 'roll') {
         const left = base.find((entry) => entry.id === drag.leftId);
         const right = base.find((entry) => entry.id === drag.rightId);
@@ -1062,6 +1080,13 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   };
 
   pointerUpHandlerRef.current = () => {
+    const drag = dragRef.current;
+    if (drag?.type === 'keyframe' && !drag.moved) {
+      const target = clipsRef.current.find((entry) => entry.id === drag.clipId);
+      if (target) {
+        seekTo(target.startTime + drag.time);
+      }
+    }
     const gesture = gestureRef.current;
     gestureRef.current = null;
     if (gesture?.type === 'marquee') {
@@ -1304,6 +1329,19 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     }
     beginHistoryTransaction(clips);
     dragRef.current = { type: edge === 'start' ? 'trim-start' : 'trim-end', clipId: clip.id, startX: event.clientX, baseClips: clips };
+  }
+
+  function beginKeyframeDrag(event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip, time: number) {
+    if (event.button !== 0) {
+      return;
+    }
+    if (isTrackLocked(clip.trackId)) {
+      ensureToast('La pista esta bloqueada. Desbloqueala para editarla.');
+      return;
+    }
+    setSelectedClipId(clip.id);
+    beginHistoryTransaction(clips);
+    dragRef.current = { type: 'keyframe', clipId: clip.id, time, startX: event.clientX, baseClips: clips, moved: false };
   }
 
   function beginTrimStart(event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip) {
@@ -4133,6 +4171,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                         }}
                         tool={timelineTool}
                         onToolPointerDown={handleToolPointerDown}
+                        onKeyframePointerDown={beginKeyframeDrag}
                         onLanePointerDown={handleLanePointerDown}
                       />
                     );

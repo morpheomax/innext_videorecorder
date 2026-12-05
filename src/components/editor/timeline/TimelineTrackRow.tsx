@@ -52,6 +52,7 @@ export interface TimelineTrackRowProps {
   onTransitionRemove: (incomingId: string) => void;
   tool: TimelineTool;
   onToolPointerDown: (event: React.PointerEvent<HTMLDivElement>, clip: EditorClip) => void;
+  onKeyframePointerDown: (event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip, time: number) => void;
   /** Pointer down on an empty part of the lane (seek, rectangle selection or pan). */
   onLanePointerDown: (event: React.PointerEvent<HTMLDivElement>, trackId: EditorTrackId) => void;
 }
@@ -112,6 +113,7 @@ export function TimelineTrackRow({
   onTransitionRemove,
   tool,
   onToolPointerDown,
+  onKeyframePointerDown,
   onLanePointerDown,
 }: TimelineTrackRowProps) {
   const [transitionMenu, setTransitionMenu] = useState<{ id: string; left: number; top: number } | null>(null);
@@ -355,6 +357,7 @@ export function TimelineTrackRow({
             overlapsAfter={Boolean(overlapAfter(laneClips, clip))}
             tool={tool}
             onToolPointerDown={onToolPointerDown}
+            onKeyframePointerDown={onKeyframePointerDown}
           />
         ))}
         {transitions.map((transition) => {

@@ -5,8 +5,31 @@ export type EditorTrackId = string;
 export type EditorClipKind = 'video' | 'audio' | 'image' | 'text';
 
 /** Clip properties that can be animated with keyframes. */
-export type KeyframeProperty = 'x' | 'y' | 'scale' | 'opacity' | 'rotation' | 'volume';
-export type KeyframeEasing = 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'hold';
+export type KeyframeProperty =
+  | 'x'
+  | 'y'
+  | 'scale'
+  | 'opacity'
+  | 'rotation'
+  | 'volume'
+  | 'anchorX'
+  | 'anchorY'
+  | 'cropLeft'
+  | 'cropRight'
+  | 'cropTop'
+  | 'cropBottom'
+  | 'blur'
+  | 'textReveal'
+  | 'maskX'
+  | 'maskY'
+  | 'maskWidth'
+  | 'maskHeight'
+  | 'maskFeather';
+/** `bezier` uses the keyframe's own handles (like a CSS cubic-bezier). */
+export type KeyframeEasing = 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'hold' | 'bezier';
+
+/** cubic-bezier(x1, y1, x2, y2); y may leave 0..1 for overshoot. */
+export type BezierHandles = [number, number, number, number];
 
 export interface Keyframe {
   /** Seconds from the start of the clip on the timeline. */
@@ -14,6 +37,22 @@ export interface Keyframe {
   value: number;
   /** Interpolation from this keyframe to the next one. */
   easing: KeyframeEasing;
+  /** Handles when `easing` is `bezier`. */
+  bezier?: BezierHandles;
+}
+
+/** Shape that limits where a clip is visible. Values are fractions of the frame. */
+export interface ClipMask {
+  shape: 'rectangle' | 'ellipse';
+  /** Center. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Soft edge in pixels at the authored width. */
+  feather: number;
+  /** Show everything except the shape. */
+  invert?: boolean;
 }
 
 export type ClipKeyframes = Partial<Record<KeyframeProperty, Keyframe[]>>;
@@ -98,6 +137,19 @@ export interface EditorClip {
   fit?: 'cover' | 'contain';
   /** Marks subtitle clips (imported from or exported to SRT/VTT). */
   caption?: boolean;
+  /** Anchor point relative to the layer box (-0.5..0.5, 0 = center): rotation and scale pivot. */
+  anchorX?: number;
+  anchorY?: number;
+  /** Fraction of the media cut from each side (0..0.9). */
+  cropLeft?: number;
+  cropRight?: number;
+  cropTop?: number;
+  cropBottom?: number;
+  /** Fraction of the text shown (0..1, typewriter). */
+  textReveal?: number;
+  mask?: ClipMask;
+  /** Blurs fast transform animation (position, scale, rotation). */
+  motionBlur?: boolean;
 }
 
 export interface EditorAsset {

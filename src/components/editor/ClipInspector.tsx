@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { FILTER_PRESETS, TRANSITION_TYPES } from '../../core/engine/composition';
-import { clearKeyframes, hasKeyframes, keyframeAt, keyframeTimes, removeKeyframe, setKeyframe, setKeyframeEasing, valueAt } from '../../features/editor/model/keyframes';
+import { animatedProperties, clearKeyframes, DEFAULT_MASK, formatPropertyValue, hasKeyframes, keyframeAt, keyframeTimes, propertyInfo, removeKeyframe, setKeyframe, setKeyframeEasing, valueAt, withBaseValue } from '../../features/editor/model/keyframes';
+import { applyAnimationPreset, presetsFor, type AnimationPresetKind } from '../../features/editor/model/animation-presets';
+import { GraphEditor } from './GraphEditor';
 import { MIN_CLIP_LENGTH as MIN_CLIP_DURATION } from '../../features/editor/model/edit-ops';
 import { formatTimecode, parseTimecode } from '../../features/editor/model/time';
 import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isVisualClip, MAX_SPEED, MIN_SPEED } from '../../features/editor/timeline-utils';
@@ -93,6 +95,13 @@ const EASING_OPTIONS: Array<{ value: KeyframeEasing; label: string }> = [
   { value: 'ease-in', label: 'Acelerar' },
   { value: 'ease-out', label: 'Frenar' },
   { value: 'hold', label: 'Mantener' },
+  { value: 'bezier', label: 'Personalizada (curva)' },
+];
+
+const PRESET_GROUPS: Array<{ kind: AnimationPresetKind; label: string }> = [
+  { kind: 'in', label: 'Entrada' },
+  { kind: 'emphasis', label: 'Enfasis (en el playhead)' },
+  { kind: 'out', label: 'Salida' },
 ];
 
 const SPEED_PRESETS = [0.25, 0.5, 1, 1.5, 2, 4];
@@ -223,7 +232,11 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
   const style = clip.textStyle ?? {};
   const compatibleTracks = tracks.filter((track) => (clip.kind === 'audio' ? track.kind === 'audio' : clip.kind === 'text' ? track.kind === 'overlay' : track.kind === 'video'));
   const times = keyframeTimes(clip);
-  const easingAtPlayhead = (['x', 'y', 'scale', 'rotation', 'opacity', 'volume'] as KeyframeProperty[]).map((property) => keyframeAt(clip, property, localTime)).find(Boolean)?.easing;
+  const animatedList = animatedProperties(clip);
+  const easingAtPlayhead = animatedList.map((property) => keyframeAt(clip, property, localTime)).find(Boolean)?.easing;
+  const [presetDuration, setPresetDuration] = useState(0.6);
+  const [graphChoice, setGraphChoice] = useState<KeyframeProperty | null>(null);
+  const graphProperty = graphChoice && animatedList.includes(graphChoice) ? graphChoice : animatedList[0] ?? null;
 
   /** Live edit: inside a slider transaction, no history step per tick. */
   const live = (patch: Partial<EditorClip>) => onUpdate(patch, { commitHistory: false });
@@ -232,8 +245,40 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
     if (hasKeyframes(clip, property)) {
       live({ keyframes: setKeyframe(clip, property, localTime, value) });
     } else {
-      live({ [property]: value } as Partial<EditorClip>);
+      live(withBaseValue(clip, property, value));
     }
+  }
+
+  /** Slider for an animatable property, with its keyframe toggle. */
+  function prop(property: KeyframeProperty, label?: string) {
+    const info = propertyInfo(property);
+    return (
+      <Slider
+        key={property}
+        label={label ?? info.label}
+        value={valueAt(clip, property, localTime)}
+        min={info.min}
+        max={info.max}
+        step={info.step}
+        format={(value) => formatPropertyValue(property, value)}
+        onChange={(value) => animated(property, value)}
+        onBegin={onBeginEdit}
+        onEnd={onEndEdit}
+        keyframe={keyframeToggle(property)}
+      />
+    );
+  }
+
+  /** Removes the animation of these properties, keeping the value at the playhead. */
+  function clearAnimation(properties: KeyframeProperty[]) {
+    let next: EditorClip = clip;
+    let patch: Partial<EditorClip> = {};
+    properties.forEach((property) => {
+      const base = withBaseValue(next, property, valueAt(next, property, localTime));
+      patch = { ...patch, ...base };
+      next = { ...next, ...base, keyframes: clearKeyframes(next, property) };
+    });
+    onUpdate({ ...patch, keyframes: next.keyframes });
   }
 
   function keyframeToggle(property: KeyframeProperty) {
@@ -376,6 +421,7 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
           </div>
           {slider({ label: 'Grosor del borde', value: style.strokeWidth ?? 0, min: 0, max: 0.3, step: 0.01, format: percent, onChange: (value) => live({ textStyle: { ...style, strokeWidth: value } }) })}
           {slider({ label: 'Ancho maximo', value: style.maxWidth ?? 0.86, min: 0.2, max: 1, step: 0.01, format: percent, onChange: (value) => live({ textStyle: { ...style, maxWidth: value } }) })}
+          {prop('textReveal')}
           <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs">
             <label className="flex items-center gap-2">
               <input type="checkbox" className="h-3.5 w-3.5 accent-emerald-400" checked={style.box !== false} onChange={(event) => setStyle({ box: event.target.checked })} />
@@ -401,11 +447,17 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
           <p className="ui-hint -mt-1">
             El rombo crea un keyframe en el playhead. Con keyframes, mover el clip en el preview anima la propiedad.
           </p>
-          {slider({ label: 'Posicion X', value: valueAt(clip, 'x', localTime), min: -0.5, max: 1.5, step: 0.005, format: percent, onChange: (value) => animated('x', value), keyframe: keyframeToggle('x') })}
-          {slider({ label: 'Posicion Y', value: valueAt(clip, 'y', localTime), min: -0.5, max: 1.5, step: 0.005, format: percent, onChange: (value) => animated('y', value), keyframe: keyframeToggle('y') })}
-          {slider({ label: 'Escala', value: valueAt(clip, 'scale', localTime), min: 0.05, max: 4, step: 0.01, format: (value) => `${value.toFixed(2)}x`, onChange: (value) => animated('scale', value), keyframe: keyframeToggle('scale') })}
-          {slider({ label: 'Rotacion', value: valueAt(clip, 'rotation', localTime), min: -360, max: 360, step: 1, format: (value) => `${Math.round(value)}°`, onChange: (value) => animated('rotation', value), keyframe: keyframeToggle('rotation') })}
-          {slider({ label: 'Opacidad', value: valueAt(clip, 'opacity', localTime), min: 0, max: 1, step: 0.01, format: percent, onChange: (value) => animated('opacity', value), keyframe: keyframeToggle('opacity') })}
+          {prop('x')}
+          {prop('y')}
+          {prop('scale')}
+          {prop('rotation')}
+          {prop('opacity')}
+          {prop('anchorX', 'Punto de anclaje X')}
+          {prop('anchorY', 'Punto de anclaje Y')}
+          <label className="flex items-center justify-between text-xs" title="Difumina el movimiento rapido de posicion, escala y rotacion, como una camara real">
+            <span className="text-zinc-400">Desenfoque de movimiento</span>
+            <input type="checkbox" checked={Boolean(clip.motionBlur)} onChange={(event) => onUpdate({ motionBlur: event.target.checked })} className="h-3.5 w-3.5 accent-emerald-400" aria-label="Desenfoque de movimiento" />
+          </label>
           {clip.kind !== 'text' ? (
             <label className="block">
               <span className="ui-label mb-1.5 block">Ajuste al cuadro</span>
@@ -457,19 +509,123 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
                 <button
                   type="button"
                   className="ui-btn ui-btn-ghost ui-btn-sm ml-auto h-6 px-1.5 text-[10px] text-rose-300"
-                  onClick={() => {
-                    let next: EditorClip = clip;
-                    (['x', 'y', 'scale', 'rotation', 'opacity'] as KeyframeProperty[]).forEach((property) => {
-                      next = { ...next, [property]: valueAt(next, property, localTime), keyframes: clearKeyframes(next, property) };
-                    });
-                    onUpdate({ keyframes: next.keyframes, x: next.x, y: next.y, scale: next.scale, rotation: next.rotation, opacity: next.opacity });
-                  }}
+                  onClick={() => clearAnimation(animatedList.filter((property) => property !== 'volume'))}
                 >
                   Quitar animacion
                 </button>
               </div>
             </div>
           ) : null}
+        </Section>
+      ) : null}
+
+      {visual ? (
+        <Section title="Animacion" defaultOpen={false}>
+          <p className="ui-hint -mt-1">Crea keyframes listos para editar. Entrada al inicio del clip, salida al final y enfasis en el playhead.</p>
+          {slider({ label: 'Duracion', value: presetDuration, min: 0.1, max: Math.max(0.2, Math.min(5, duration)), step: 0.05, format: (value) => `${value.toFixed(2)} s`, onChange: setPresetDuration })}
+          {PRESET_GROUPS.map((group) => (
+            <div key={group.kind}>
+              <p className="ui-label mb-1">{group.label}</p>
+              <div className="flex flex-wrap gap-1">
+                {presetsFor(clip, group.kind).map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className="ui-btn ui-btn-sm h-6 px-2 text-[11px]"
+                    title={preset.duration === 'whole' ? 'Dura todo el clip' : undefined}
+                    onClick={() => onUpdate({ keyframes: applyAnimationPreset(clip, preset.id, presetDuration, localTime) })}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </Section>
+      ) : null}
+
+      {graphProperty ? (
+        <Section title="Curvas" defaultOpen={false} badge={<span className="rounded bg-amber-300/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">{animatedList.length}</span>}>
+          <label className="flex items-center justify-between gap-2 text-xs">
+            <span className="text-zinc-400">Propiedad</span>
+            <select className="ui-select h-7 w-auto text-xs" value={graphProperty} onChange={(event) => setGraphChoice(event.target.value as KeyframeProperty)} aria-label="Propiedad de la curva">
+              {animatedList.map((property) => (
+                <option key={property} value={property}>
+                  {propertyInfo(property).label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <GraphEditor
+            clip={clip}
+            property={graphProperty}
+            localTime={localTime}
+            fps={fps}
+            onChange={(keyframes) => live({ keyframes })}
+            onBegin={onBeginEdit}
+            onEnd={onEndEdit}
+            onSeek={(time) => onSeek(clip.startTime + time)}
+          />
+        </Section>
+      ) : null}
+
+      {visual && clip.kind !== 'text' ? (
+        <Section title="Recorte" defaultOpen={false}>
+          {prop('cropLeft', 'Izquierda')}
+          {prop('cropRight', 'Derecha')}
+          {prop('cropTop', 'Arriba')}
+          {prop('cropBottom', 'Abajo')}
+          <button
+            type="button"
+            className="ui-btn ui-btn-ghost ui-btn-sm w-full"
+            onClick={() => {
+              const keyframes = (['cropLeft', 'cropRight', 'cropTop', 'cropBottom'] as KeyframeProperty[]).reduce((current, property) => clearKeyframes({ ...clip, keyframes: current }, property), clip.keyframes);
+              onUpdate({ cropLeft: 0, cropRight: 0, cropTop: 0, cropBottom: 0, keyframes });
+            }}
+          >
+            Quitar recorte
+          </button>
+        </Section>
+      ) : null}
+
+      {visual ? (
+        <Section title="Mascara" defaultOpen={false}>
+          <label className="block">
+            <span className="ui-label mb-1.5 block">Forma</span>
+            <select
+              className="ui-select h-8 w-full text-xs"
+              aria-label="Forma de la mascara"
+              value={clip.mask?.shape ?? ''}
+              onChange={(event) => {
+                const shape = event.target.value as '' | 'rectangle' | 'ellipse';
+                if (!shape) {
+                  const keyframes = (['maskX', 'maskY', 'maskWidth', 'maskHeight', 'maskFeather'] as KeyframeProperty[]).reduce((current, property) => clearKeyframes({ ...clip, keyframes: current }, property), clip.keyframes);
+                  onUpdate({ mask: undefined, keyframes });
+                  return;
+                }
+                onUpdate({ mask: { ...(clip.mask ?? DEFAULT_MASK), shape } });
+              }}
+            >
+              <option value="">Sin mascara</option>
+              <option value="rectangle">Rectangulo</option>
+              <option value="ellipse">Elipse</option>
+            </select>
+          </label>
+          {clip.mask ? (
+            <>
+              {prop('maskX', 'Centro X')}
+              {prop('maskY', 'Centro Y')}
+              {prop('maskWidth', 'Ancho')}
+              {prop('maskHeight', 'Alto')}
+              {prop('maskFeather', 'Suavizado del borde')}
+              <label className="flex items-center justify-between text-xs">
+                <span className="text-zinc-400">Invertir (ocultar el interior)</span>
+                <input type="checkbox" checked={Boolean(clip.mask.invert)} onChange={(event) => clip.mask && onUpdate({ mask: { ...clip.mask, invert: event.target.checked } })} className="h-3.5 w-3.5 accent-emerald-400" />
+              </label>
+            </>
+          ) : (
+            <p className="ui-hint">Una mascara muestra solo una zona del clip. Sus medidas se pueden animar con keyframes.</p>
+          )}
         </Section>
       ) : null}
 
@@ -576,7 +732,7 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
           {slider({ label: 'Saturacion', value: adjustments.saturation ?? 0, min: -1, max: 1, step: 0.01, format: signed, onChange: (value) => setAdjustment('saturation', value) })}
           {slider({ label: 'Temperatura', value: adjustments.temperature ?? 0, min: -1, max: 1, step: 0.01, format: signed, onChange: (value) => setAdjustment('temperature', value) })}
           {slider({ label: 'Tono', value: adjustments.hue ?? 0, min: -180, max: 180, step: 1, format: (value) => `${Math.round(value)}°`, onChange: (value) => setAdjustment('hue', value) })}
-          {slider({ label: 'Desenfoque', value: adjustments.blur ?? 0, min: 0, max: 40, step: 0.5, format: (value) => `${value.toFixed(1)} px`, onChange: (value) => setAdjustment('blur', value) })}
+          {prop('blur')}
           {slider({ label: 'Vineta', value: adjustments.vignette ?? 0, min: 0, max: 1, step: 0.01, format: percent, onChange: (value) => setAdjustment('vignette', value) })}
           <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm w-full" onClick={() => onUpdate({ adjustments: undefined, filter: 'none' })} disabled={!clip.adjustments && (clip.filter ?? 'none') === 'none'}>
             Restablecer color

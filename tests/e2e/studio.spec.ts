@@ -188,3 +188,57 @@ test('precision tools: blade, rectangle selection, markers, in/out extract and J
   await page.keyboard.press('k');
   await expect(page.getByTestId('shuttle-rate')).toHaveCount(0);
 });
+
+test('animation: presets, curve editor, draggable keyframes, mask and export', async ({ page }) => {
+  await recordClip(page, 3);
+  await openEditor(page);
+
+  const clipsOnTimeline = page.locator('div[aria-roledescription="draggable"]').filter({ has: page.locator('button[aria-label="Recortar inicio"]') });
+  await clipsOnTimeline.first().click();
+
+  // Entrance preset: keyframes appear on the clip.
+  await page.locator('summary', { hasText: 'Animacion' }).click();
+  await page.getByRole('button', { name: 'Desde la izquierda' }).click();
+  await expect(page.getByRole('button', { name: 'Keyframe en 0.00 s', exact: true })).toBeVisible();
+  const second = page.getByRole('button', { name: 'Keyframe en 0.60 s', exact: true });
+  await expect(second).toBeVisible();
+
+  // Curve editor: overshoot curve on the first segment.
+  await page.locator('summary', { hasText: 'Curvas' }).click();
+  await expect(page.getByTestId('graph-editor')).toBeVisible();
+  await page.getByRole('img', { name: /^Curva de / }).getByRole('button').first().click();
+  await page.getByTestId('graph-editor').getByRole('button', { name: 'Rebote', exact: true }).click();
+  await expect(page.getByText('cubic-bezier(0.34, 1.56, 0.64, 1)')).toBeVisible();
+
+  // Drag the second keyframe later on the timeline.
+  const box = (await second.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 42, box.y + box.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.getByRole('button', { name: 'Keyframe en 0.60 s', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Keyframe en 1\.(0|1)\d s$/ })).toBeVisible();
+
+  // Undo puts it back.
+  await page.locator('body').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.getByRole('button', { name: 'Keyframe en 0.60 s', exact: true })).toBeVisible();
+
+  // Elliptical mask and motion blur, then export.
+  await clipsOnTimeline.first().click();
+  await page.locator('summary', { hasText: 'Mascara' }).click();
+  await page.getByLabel('Forma de la mascara').selectOption('ellipse');
+  await expect(page.getByText('Suavizado del borde')).toBeVisible();
+  await page.getByLabel('Desenfoque de movimiento').check();
+
+  await page.getByRole('button', { name: 'Exportar', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('radio', { name: '720p' }).click();
+  const download = page.waitForEvent('download', { timeout: 90_000 });
+  await dialog.getByRole('button', { name: 'Exportar' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/\.(mp4|webm)$/);
+  if (process.env.E2E_SAVE_DIR) {
+    await file.saveAs(`${process.env.E2E_SAVE_DIR}/anim-${file.suggestedFilename()}`);
+  }
+});

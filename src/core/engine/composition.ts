@@ -5,7 +5,7 @@
  */
 import { ease, valueAt } from '../../features/editor/model/keyframes';
 import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isVisualClip } from '../../features/editor/timeline-utils';
-import type { ClipAdjustments, ClipTransition, EditorClip, TransitionType } from '../../features/editor/types';
+import type { ClipAdjustments, ClipMask, ClipTransition, EditorClip, TransitionType } from '../../features/editor/types';
 
 export type Canvas2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
@@ -40,7 +40,22 @@ export interface RenderLayer {
   reveal: { x0: number; x1: number; y0: number; y1: number } | null;
   /** True for the outgoing clip kept on screen under a dissolve. */
   tail: boolean;
+  /** Pivot relative to the layer box (-0.5..0.5). */
+  anchorX: number;
+  anchorY: number;
+  /** Fractions of the media hidden on each side. */
+  crop: { left: number; right: number; top: number; bottom: number };
+  /** Fraction of the text shown (typewriter). */
+  textReveal: number;
+  /** Mask at this instant, in frame fractions (feather in base pixels). */
+  mask: ClipMask | null;
+  /** Earlier transform samples drawn semi-transparent for motion blur (oldest first). */
+  ghosts: Array<{ x: number; y: number; scale: number; rotation: number }> | null;
 }
+
+/** Motion blur: samples per frame and how far back they reach (seconds, ~180° shutter at 30 fps). */
+const MOTION_BLUR_SAMPLES = 6;
+const MOTION_BLUR_SHUTTER = 1 / 60;
 
 export interface LayerBounds {
   boxX: number;
@@ -247,8 +262,23 @@ function applyTransition(layer: RenderLayer, type: TransitionType, progress: num
   }
 }
 
+function resolveMask(clip: EditorClip, localTime: number): ClipMask | null {
+  if (!clip.mask) {
+    return null;
+  }
+  return {
+    ...clip.mask,
+    x: valueAt(clip, 'maskX', localTime),
+    y: valueAt(clip, 'maskY', localTime),
+    width: Math.max(0, valueAt(clip, 'maskWidth', localTime)),
+    height: Math.max(0, valueAt(clip, 'maskHeight', localTime)),
+    feather: Math.max(0, valueAt(clip, 'maskFeather', localTime)),
+  };
+}
+
 function baseLayer(clip: EditorClip, localTime: number, tail = false, skip: FadeSkip = {}): RenderLayer {
   const clamped = Math.min(localTime, clipDuration(clip));
+  const crop = (property: 'cropLeft' | 'cropRight' | 'cropTop' | 'cropBottom') => clamp(valueAt(clip, property, localTime), 0, 0.95);
   return {
     clip,
     localTime,
@@ -259,10 +289,47 @@ function baseLayer(clip: EditorClip, localTime: number, tail = false, skip: Fade
     y: valueAt(clip, 'y', localTime),
     scale: valueAt(clip, 'scale', localTime),
     rotation: valueAt(clip, 'rotation', localTime),
-    blur: 0,
+    blur: Math.max(0, valueAt(clip, 'blur', localTime)),
     reveal: null,
     tail,
+    anchorX: valueAt(clip, 'anchorX', localTime),
+    anchorY: valueAt(clip, 'anchorY', localTime),
+    crop: { left: crop('cropLeft'), right: crop('cropRight'), top: crop('cropTop'), bottom: crop('cropBottom') },
+    textReveal: clamp(valueAt(clip, 'textReveal', localTime), 0, 1),
+    mask: resolveMask(clip, localTime),
+    ghosts: null,
   };
+}
+
+/**
+ * Transform samples just before `localTime`, shifted by whatever transitions added to the
+ * layer. Null when the clip does not move enough to need motion blur.
+ */
+function motionGhosts(layer: RenderLayer) {
+  const { clip, localTime } = layer;
+  const sample = (time: number) => ({
+    x: valueAt(clip, 'x', time),
+    y: valueAt(clip, 'y', time),
+    scale: valueAt(clip, 'scale', time),
+    rotation: valueAt(clip, 'rotation', time),
+  });
+  const now = sample(localTime);
+  const oldest = sample(Math.max(0, localTime - MOTION_BLUR_SHUTTER));
+  const moved = Math.abs(now.x - oldest.x) + Math.abs(now.y - oldest.y) + Math.abs(now.scale - oldest.scale) + Math.abs(now.rotation - oldest.rotation) / 360;
+  if (moved < 0.002) {
+    return null;
+  }
+  const ghosts: NonNullable<RenderLayer['ghosts']> = [];
+  for (let index = MOTION_BLUR_SAMPLES - 1; index >= 1; index -= 1) {
+    const at = sample(Math.max(0, localTime - (MOTION_BLUR_SHUTTER * index) / (MOTION_BLUR_SAMPLES - 1)));
+    ghosts.push({
+      x: layer.x + at.x - now.x,
+      y: layer.y + at.y - now.y,
+      scale: now.scale > 0 ? (layer.scale * at.scale) / now.scale : layer.scale,
+      rotation: layer.rotation + at.rotation - now.rotation,
+    });
+  }
+  return ghosts;
 }
 
 /**
@@ -314,6 +381,9 @@ export function resolveVisualLayers(clips: EditorClip[], time: number, trackOrde
       }
     }
 
+    if (clip.motionBlur) {
+      layer.ghosts = motionGhosts(layer);
+    }
     layers.push({ ...layer, order });
   }
 
@@ -382,15 +452,21 @@ export function clipFilterCss(clip: EditorClip, unit: number, extraBlur = 0) {
   if (adj.hue) {
     parts.push(`hue-rotate(${adj.hue.toFixed(1)}deg)`);
   }
-  const blur = ((adj.blur ?? 0) + extraBlur) * unit;
+  // adjustments.blur is the static value of the animatable `blur` property: the layer passes it in.
+  const blur = extraBlur * unit;
   if (blur > 0.1) {
     parts.push(`blur(${blur.toFixed(2)}px)`);
   }
   return parts.length > 0 ? parts.join(' ') : 'none';
 }
 
-function needsLayerPass(clip: EditorClip) {
+function needsColorPass(clip: EditorClip) {
   return Boolean(clip.adjustments?.temperature) || Boolean(clip.adjustments?.vignette);
+}
+
+/** Color looks, masks and motion blur render the layer on its own canvas first. */
+function needsLayerPass(layer: RenderLayer) {
+  return needsColorPass(layer.clip) || layer.mask !== null || (layer.ghosts?.length ?? 0) > 0;
 }
 
 /** Size the media is drawn at before the clip's own scale. */
@@ -458,14 +534,29 @@ export function layoutText(ctx: Canvas2D, clip: EditorClip, scale: number, frame
   };
 }
 
-function drawText(ctx: Canvas2D, layer: RenderLayer, frame: FrameSize) {
+/** First `count` characters of the lines (typewriter reveal). */
+export function revealLines(lines: string[], fraction: number) {
+  if (fraction >= 1) {
+    return lines;
+  }
+  let remaining = Math.round(lines.reduce((sum, line) => sum + line.length, 0) * Math.max(0, fraction));
+  return lines.map((line) => {
+    const shown = line.slice(0, Math.max(0, remaining));
+    remaining -= line.length;
+    return shown;
+  });
+}
+
+function drawText(ctx: Canvas2D, layer: RenderLayer, frame: FrameSize, transform: LayerTransform) {
   const clip = layer.clip;
   const style = clip.textStyle ?? {};
-  const layout = layoutText(ctx, clip, layer.scale, frame);
+  const layout = layoutText(ctx, clip, transform.scale, frame);
   const align = style.align ?? 'center';
 
-  ctx.translate(frame.width * layer.x, frame.height * layer.y);
-  ctx.rotate((layer.rotation * Math.PI) / 180);
+  ctx.translate(frame.width * transform.x, frame.height * transform.y);
+  ctx.rotate((transform.rotation * Math.PI) / 180);
+  // The anchor point of the box sits on the position.
+  ctx.translate(-layer.anchorX * layout.boxWidth, -layer.anchorY * layout.boxHeight);
 
   if (style.box !== false && clip.background !== 'transparent') {
     ctx.fillStyle = clip.background ?? 'rgba(2, 6, 23, 0.55)';
@@ -494,7 +585,10 @@ function drawText(ctx: Canvas2D, layer: RenderLayer, frame: FrameSize) {
     ctx.shadowOffsetY = layout.fontSize * 0.06;
   }
 
-  layout.lines.forEach((line, index) => {
+  revealLines(layout.lines, layer.textReveal).forEach((line, index) => {
+    if (!line) {
+      return;
+    }
     const y = firstY + index * layout.lineHeight;
     if (style.strokeWidth && style.strokeWidth > 0) {
       ctx.lineWidth = layout.fontSize * style.strokeWidth;
@@ -514,8 +608,8 @@ export function getLayerBounds(ctx: Canvas2D, layer: RenderLayer, source: MediaS
   if (clip.kind === 'text') {
     const layout = layoutText(ctx, clip, layer.scale, frame);
     return {
-      boxX: frame.width * layer.x - layout.boxWidth / 2,
-      boxY: frame.height * layer.y - layout.boxHeight / 2,
+      boxX: frame.width * layer.x - layout.boxWidth * (0.5 + layer.anchorX),
+      boxY: frame.height * layer.y - layout.boxHeight * (0.5 + layer.anchorY),
       boxWidth: layout.boxWidth,
       boxHeight: layout.boxHeight,
       x: layer.x,
@@ -526,13 +620,15 @@ export function getLayerBounds(ctx: Canvas2D, layer: RenderLayer, source: MediaS
     return null;
   }
   const size = fittedSize(clip, source.width, source.height, frame);
-  const boxWidth = size.width * layer.scale;
-  const boxHeight = size.height * layer.scale;
+  const fullWidth = size.width * layer.scale;
+  const fullHeight = size.height * layer.scale;
+  const { left, right, top, bottom } = layer.crop;
+  // Visible (cropped) part of the box.
   return {
-    boxX: frame.width * layer.x - boxWidth / 2,
-    boxY: frame.height * layer.y - boxHeight / 2,
-    boxWidth,
-    boxHeight,
+    boxX: frame.width * layer.x - fullWidth * (0.5 + layer.anchorX) + fullWidth * left,
+    boxY: frame.height * layer.y - fullHeight * (0.5 + layer.anchorY) + fullHeight * top,
+    boxWidth: fullWidth * Math.max(0, 1 - left - right),
+    boxHeight: fullHeight * Math.max(0, 1 - top - bottom),
     x: layer.x,
     y: layer.y,
   };
@@ -554,13 +650,20 @@ function getScratch(width: number, height: number) {
   return ctx ? { canvas: scratch, ctx } : null;
 }
 
-function drawLayerContent(ctx: Canvas2D, layer: RenderLayer, source: MediaSource2D | null, frame: FrameSize) {
+interface LayerTransform {
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+}
+
+function drawLayerContent(ctx: Canvas2D, layer: RenderLayer, source: MediaSource2D | null, frame: FrameSize, transform: LayerTransform = layer) {
   const clip = layer.clip;
   const unit = frame.width / frame.baseWidth;
   ctx.filter = clipFilterCss(clip, unit, layer.blur);
 
   if (clip.kind === 'text') {
-    drawText(ctx, layer, frame);
+    drawText(ctx, layer, frame, transform);
     return;
   }
   if (!source || !source.width || !source.height) {
@@ -568,11 +671,64 @@ function drawLayerContent(ctx: Canvas2D, layer: RenderLayer, source: MediaSource
   }
 
   const size = fittedSize(clip, source.width, source.height, frame);
-  const width = size.width * layer.scale;
-  const height = size.height * layer.scale;
-  ctx.translate(frame.width * layer.x, frame.height * layer.y);
-  ctx.rotate((layer.rotation * Math.PI) / 180);
-  ctx.drawImage(source.image, -width / 2, -height / 2, width, height);
+  const width = size.width * transform.scale;
+  const height = size.height * transform.scale;
+  const { left, right, top, bottom } = layer.crop;
+  const visibleX = Math.max(0, 1 - left - right);
+  const visibleY = Math.max(0, 1 - top - bottom);
+  if (visibleX <= 0 || visibleY <= 0) {
+    return;
+  }
+  ctx.translate(frame.width * transform.x, frame.height * transform.y);
+  ctx.rotate((transform.rotation * Math.PI) / 180);
+  // Box origin so that the anchor point lands on the position; crop keeps content in place.
+  const originX = -width * (0.5 + layer.anchorX);
+  const originY = -height * (0.5 + layer.anchorY);
+  ctx.drawImage(
+    source.image,
+    source.width * left,
+    source.height * top,
+    source.width * visibleX,
+    source.height * visibleY,
+    originX + width * left,
+    originY + height * top,
+    width * visibleX,
+    height * visibleY,
+  );
+}
+
+/** Draws the layer and its motion blur samples (averaged) on a transparent context. */
+function drawLayerSamples(ctx: Canvas2D, layer: RenderLayer, source: MediaSource2D | null, frame: FrameSize) {
+  const samples: LayerTransform[] = [...(layer.ghosts ?? []), layer];
+  samples.forEach((transform, index) => {
+    ctx.save();
+    // Running average: sample k blends in with weight 1 / (k + 1).
+    ctx.globalAlpha = 1 / (index + 1);
+    drawLayerContent(ctx, layer, source, frame, transform);
+    ctx.restore();
+  });
+}
+
+function applyMaskPass(ctx: Canvas2D, mask: ClipMask, frame: FrameSize) {
+  const unit = frame.width / frame.baseWidth;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = mask.invert ? 'destination-out' : 'destination-in';
+  ctx.filter = mask.feather > 0.1 ? `blur(${(mask.feather * unit).toFixed(2)}px)` : 'none';
+  ctx.fillStyle = '#ffffff';
+  const width = mask.width * frame.width;
+  const height = mask.height * frame.height;
+  const centerX = mask.x * frame.width;
+  const centerY = mask.y * frame.height;
+  ctx.beginPath();
+  if (mask.shape === 'ellipse') {
+    ctx.ellipse(centerX, centerY, Math.max(0.5, width / 2), Math.max(0.5, height / 2), 0, 0, Math.PI * 2);
+  } else {
+    ctx.rect(centerX - width / 2, centerY - height / 2, width, height);
+  }
+  ctx.fill();
+  ctx.restore();
 }
 
 function applyColorPass(ctx: Canvas2D, clip: EditorClip, frame: FrameSize) {
@@ -619,15 +775,20 @@ export function drawLayer(ctx: Canvas2D, layer: RenderLayer, source: MediaSource
     }
   };
 
-  if (needsLayerPass(layer.clip)) {
+  if (needsLayerPass(layer)) {
     const pass = getScratch(frame.width, frame.height);
     if (pass) {
       pass.ctx.save();
       pass.ctx.setTransform(1, 0, 0, 1, 0, 0);
       pass.ctx.clearRect(0, 0, frame.width, frame.height);
-      drawLayerContent(pass.ctx, layer, source, frame);
+      drawLayerSamples(pass.ctx, layer, source, frame);
       pass.ctx.restore();
-      applyColorPass(pass.ctx, layer.clip, frame);
+      if (needsColorPass(layer.clip)) {
+        applyColorPass(pass.ctx, layer.clip, frame);
+      }
+      if (layer.mask) {
+        applyMaskPass(pass.ctx, layer.mask, frame);
+      }
 
       ctx.save();
       clipToReveal(ctx);

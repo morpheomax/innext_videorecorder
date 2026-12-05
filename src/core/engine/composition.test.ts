@@ -58,7 +58,9 @@ describe('composition', () => {
   });
 
   it('builds a css filter from adjustments', () => {
-    expect(clipFilterCss(clip({ adjustments: { brightness: 0.2, blur: 4 } }), 0.5)).toBe('brightness(1.200) blur(2.00px)');
+    // Blur is animatable: the layer resolves it (adjustments.blur is its static value) and passes it in.
+    expect(clipFilterCss(clip({ adjustments: { brightness: 0.2, blur: 4 } }), 0.5, 4)).toBe('brightness(1.200) blur(2.00px)');
+    expect(resolveVisualLayers([clip({ adjustments: { blur: 4 } })], 1, order)[0].blur).toBe(4);
     expect(clipFilterCss(clip({}), 1)).toBe('none');
   });
 
