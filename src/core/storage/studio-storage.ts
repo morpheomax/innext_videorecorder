@@ -1,4 +1,4 @@
-import type { EditorClip, EditorTrackDefinition } from '../../features/editor/types';
+import type { EditorClip, EditorClipKind, EditorTrackDefinition } from '../../features/editor/types';
 import type { TimelineMarker } from '../../features/editor/model/markers';
 import type { StudioFormat } from '../compositor/stream-compositor';
 import { getMeta, openDatabase, requestToPromise, setMeta, STORES, transactionDone } from './db';
@@ -22,6 +22,15 @@ export interface RecordingEntry extends RecordingMeta {
   blob: Blob;
 }
 
+/** Media in the project's pool (kept even when no clip uses it). */
+export interface PoolAssetRecord {
+  assetId: string;
+  name: string;
+  kind: EditorClipKind;
+  /** Source length in seconds. */
+  duration: number;
+}
+
 export interface ProjectRecord {
   id: string;
   name: string;
@@ -41,6 +50,8 @@ export interface ProjectRecord {
   trackPans?: Record<string, number>;
   /** Ducking depth (dB) per track that lowers itself while other tracks have sound. */
   trackDucking?: Record<string, number>;
+  /** Media pool entries, including media not used on the timeline. */
+  poolAssets?: PoolAssetRecord[];
   mutedTrackIds?: string[];
   soloTrackIds?: string[];
   lockedTrackIds?: string[];
@@ -65,8 +76,9 @@ const MIGRATION_KEY = 'migrated-v1-blobs';
 /** Unreferenced assets younger than this are kept (e.g. imported in an unsaved session). */
 const ORPHAN_GRACE_MS = 24 * 60 * 60 * 1000;
 
-function projectAssetIds(project: Pick<ProjectRecord, 'clips'>) {
-  return new Set(project.clips.map((clip) => clip.assetId).filter((id): id is string => Boolean(id)));
+function projectAssetIds(project: Pick<ProjectRecord, 'clips' | 'poolAssets'>) {
+  const ids = [...project.clips.map((clip) => clip.assetId), ...(project.poolAssets ?? []).map((asset) => asset.assetId)];
+  return new Set(ids.filter((id): id is string => Boolean(id)));
 }
 
 class StudioStorage {

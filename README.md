@@ -42,11 +42,11 @@ Studio Recorder aims to be a lightweight open source alternative for:
 - Overlap = transition: dropping a clip over another on the same track turns the overlap into a cross-fade (type and length editable on the timeline), with equal-power audio crossfades
 - Precision tools: blade, roll, slip, slide and hand; rectangle selection and multi-track moves; named color markers; in/out range to lift, extract or export; J/K/L shuttle and frame stepping
 - Track volume, pan, mute, solo, lock and reordering; undo/redo covers clips, tracks and markers
-- Media pool: each source file listed once, reusable after its clips are deleted
+- Media pool: each source file listed once, reusable after its clips are deleted, and saved with the project and `.srproj` files
 - Animation: keyframes with bezier easing and a graph editor, entrance/exit/emphasis presets, anchor point, crop, animated rectangle/ellipse masks and motion blur
-- Effects (WebGL2, same pipeline in preview and export): chroma key with spill removal, `.cube` LUTs stored in the project, RGB curves, lift/gamma/gain wheels, sharpen, film grain, glitch/RGB split, pixelate, drop shadow, glow and stroke; blend modes and adjustment layers
+- Effects (same pipeline in preview and export, WebGL2 with a CPU fallback): chroma key with spill removal, `.cube` LUTs stored in the project, RGB curves, lift/gamma/gain wheels, sharpen, film grain, glitch/RGB split, pixelate, drop shadow, glow and stroke, with keyframeable parameters; blend modes and adjustment layers
 - Color: brightness, contrast, saturation, temperature, hue, blur, vignette, presets and one-click looks
-- Audio: rubber-band volume line with keyframes, normalize to peak, fade curves, 3-band EQ, compressor, high-pass noise filter and automatic ducking, identical in preview and export
+- Audio: rubber-band volume line with keyframes, normalize to peak or loudness (BS.1770, -14/-16/-23 LUFS), fade curves, 3-band EQ, compressor, high-pass noise filter and automatic ducking per clip or per track, identical in preview and export
 - Speed from 0.25x to 4x and reverse playback
 - Rich text: fonts, weight, alignment, stroke, shadow, wrapping, typewriter reveal, plus title templates
 - Subtitles: type them, or import/export SRT and VTT
@@ -189,7 +189,7 @@ tests/e2e/         Playwright specs
 - All media processing stays in the browser. Media files live in OPFS (IndexedDB fallback), metadata in IndexedDB.
 - `core/engine/composition.ts` resolves the layers of a frame (keyframes, transitions, effects, text) and draws them. The editor preview and the exporter both use it, so the export matches the preview.
 - The exporter decodes frames at exact media times with mediabunny (WebCodecs), mixes audio offline in 10-second segments and streams the file to OPFS.
-- Pixel effects run in one shared WebGL2 context (`core/engine/effects-render.ts`) with ping-pong framebuffers; without WebGL2 the Canvas2D effects (shadow, glow, stroke) and the color adjustments still apply. Adjustment layers re-process everything already drawn below them.
+- Pixel effects run in one shared WebGL2 context (`core/engine/effects-render.ts`) with ping-pong framebuffers; without WebGL2, or after a lost context, the same effects run on the CPU (`core/engine/effects-cpu.ts`). Adjustment layers re-process everything already drawn below them.
 - Clip audio goes through the same node chain (`core/audio/clip-audio-chain.ts`) on the preview `AudioContext` and the export `OfflineAudioContext`; gain envelopes (volume keyframes, fades, crossfades, ducking) come from `clipAudioGain`.
 - The playhead lives in an external store (`useSyncExternalStore`), so playback does not re-render the whole editor.
 

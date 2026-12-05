@@ -23,14 +23,19 @@ Fecha: 2026-12-05
 - F: linea de volumen con keyframes, normalizar, curvas de fundido, EQ 3 bandas, compresor, pasa altos y ducking automatico, igual en preview y exportacion.
 - G: ayuda (`/ayuda`) con funciones y atajos, README, e2e por bloque (9 pruebas) y `hosting/` regenerado.
 
+## Seguimiento (2026-12-05)
+- Parametros de efectos animables con keyframes (rombo por parametro); siguen al cortar, recortar y arrastrar keyframes en la timeline.
+- Sin WebGL2 (o si se pierde el contexto) los efectos de pixel corren en CPU (`core/engine/effects-cpu.ts`); el contexto perdido se reintenta cada 3 s.
+- Normalizar por sonoridad BS.1770 (-14/-16/-23 LUFS) o por pico, con techo de -1 dB; decodifica por partes con mediabunny. Verificado contra los casos de EBU Tech 3341.
+- La exportacion mezcla cada segmento de audio con 0,5 s de pre-roll: compresor y filtros no se reinician.
+- Ducking por pista (menu de volumen de la pista), guardado en el proyecto.
+- El pool de medios se guarda con el proyecto y el .srproj (tambien los medios sin usar) y se reconstruye al abrir otro proyecto.
+- Correcciones: seleccionar un clip nuevo ya no deja seleccionados los anteriores (Supr borraba ambos); el menu de volumen/paneo de pista se cierra con Esc o clic fuera; editor de curvas a ancho completo.
+
 ## Pendiente conocido
-- Los parametros de los efectos no se animan con keyframes (la opacidad de la capa de ajuste si).
-- Sin WebGL2 no hay respaldo para croma, LUT, curvas, ruedas, nitidez, grano, glitch ni pixelado (se muestra un aviso).
-- El compresor de la exportacion se reinicia en cada segmento de audio de 10 s.
-- Normalizar usa el pico del canal izquierdo decodificado a 8 kHz (aproximado); no hay medicion LUFS.
-- Ducking por clip, no por pista; la deteccion de voz es por nivel, no por contenido.
+- La deteccion de voz del ducking es por nivel, no por contenido.
+- Los efectos por CPU son mas lentos: el preview puede bajar de fps en 1080p con varios efectos.
 - `StudioEditor.tsx` sigue siendo grande; la timeline ya esta en `components/editor/timeline/`.
-- Los medios del pool que no se usan en la timeline no se guardan con el proyecto.
 
 ## Estado funcional
 - Sitio publico Astro en `/` con entrada a `/studio`.

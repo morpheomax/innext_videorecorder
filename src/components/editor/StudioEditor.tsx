@@ -32,7 +32,7 @@ import { slicePeaks } from '../../core/audio/waveform-peaks';
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
 import type { ExportQuality } from '../../core/export/mp4-transcoder';
 import { RecorderPipeline } from '../../core/recorder/recorder-pipeline';
-import { studioStorage, type ProjectRecord } from '../../core/storage/studio-storage';
+import { studioStorage, type PoolAssetRecord, type ProjectRecord } from '../../core/storage/studio-storage';
 import { describeStorageError, mediaStore } from '../../core/storage/media-store';
 import { draftIdFor, isDraftProject } from '../../features/editor/project-drafts';
 import { Icon } from '../ui/Icon';
@@ -135,6 +135,26 @@ function poolKeyFor(clip: EditorClip) {
     blobKeys.set(clip.blob, key);
   }
   return key;
+}
+
+/** Full-length source clip for a media pool entry. */
+function poolTemplate(key: string, blob: Blob, source: { name: string; kind: EditorClip['kind']; duration: number; assetId?: string; trackId?: EditorTrackId }): EditorClip {
+  const media = source.kind === 'video' || source.kind === 'audio';
+  return {
+    id: `${POOL_PREFIX}${key}`,
+    name: source.name.replace(/( copia| B)+$/g, ''),
+    kind: source.kind,
+    trackId: source.trackId ?? (source.kind === 'audio' ? 'audio-1' : 'video-1'),
+    startTime: 0,
+    trimStart: 0,
+    trimEnd: media ? source.duration : Math.max(5, source.duration),
+    duration: source.duration,
+    volume: 1,
+    muted: false,
+    blob,
+    assetId: source.assetId,
+    url: URL.createObjectURL(blob),
+  };
 }
 
 const DEFAULT_ZOOM = 84;
@@ -276,24 +296,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       }
       known.add(key);
       removedPoolKeysRef.current.delete(key);
-      const media = isMediaClip(clip);
       additions.push({
         key,
-        template: {
-          id: `${POOL_PREFIX}${key}`,
-          name: clip.name.replace(/( copia| B)+$/g, ''),
-          kind: clip.kind,
-          trackId: clip.trackId,
-          startTime: 0,
-          trimStart: 0,
-          trimEnd: media ? clip.duration : Math.max(5, clipDuration(clip)),
-          duration: clip.duration,
-          volume: 1,
-          muted: false,
-          blob: clip.blob,
-          assetId: clip.assetId,
-          url: URL.createObjectURL(clip.blob),
-        },
+        template: poolTemplate(key, clip.blob, { name: clip.name, kind: clip.kind, duration: isMediaClip(clip) ? clip.duration : clipDuration(clip), assetId: clip.assetId, trackId: clip.trackId }),
       });
     }
     if (additions.length > 0) {
@@ -385,6 +390,29 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     return window.localStorage.getItem('studio-recorder-safe-areas') !== 'false';
   });
   const [openTrackControl, setOpenTrackControl] = useState<{ trackId: EditorTrackId; type: 'volume' | 'pan' } | null>(null);
+
+  // The track volume/pan popover closes on Escape or a click outside it.
+  useEffect(() => {
+    if (!openTrackControl) {
+      return;
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (!(event.target instanceof Element) || !event.target.closest('[data-track-control]')) {
+        setOpenTrackControl(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenTrackControl(null);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openTrackControl]);
   const [previewFullscreen, setPreviewFullscreen] = useState(false);
   const [editorFullscreen, setEditorFullscreen] = useState(false);
   const [externalPreviewOpen, setExternalPreviewOpen] = useState(false);
@@ -587,6 +615,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     skipHistoryRef,
     refreshProjects,
     ensureClipAssets,
+    collectPoolAssets,
+    restorePool,
     notify: ensureToast,
   });
 
@@ -3420,7 +3450,59 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         blob: undefined,
         text: clip.text ? sanitizeText(clip.text) : clip.text,
       })),
+      poolAssets: mediaPool.flatMap((entry) => (entry.template.assetId ? [poolAssetRecord(entry, entry.template.assetId)] : [])),
     };
+  }
+
+  function poolAssetRecord(entry: MediaPoolEntry, assetId: string): PoolAssetRecord {
+    return { assetId, name: entry.template.name, kind: entry.template.kind, duration: entry.template.duration };
+  }
+
+  /**
+   * Pool media for a save or .srproj: copies media that is not yet in the local store and
+   * returns every entry (used on the timeline or not) with its blob.
+   */
+  async function collectPoolAssets(persistedClips: EditorClip[]) {
+    const assetByBlob = new Map<Blob, string>();
+    persistedClips.forEach((clip) => clip.blob && clip.assetId && assetByBlob.set(clip.blob, clip.assetId));
+    const result: Array<{ record: PoolAssetRecord; blob: Blob }> = [];
+    const assigned = new Map<string, string>();
+    for (const entry of mediaPoolRef.current) {
+      const blob = entry.template.blob;
+      if (!blob) {
+        continue;
+      }
+      let assetId = entry.template.assetId ?? assetByBlob.get(blob);
+      if (!assetId) {
+        assetId = (await mediaStore.putBlob(blob, { name: entry.template.name })).id;
+        assetByBlob.set(blob, assetId);
+      }
+      if (assetId !== entry.template.assetId) {
+        assigned.set(entry.key, assetId);
+      }
+      result.push({ record: poolAssetRecord(entry, assetId), blob });
+    }
+    if (assigned.size > 0) {
+      setMediaPool((current) => current.map((entry) => (assigned.has(entry.key) ? { ...entry, template: { ...entry.template, assetId: assigned.get(entry.key) } } : entry)));
+    }
+    return result;
+  }
+
+  /** Replaces the pool with a loaded project's media (clips add their own entries after). */
+  function restorePool(records: PoolAssetRecord[], files: Map<string, Blob>) {
+    mediaPoolRef.current.forEach((entry) => entry.template.url && URL.revokeObjectURL(entry.template.url));
+    removedPoolKeysRef.current.clear();
+    const entries: MediaPoolEntry[] = [];
+    for (const record of records) {
+      const blob = files.get(record.assetId);
+      if (!blob || entries.some((entry) => entry.key === record.assetId)) {
+        continue;
+      }
+      // Same key as the clips that share this Blob (see poolKeyFor).
+      blobKeys.set(blob, record.assetId);
+      entries.push({ key: record.assetId, template: poolTemplate(record.assetId, blob, record) });
+    }
+    setMediaPool(entries);
   }
 
   /** Copies media of clips that are not yet in the local media store (e.g. after a failed import copy). */

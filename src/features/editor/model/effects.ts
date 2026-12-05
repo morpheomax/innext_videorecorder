@@ -28,12 +28,15 @@ export interface EffectDefinition {
   /** Effects with their own editor (besides the generic params). */
   custom?: 'lut' | 'curves' | 'wheels';
   hint: string;
+  /** Compact name for narrow buttons. */
+  shortLabel?: string;
 }
 
 export const EFFECT_DEFINITIONS: EffectDefinition[] = [
   {
     type: 'chromaKey',
     label: 'Croma (pantalla verde)',
+    shortLabel: 'Croma',
     category: 'key',
     engine: 'gl',
     hint: 'Vuelve transparente un color de fondo. Pon el clip en una pista superior.',

@@ -267,11 +267,11 @@ function CurvesEditor({ effect, onChange, onBegin, onEnd }: { effect: EffectInst
           </button>
         ))}
       </div>
-      <div className="flex items-end gap-2">
+      <div className="space-y-1.5">
         <svg
           ref={svgRef}
           viewBox={`0 0 ${CURVE_SIZE} ${CURVE_SIZE}`}
-          className="h-[150px] w-[150px] touch-none rounded-md border border-white/[0.07] bg-black/30"
+          className="block aspect-square w-full max-w-[240px] touch-none rounded-md border border-white/[0.07] bg-black/30"
           role="img"
           aria-label={`Curva ${active.label}`}
           onPointerMove={(event) => {
@@ -324,10 +324,10 @@ function CurvesEditor({ effect, onChange, onBegin, onEnd }: { effect: EffectInst
             />
           ))}
         </svg>
-        <div className="space-y-1 text-[11px] text-zinc-500">
+        <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
           <p>Arrastra sombras, medios y luces. Doble clic restablece un punto.</p>
-          <button type="button" className="ui-btn ui-btn-sm" onClick={() => onChange({ [channel]: [0, 0, 0] })}>
-            Restablecer {active.label}
+          <button type="button" className="ui-btn ui-btn-sm shrink-0" onClick={() => onChange({ [channel]: [0, 0, 0] })}>
+            Restablecer
           </button>
         </div>
       </div>

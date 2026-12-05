@@ -1,5 +1,5 @@
 import type { Dispatch, RefObject, SetStateAction } from 'react';
-import { studioStorage, type ProjectRecord } from '../../core/storage/studio-storage';
+import { studioStorage, type PoolAssetRecord, type ProjectRecord } from '../../core/storage/studio-storage';
 import { mediaStore } from '../../core/storage/media-store';
 import { ARCHIVE_EXTENSION, buildProjectArchive, parseProjectArchive, type ArchiveAsset } from '../../core/storage/project-archive';
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
@@ -41,6 +41,10 @@ interface UseEditorProjectStorageOptions {
   refreshProjects: () => Promise<void>;
   /** Copies media of clips without `assetId` into the local media store. */
   ensureClipAssets: (clips: EditorClip[]) => Promise<EditorClip[]>;
+  /** Pool media for a save or .srproj (copies media not yet stored). */
+  collectPoolAssets: (clips: EditorClip[]) => Promise<Array<{ record: PoolAssetRecord; blob: Blob }>>;
+  /** Replaces the media pool with a loaded project's media. */
+  restorePool: (records: PoolAssetRecord[], files: Map<string, Blob>) => void;
   notify: (message: string) => void;
 }
 
@@ -76,6 +80,8 @@ export function useEditorProjectStorage({
   skipHistoryRef,
   refreshProjects,
   ensureClipAssets,
+  collectPoolAssets,
+  restorePool,
   notify,
 }: UseEditorProjectStorageOptions) {
   async function saveProject() {
@@ -96,7 +102,8 @@ export function useEditorProjectStorage({
       setSavingProject(true);
       setProjectName(name);
       const persistedClips = await ensureClipAssets(clips);
-      const record = { ...createRecord(projectId, name, existingProject?.createdAt), clips: persistedClips.map(({ url: _url, blob: _blob, ...clip }) => clip) };
+      const pool = await collectPoolAssets(persistedClips);
+      const record = { ...createRecord(projectId, name, existingProject?.createdAt), clips: persistedClips.map(({ url: _url, blob: _blob, ...clip }) => clip), poolAssets: pool.map((entry) => entry.record) };
       await studioStorage.saveProject(record);
       // The saved project now owns the state: drop the autosave draft(s) for this session.
       await studioStorage.deleteProject(draftIdFor(currentProjectId)).catch(() => undefined);
@@ -152,6 +159,7 @@ export function useEditorProjectStorage({
       setLockedTrackIds(new Set(snapshot.project.lockedTrackIds ?? []));
       setSnapEnabled(snapshot.project.snapEnabled ?? true);
       setCollapsedTrackIds(new Set(snapshot.project.collapsedTrackIds ?? []));
+      restorePool(snapshot.project.poolAssets ?? [], snapshot.files);
       setClips(nextClips);
       setSelectedClipId(nextClips[0]?.id ?? null);
       clearHistory(nextClips);
@@ -177,11 +185,18 @@ export function useEditorProjectStorage({
       setSavingProject(true);
       const persistedClips = await ensureClipAssets(clips);
       const name = projectName.trim() || 'Proyecto';
-      const record = { ...createRecord(currentProjectId ?? `project-${Date.now()}`, name), clips: persistedClips.map(({ url: _url, blob: _blob, ...clip }) => clip) };
+      const pool = await collectPoolAssets(persistedClips);
+      const record = { ...createRecord(currentProjectId ?? `project-${Date.now()}`, name), clips: persistedClips.map(({ url: _url, blob: _blob, ...clip }) => clip), poolAssets: pool.map((entry) => entry.record) };
       const assets = new Map<string, ArchiveAsset>();
       persistedClips.forEach((clip) => {
         if (clip.assetId && clip.blob && !assets.has(clip.assetId)) {
           assets.set(clip.assetId, { assetId: clip.assetId, name: clip.name, mimeType: clip.blob.type || 'application/octet-stream', blob: clip.blob });
+        }
+      });
+      // Media kept in the pool but not used on the timeline travels too.
+      pool.forEach(({ record: asset, blob }) => {
+        if (!assets.has(asset.assetId)) {
+          assets.set(asset.assetId, { assetId: asset.assetId, name: asset.name, mimeType: blob.type || 'application/octet-stream', blob });
         }
       });
       const archive = buildProjectArchive(record, [...assets.values()]);
@@ -216,6 +231,7 @@ export function useEditorProjectStorage({
         draftOf: undefined,
         updatedAt: now,
         clips: project.clips.map((clip) => ({ ...clip, assetId: clip.assetId ? (idMap.get(clip.assetId) ?? clip.assetId) : undefined })),
+        poolAssets: project.poolAssets?.flatMap((asset) => (idMap.has(asset.assetId) ? [{ ...asset, assetId: idMap.get(asset.assetId)! }] : [])),
       };
       await studioStorage.saveProject(record);
       await refreshProjects();

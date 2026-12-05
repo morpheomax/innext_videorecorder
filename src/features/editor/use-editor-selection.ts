@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import type { EditorClip } from './types';
 import { sortClips } from './timeline-utils';
 
@@ -47,6 +47,18 @@ export function useEditorSelection(clips: EditorClip[]) {
     setSelectedClipId(clipId);
   }
 
+  /**
+   * Sets the primary clip. A clip outside the current multi-selection replaces it (adding a
+   * title or splitting must not leave the previous clips selected for Delete); a clip inside
+   * it only becomes the primary one.
+   */
+  const setPrimaryClipId = useCallback((value: SetStateAction<string | null>) => {
+    setSelectedClipId(value);
+    if (typeof value === 'string') {
+      setSelectedClipIds((current) => (current.has(value) ? current : new Set([value])));
+    }
+  }, []);
+
   useEffect(() => {
     const clipIds = new Set(clips.map((clip) => clip.id));
     setSelectedClipIds((current) => {
@@ -71,7 +83,7 @@ export function useEditorSelection(clips: EditorClip[]) {
     selectedClipId,
     selectedClipIds,
     selectClip,
-    setSelectedClipId: setSelectedClipId as Dispatch<SetStateAction<string | null>>,
+    setSelectedClipId: setPrimaryClipId as Dispatch<SetStateAction<string | null>>,
     setSelectedClipIds,
   };
 }

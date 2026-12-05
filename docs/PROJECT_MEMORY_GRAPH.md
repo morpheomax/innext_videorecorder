@@ -139,7 +139,8 @@ flowchart TD
 - Completed: frame-exact free placement and overlap transitions (A+B), precision tools, markers, I/O range and J/K/L (C), bezier keyframes, graph editor, presets, masks and motion blur (D), WebGL2 effects stack, LUTs, curves, wheels, blend modes and adjustment layers (E), volume line, normalize, ducking, EQ, compressor and high-pass (F), help, README and hosting (G).
 - Files: `src/features/editor/model/` (time, edit-ops, snap, range, markers, keyframes, animation-presets, effects, audio), `src/core/engine/effects-render.ts`, `src/core/audio/clip-audio-chain.ts`, `src/components/editor/timeline/`, `GraphEditor.tsx`, `EffectsStack.tsx`.
 - Decisions: same-track overlap = transition (max 50% of the shorter clip, never three clips); free move by default with optional magnet and ripple; preview and export share composition, effects and audio chain.
-- Pending: keyframed effect parameters, WebGL-less fallback for pixel effects, LUFS loudness, per-track ducking.
+- Follow-up (2026-12-05): keyframed effect params, CPU fallback for pixel effects (`effects-cpu.ts`), BS.1770 loudness normalize (`model/loudness.ts`, `core/audio/loudness-measure.ts`), audio pre-roll per export segment, track ducking, media pool persisted with projects (`poolAssets`), selection reset fix.
+- Pending: content-based voice detection for ducking; splitting `StudioEditor.tsx` further.
 - Validation: `npm test` (116), `npm run lint`, `npm run check`, `npm run build`, `npx playwright test` (10), `npm run build:hosting`.
 
 ## Tomorrow Resume

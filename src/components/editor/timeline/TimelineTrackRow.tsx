@@ -189,8 +189,9 @@ export function TimelineTrackRow({
               <>
             <button
               type="button"
-              className="h-5 rounded bg-white/[0.06] px-1.5 font-mono tabular-nums text-zinc-300 hover:text-white"
+              className="h-5 whitespace-nowrap rounded bg-white/[0.06] px-1.5 font-mono tabular-nums text-zinc-300 hover:text-white"
               title={`Volumen ${Math.round(getTrackVolume(track.id) * 100)}%${getTrackDucking(track.id) !== null ? ` · ducking ${getTrackDucking(track.id)} dB` : ''}`}
+              data-track-control=""
               onClick={() => setOpenTrackControl((current) => current?.trackId === track.id && current.type === 'volume' ? null : { trackId: track.id, type: 'volume' })}
             >
               {Math.round(getTrackVolume(track.id) * 100)}%{getTrackDucking(track.id) !== null ? ' ↓' : ''}
@@ -199,12 +200,13 @@ export function TimelineTrackRow({
               type="button"
               className="h-5 rounded bg-white/[0.06] px-1.5 font-mono text-zinc-300 hover:text-white"
               title={`Paneo ${formatPan(getTrackPan(track.id))}`}
+              data-track-control=""
               onClick={() => setOpenTrackControl((current) => current?.trackId === track.id && current.type === 'pan' ? null : { trackId: track.id, type: 'pan' })}
             >
               {formatPan(getTrackPan(track.id)) === 'Centro' ? 'C' : formatPan(getTrackPan(track.id))}
             </button>
             {openTrackControl?.trackId === track.id ? (
-              <div className="absolute left-0 top-7 z-[120] w-52 rounded-lg border border-white/10 bg-[#181b20] p-3 shadow-2xl shadow-black/50">
+              <div className="absolute left-0 top-7 z-[120] w-52 rounded-lg border border-white/10 bg-[#181b20] p-3 shadow-2xl shadow-black/50" data-track-control="">
                 {openTrackControl.type === 'volume' ? (
                   <div className="block">
                     <div className="mb-2 flex items-center justify-between text-xs text-zinc-300">

@@ -249,8 +249,8 @@ export function EffectsPanel({ selected, onUpdate, onToggleReverse, onAddAdjustm
         <p className="ui-section-title">Efectos</p>
         <div className="grid grid-cols-2 gap-1.5">
           {QUICK_EFFECTS.map((type) => (
-            <button key={type} type="button" className="ui-btn ui-btn-sm justify-start" title={effectDefinition(type).hint} onClick={() => onAddEffect(type)}>
-              + {effectDefinition(type).label}
+            <button key={type} type="button" className="ui-btn ui-btn-sm min-w-0 justify-start" title={effectDefinition(type).hint} aria-label={`+ ${effectDefinition(type).label}`} onClick={() => onAddEffect(type)}>
+              <span className="truncate">+ {effectDefinition(type).shortLabel ?? effectDefinition(type).label}</span>
             </button>
           ))}
         </div>

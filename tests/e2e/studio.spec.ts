@@ -273,6 +273,8 @@ test('effects: stack, LUT import, curves, adjustment layer, blend mode and expor
   // Adjustment layer over the clip: an inverting LUT, a curve and pixelation.
   await page.getByRole('button', { name: 'Agregar capa de ajuste' }).click();
   await expect(clipsOnTimeline.filter({ hasText: 'Ajuste' })).toHaveCount(1);
+  // Only the new layer is selected (Delete must not take the video clip with it).
+  await expect(page.getByText(/\d+ seleccionados/)).toHaveCount(0);
   await page.keyboard.press('Home');
   const adjustment = page.getByTestId('effects-stack');
   await adjustment.getByLabel('Agregar efecto').selectOption('lut');
@@ -358,6 +360,7 @@ test('audio: volume line and keyframes, EQ, compressor, ducking, normalize and e
   await page.getByRole('checkbox', { name: /^Ducking automatico de / }).first().check();
   await expect(page.getByRole('button', { name: '100% ↓' }).first()).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(page.getByRole('checkbox', { name: /^Ducking automatico de / })).toHaveCount(0);
   await page.getByLabel('Objetivo de normalizacion').selectOption('-16');
   await page.getByRole('button', { name: 'Normalizar', exact: true }).click();
   await expect(page.getByText(/Normalizado: ganancia .* dB \(medido -?\d+\.\d LUFS\)/)).toBeVisible({ timeout: 15_000 });
@@ -459,4 +462,59 @@ test('effects without WebGL2 run on the CPU, and effect params animate with keyf
   if (process.env.E2E_SAVE_DIR) {
     await file.saveAs(`${process.env.E2E_SAVE_DIR}/cpu-${file.suggestedFilename()}`);
   }
+});
+
+/** Short mono 16-bit WAV with a 440 Hz tone. */
+function toneWav(seconds: number) {
+  const rate = 16000;
+  const samples = Math.round(seconds * rate);
+  const buffer = Buffer.alloc(44 + samples * 2);
+  buffer.write('RIFF', 0);
+  buffer.writeUInt32LE(36 + samples * 2, 4);
+  buffer.write('WAVEfmt ', 8);
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(1, 22);
+  buffer.writeUInt32LE(rate, 24);
+  buffer.writeUInt32LE(rate * 2, 28);
+  buffer.writeUInt16LE(2, 32);
+  buffer.writeUInt16LE(16, 34);
+  buffer.write('data', 36);
+  buffer.writeUInt32LE(samples * 2, 40);
+  for (let index = 0; index < samples; index += 1) {
+    buffer.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 440 * index) / rate) * 8000), 44 + index * 2);
+  }
+  return buffer;
+}
+
+test('media pool keeps unused media in saved projects and .srproj files', async ({ page }, testInfo) => {
+  await recordClip(page, 3);
+  await openEditor(page);
+
+  // Import an audio file, then remove its clip: it stays in the pool.
+  const wavPath = testInfo.outputPath('tono.wav');
+  writeFileSync(wavPath, toneWav(2));
+  await page.locator('input[type=file][accept="video/*,audio/*,image/*"]').setInputFiles(wavPath);
+  const clipsOnTimeline = page.locator('div[aria-roledescription="draggable"]').filter({ has: page.locator('button[aria-label="Recortar inicio"]') });
+  await expect(clipsOnTimeline).toHaveCount(2, { timeout: 15_000 });
+  await clipsOnTimeline.filter({ hasText: 'tono' }).click();
+  await page.keyboard.press('Delete');
+  await expect(clipsOnTimeline).toHaveCount(1);
+  await page.getByRole('button', { name: 'Medios', exact: true }).click();
+  await expect(page.getByRole('button', { name: /^tono.*, 0 usos en la timeline$/ })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Proyectos', exact: true }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Exportar .srproj' }).click();
+  const archive = testInfo.outputPath('pool.srproj');
+  await (await download).saveAs(archive);
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Editor', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Proyectos', exact: true }).click();
+  await page.locator('input[type=file][accept*=".srproj"]').setInputFiles(archive);
+  await expect(clipsOnTimeline).toHaveCount(1, { timeout: 15_000 });
+  await page.getByRole('button', { name: 'Medios', exact: true }).click();
+  await expect(page.getByRole('button', { name: /^tono.*, 0 usos en la timeline$/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /, 1 usos en la timeline$/ })).toHaveCount(1);
 });
