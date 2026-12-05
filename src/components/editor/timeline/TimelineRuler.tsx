@@ -143,7 +143,7 @@ export function TimelineRuler({
         ))}
       </div>
       <div className="absolute inset-y-0 z-30 w-px bg-rose-400" style={{ left: TIMELINE_LABEL_WIDTH + time * zoom }}>
-        <button type="button" aria-label="Mover playhead" className="absolute left-1/2 top-0 h-full w-4 -translate-x-1/2 cursor-ew-resize bg-transparent" onPointerDown={onPlayheadPointerDown} />
+        <button type="button" aria-label="Mover playhead" title="Arrastra para moverte por el video" className="absolute left-1/2 top-0 h-full w-4 -translate-x-1/2 cursor-ew-resize bg-transparent" onPointerDown={onPlayheadPointerDown} />
         <span
           className={[
             'absolute -left-10 -top-7 rounded-lg border px-2 py-1 text-[10px] font-medium shadow-lg backdrop-blur',
@@ -225,7 +225,7 @@ export function MarkerPopover({ marker, left, top, formatTime, onChange, onDelet
         ))}
       </div>
       <div className="mt-3 flex justify-between">
-        <button type="button" className="ui-btn ui-btn-sm text-rose-300" onClick={onDelete}>Eliminar</button>
+        <button type="button" className="ui-btn ui-btn-sm text-rose-300" onClick={onDelete} title="Eliminar este marcador">Eliminar</button>
         <button type="button" className="ui-btn ui-btn-sm" onClick={() => { if (label !== marker.label) onChange({ label }); onClose(); }}>Listo</button>
       </div>
     </div>

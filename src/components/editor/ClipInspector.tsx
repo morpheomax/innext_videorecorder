@@ -115,10 +115,57 @@ const PRESET_GROUPS: Array<{ kind: AnimationPresetKind; label: string }> = [
 
 const SPEED_PRESETS = [0.25, 0.5, 1, 1.5, 2, 4];
 
-function Section({ title, children, defaultOpen = true, badge }: { title: string; children: ReactNode; defaultOpen?: boolean; badge?: ReactNode }) {
+/** What each inspector slider does, shown when the pointer rests on its label. */
+const SLIDER_HINTS: Record<string, string> = {
+  'Posicion X': 'Posicion horizontal del clip en el cuadro (50% = centro)',
+  'Posicion Y': 'Posicion vertical del clip en el cuadro (50% = centro)',
+  Escala: 'Tamano del clip (1x = tamano original)',
+  Rotacion: 'Giro en grados alrededor del punto de anclaje',
+  Opacidad: 'Transparencia del clip: 0% invisible, 100% opaco',
+  'Punto de anclaje X': 'Punto sobre el que el clip gira y cambia de tamano (horizontal)',
+  'Punto de anclaje Y': 'Punto sobre el que el clip gira y cambia de tamano (vertical)',
+  Desenfoque: 'Difumina la imagen del clip',
+  'Revelar texto': 'Parte del texto que se ve. Animala de 0% a 100% para un efecto maquina de escribir',
+  Izquierda: 'Recorta el borde izquierdo del clip',
+  Derecha: 'Recorta el borde derecho del clip',
+  Arriba: 'Recorta el borde superior del clip',
+  Abajo: 'Recorta el borde inferior del clip',
+  'Centro X': 'Posicion horizontal del centro de la mascara',
+  'Centro Y': 'Posicion vertical del centro de la mascara',
+  Ancho: 'Ancho de la mascara',
+  Alto: 'Alto de la mascara',
+  'Suavizado del borde': 'Difumina el borde de la mascara para que no sea un corte duro',
+  Volumen: 'Volumen del clip (100% = original). Con keyframes puedes subirlo y bajarlo en el tiempo',
+  Ganancia: 'Amplifica o atenua la senal en decibeles antes del ecualizador y el compresor',
+  'Graves (200 Hz)': 'Refuerza o quita sonidos graves: cuerpo de la voz, bajos, retumbe',
+  'Medios (1,5 kHz)': 'Refuerza o quita frecuencias medias: presencia e inteligibilidad de la voz',
+  'Agudos (5 kHz)': 'Refuerza o quita agudos: brillo, claridad y sibilancia',
+  'Filtro de ruido (pasa altos)': 'Elimina lo que suena por debajo de esta frecuencia: zumbidos, golpes al microfono y viento',
+  Umbral: 'Nivel desde el que el compresor empieza a bajar los picos de volumen',
+  Proporcion: 'Cuanto comprime lo que pasa el umbral (4:1 = moderado, 10:1 = fuerte)',
+  'Cuanto baja': 'Cuanto se reduce este audio mientras se oye una voz en otra pista',
+  Velocidad: 'Velocidad de reproduccion: 2x dura la mitad, 0.5x el doble',
+  'Inicio en timeline': 'Momento de la timeline en que empieza el clip',
+  'Recorte inicio (fuente)': 'Desde que segundo del archivo original empieza el clip',
+  'Recorte fin (fuente)': 'Hasta que segundo del archivo original llega el clip',
+  'Recorte inicio': 'Recorta el comienzo del clip',
+  'Fundido de entrada': 'Segundos que tarda el clip en aparecer desde transparente (y el audio desde silencio)',
+  'Fundido de salida': 'Segundos que tarda el clip en desaparecer al final (y el audio en apagarse)',
+  Brillo: 'Aclara u oscurece la imagen',
+  Contraste: 'Diferencia entre zonas claras y oscuras',
+  Saturacion: 'Intensidad de los colores (al minimo queda en blanco y negro)',
+  Temperatura: 'Tono calido (naranja) o frio (azul) de la imagen',
+  Tono: 'Gira todos los colores en el circulo cromatico',
+  Vineta: 'Oscurece los bordes para centrar la mirada',
+  Tamano: 'Tamano de la letra',
+  'Ancho maximo': 'Ancho maximo de la caja de texto antes de pasar a la siguiente linea',
+  'Grosor del borde': 'Grosor del contorno de las letras',
+};
+
+function Section({ title, children, defaultOpen = true, badge, hint }: { title: string; children: ReactNode; defaultOpen?: boolean; badge?: ReactNode; hint?: string }) {
   return (
     <details open={defaultOpen} className="group rounded-lg border border-white/[0.07] bg-white/[0.02]">
-      <summary className="flex cursor-pointer select-none list-none items-center justify-between gap-2 px-3 py-2.5 text-[12px] font-semibold text-zinc-200 [&::-webkit-details-marker]:hidden">
+      <summary title={hint ? `${title}: ${hint}` : `Mostrar u ocultar ${title.toLowerCase()}`} className="flex cursor-pointer select-none list-none items-center justify-between gap-2 px-3 py-2.5 text-[12px] font-semibold text-zinc-200 [&::-webkit-details-marker]:hidden">
         <span className="flex items-center gap-2">
           {title}
           {badge}
@@ -127,7 +174,10 @@ function Section({ title, children, defaultOpen = true, badge }: { title: string
           ›
         </span>
       </summary>
-      <div className="space-y-3 border-t border-white/[0.05] px-3 py-3">{children}</div>
+      <div className="space-y-3 border-t border-white/[0.05] px-3 py-3">
+        {hint ? <p className="ui-hint -mt-1">{hint}</p> : null}
+        {children}
+      </div>
     </details>
   );
 }
@@ -143,11 +193,13 @@ interface SliderProps {
   onBegin: () => void;
   onEnd: () => void;
   keyframe?: { active: boolean; animated: boolean; onToggle: () => void };
+  hint?: string;
 }
 
-function Slider({ label, value, min, max, step, format, onChange, onBegin, onEnd, keyframe }: SliderProps) {
+function Slider({ label, value, min, max, step, format, onChange, onBegin, onEnd, keyframe, hint }: SliderProps) {
+  const help = hint ?? SLIDER_HINTS[label];
   return (
-    <label className="block min-w-0">
+    <label className="block min-w-0" title={help}>
       <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
         <span className="flex items-center gap-1.5 text-zinc-400">
           {keyframe ? (
@@ -161,7 +213,7 @@ function Slider({ label, value, min, max, step, format, onChange, onBegin, onEnd
                 'flex h-5 w-5 items-center justify-center rounded transition-colors',
                 keyframe.active ? 'text-amber-300' : keyframe.animated ? 'text-amber-300/50 hover:text-amber-300' : 'text-zinc-600 hover:text-zinc-300',
               ].join(' ')}
-              title={keyframe.active ? 'Quitar keyframe en el playhead' : 'Agregar keyframe en el playhead'}
+              title={keyframe.active ? 'Quitar el keyframe en el playhead' : 'Agregar un keyframe en el playhead: guarda este valor en este momento para animarlo'}
               aria-label={`${keyframe.active ? 'Quitar' : 'Agregar'} keyframe de ${label}`}
               aria-pressed={keyframe.active}
             >
@@ -198,6 +250,7 @@ function TransitionEditor({ label, value, maxDuration, onChange }: { label: stri
         <span className="ui-label mb-1.5 block">{label}</span>
         <select
           className="ui-select h-8 w-full text-xs"
+          title="Tipo de transicion"
           value={value?.type ?? ''}
           onChange={(event) => {
             const type = event.target.value as TransitionType | '';
@@ -224,6 +277,7 @@ function TransitionEditor({ label, value, maxDuration, onChange }: { label: stri
           value={value ? Number(value.duration.toFixed(2)) : ''}
           onChange={(event) => value && onChange({ ...value, duration: clamp(Number(event.target.value) || 0.1, 0.1, maxDuration) })}
           aria-label={`Duracion de ${label.toLowerCase()} en segundos`}
+          title="Duracion de la transicion en segundos"
         />
       </label>
     </div>
@@ -377,7 +431,7 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
       </div>
 
       {clip.kind === 'text' ? (
-        <Section title="Texto">
+        <Section title="Texto" hint="Contenido, tipografia, colores y caja del texto. Para moverlo, arrastralo en la vista previa.">
           <label className="block">
             <span className="ui-label mb-1.5 block">Contenido</span>
             <textarea
@@ -392,7 +446,7 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
           <div className="grid grid-cols-2 gap-2">
             <label className="block">
               <span className="ui-label mb-1.5 block">Fuente</span>
-              <select className="ui-select h-8 w-full text-xs" value={style.fontFamily ?? FONT_OPTIONS[0].value} onChange={(event) => setStyle({ fontFamily: event.target.value })}>
+              <select className="ui-select h-8 w-full text-xs" title="Tipo de letra" value={style.fontFamily ?? FONT_OPTIONS[0].value} onChange={(event) => setStyle({ fontFamily: event.target.value })}>
                 {FONT_OPTIONS.map((font) => (
                   <option key={font.label} value={font.value}>
                     {font.label}
@@ -402,7 +456,7 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
             </label>
             <label className="block">
               <span className="ui-label mb-1.5 block">Peso</span>
-              <select className="ui-select h-8 w-full text-xs" value={style.fontWeight ?? 600} onChange={(event) => setStyle({ fontWeight: Number(event.target.value) })}>
+              <select className="ui-select h-8 w-full text-xs" title="Grosor de la letra" value={style.fontWeight ?? 600} onChange={(event) => setStyle({ fontWeight: Number(event.target.value) })}>
                 <option value={400}>Normal</option>
                 <option value={600}>Semi</option>
                 <option value={800}>Negrita</option>
@@ -412,7 +466,7 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
           {slider({ label: 'Tamano', value: clip.fontSize ?? 42, min: 12, max: 160, step: 1, format: (value) => `${Math.round(value)} px`, onChange: (value) => live({ fontSize: value }) })}
           <div className="ui-segmented w-full" role="radiogroup" aria-label="Alineacion">
             {(['left', 'center', 'right'] as const).map((align) => (
-              <button key={align} type="button" role="radio" aria-checked={(style.align ?? 'center') === align} className="ui-segment flex-1" data-active={(style.align ?? 'center') === align} onClick={() => setStyle({ align })}>
+              <button key={align} type="button" role="radio" aria-checked={(style.align ?? 'center') === align} className="ui-segment flex-1" data-active={(style.align ?? 'center') === align} onClick={() => setStyle({ align })} title={`Alinear el texto a la ${align === 'left' ? 'izquierda' : align === 'center' ? 'centro' : 'derecha'}`.replace('a la centro', 'al centro')}>
                 {align === 'left' ? 'Izquierda' : align === 'center' ? 'Centro' : 'Derecha'}
               </button>
             ))}
@@ -420,12 +474,13 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
           <div className="grid grid-cols-3 gap-2">
             <label className="block">
               <span className="ui-label mb-1.5 block">Color</span>
-              <input type="color" value={clip.color ?? '#ffffff'} onChange={(event) => onUpdate({ color: event.target.value })} className="h-8 w-full cursor-pointer rounded-md border border-white/10 bg-transparent p-0.5" />
+              <input type="color" title="Color de las letras" value={clip.color ?? '#ffffff'} onChange={(event) => onUpdate({ color: event.target.value })} className="h-8 w-full cursor-pointer rounded-md border border-white/10 bg-transparent p-0.5" />
             </label>
             <label className="block">
               <span className="ui-label mb-1.5 block">Fondo</span>
               <input
                 type="color"
+                title="Color de la caja de fondo del texto"
                 value={(clip.background && clip.background !== 'transparent' ? clip.background : '#020617').slice(0, 7)}
                 onChange={(event) => onUpdate({ background: `${event.target.value}cc`, textStyle: { ...style, box: true } })}
                 className="h-8 w-full cursor-pointer rounded-md border border-white/10 bg-transparent p-0.5"
@@ -433,7 +488,7 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
             </label>
             <label className="block">
               <span className="ui-label mb-1.5 block">Borde</span>
-              <input type="color" value={style.strokeColor ?? '#000000'} onChange={(event) => setStyle({ strokeColor: event.target.value, strokeWidth: style.strokeWidth || 0.08 })} className="h-8 w-full cursor-pointer rounded-md border border-white/10 bg-transparent p-0.5" />
+              <input type="color" title="Color del contorno de las letras" value={style.strokeColor ?? '#000000'} onChange={(event) => setStyle({ strokeColor: event.target.value, strokeWidth: style.strokeWidth || 0.08 })} className="h-8 w-full cursor-pointer rounded-md border border-white/10 bg-transparent p-0.5" />
             </label>
           </div>
           {slider({ label: 'Grosor del borde', value: style.strokeWidth ?? 0, min: 0, max: 0.3, step: 0.01, format: percent, onChange: (value) => live({ textStyle: { ...style, strokeWidth: value } }) })}
@@ -441,15 +496,15 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
           {prop('textReveal')}
           <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs">
             <label className="flex items-center gap-2">
-              <input type="checkbox" className="h-3.5 w-3.5 accent-emerald-400" checked={style.box !== false} onChange={(event) => setStyle({ box: event.target.checked })} />
+              <input type="checkbox" className="h-3.5 w-3.5 accent-emerald-400" checked={style.box !== false} onChange={(event) => setStyle({ box: event.target.checked })} title="Dibuja un rectangulo de color detras del texto para que se lea mejor" />
               Caja de fondo
             </label>
             <label className="flex items-center gap-2">
-              <input type="checkbox" className="h-3.5 w-3.5 accent-emerald-400" checked={Boolean(style.shadow)} onChange={(event) => setStyle({ shadow: event.target.checked })} />
+              <input type="checkbox" className="h-3.5 w-3.5 accent-emerald-400" checked={Boolean(style.shadow)} onChange={(event) => setStyle({ shadow: event.target.checked })} title="Sombra suave detras de las letras" />
               Sombra
             </label>
             <label className="flex items-center gap-2">
-              <input type="checkbox" className="h-3.5 w-3.5 accent-emerald-400" checked={Boolean(clip.caption)} onChange={(event) => onUpdate({ caption: event.target.checked })} />
+              <input type="checkbox" className="h-3.5 w-3.5 accent-emerald-400" checked={Boolean(clip.caption)} onChange={(event) => onUpdate({ caption: event.target.checked })} title="Marca este texto como subtitulo: se incluye al exportar SRT o VTT" />
               Es subtitulo
             </label>
           </div>
@@ -483,12 +538,12 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
           )}
           {adjustmentLayer ? null : <label className="flex items-center justify-between text-xs" title="Difumina el movimiento rapido de posicion, escala y rotacion, como una camara real">
             <span className="text-zinc-400">Desenfoque de movimiento</span>
-            <input type="checkbox" checked={Boolean(clip.motionBlur)} onChange={(event) => onUpdate({ motionBlur: event.target.checked })} className="h-3.5 w-3.5 accent-emerald-400" aria-label="Desenfoque de movimiento" />
+            <input type="checkbox" checked={Boolean(clip.motionBlur)} onChange={(event) => onUpdate({ motionBlur: event.target.checked })} className="h-3.5 w-3.5 accent-emerald-400" aria-label="Desenfoque de movimiento" title="Al exportar, difumina el clip en la direccion en que se mueve para un movimiento mas natural (exporta mas lento)" />
           </label>}
           {clip.kind !== 'text' && !adjustmentLayer ? (
             <label className="block">
               <span className="ui-label mb-1.5 block">Ajuste al cuadro</span>
-              <select className="ui-select h-8 w-full text-xs" value={clip.fit ?? (clip.trackId === 'video-1' ? 'cover' : 'contain')} onChange={(event) => onUpdate({ fit: event.target.value as 'cover' | 'contain' })}>
+              <select className="ui-select h-8 w-full text-xs" title="Como encaja el video o la imagen en el cuadro del proyecto" value={clip.fit ?? (clip.trackId === 'video-1' ? 'cover' : 'contain')} onChange={(event) => onUpdate({ fit: event.target.value as 'cover' | 'contain' })}>
                 <option value="cover">Llenar (recorta los bordes)</option>
                 <option value="contain">Ajustar (muestra todo)</option>
               </select>
@@ -500,6 +555,7 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
                 <span className="text-xs text-zinc-400">Interpolacion en el playhead</span>
                 <select
                   className="ui-select h-7 w-auto text-xs"
+                  title="Como cambia el valor desde el keyframe del playhead hasta el siguiente: lineal, suave, acelerando, frenando o de golpe (mantener)"
                   value={easingAtPlayhead ?? ''}
                   disabled={!easingAtPlayhead}
                   onChange={(event) => {
@@ -537,6 +593,7 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
                   type="button"
                   className="ui-btn ui-btn-ghost ui-btn-sm ml-auto h-6 px-1.5 text-[10px] text-rose-300"
                   onClick={() => clearAnimation(animatedList.filter((property) => property !== 'volume'))}
+                  title="Borra todos los keyframes visuales del clip (el volumen se mantiene)"
                 >
                   Quitar animacion
                 </button>
@@ -572,10 +629,10 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
       ) : null}
 
       {graphProperty ? (
-        <Section title="Curvas" defaultOpen={false} badge={<span className="rounded bg-amber-300/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">{animatedList.length}</span>}>
+        <Section title="Curvas" defaultOpen={false} hint="Ajusta la aceleracion entre keyframes arrastrando los tiradores de la curva." badge={<span className="rounded bg-amber-300/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">{animatedList.length}</span>}>
           <label className="flex items-center justify-between gap-2 text-xs">
             <span className="text-zinc-400">Propiedad</span>
-            <select className="ui-select h-7 w-auto text-xs" value={graphProperty} onChange={(event) => setGraphChoice(event.target.value as KeyframeProperty)} aria-label="Propiedad de la curva">
+            <select className="ui-select h-7 w-auto text-xs" value={graphProperty} onChange={(event) => setGraphChoice(event.target.value as KeyframeProperty)} aria-label="Propiedad de la curva" title="Propiedad animada que muestra el editor de curvas">
               {animatedList.map((property) => (
                 <option key={property} value={property}>
                   {propertyInfo(property).label}
@@ -597,7 +654,7 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
       ) : null}
 
       {visual && clip.kind !== 'text' && !adjustmentLayer ? (
-        <Section title="Recorte" defaultOpen={false}>
+        <Section title="Recorte" defaultOpen={false} hint="Oculta bordes del clip sin cambiar su tamano. Se puede animar con keyframes.">
           {prop('cropLeft', 'Izquierda')}
           {prop('cropRight', 'Derecha')}
           {prop('cropTop', 'Arriba')}
@@ -609,6 +666,7 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
               const keyframes = (['cropLeft', 'cropRight', 'cropTop', 'cropBottom'] as KeyframeProperty[]).reduce((current, property) => clearKeyframes({ ...clip, keyframes: current }, property), clip.keyframes);
               onUpdate({ cropLeft: 0, cropRight: 0, cropTop: 0, cropBottom: 0, keyframes });
             }}
+            title="Vuelve a mostrar el clip completo"
           >
             Quitar recorte
           </button>
@@ -616,12 +674,13 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
       ) : null}
 
       {visual ? (
-        <Section title="Mascara" defaultOpen={false}>
+        <Section title="Mascara" defaultOpen={false} hint="Deja ver solo una zona del clip (rectangulo o elipse) con borde suave. Se puede animar.">
           <label className="block">
             <span className="ui-label mb-1.5 block">Forma</span>
             <select
               className="ui-select h-8 w-full text-xs"
               aria-label="Forma de la mascara"
+              title="Muestra solo una zona del clip con forma de rectangulo o elipse"
               value={clip.mask?.shape ?? ''}
               onChange={(event) => {
                 const shape = event.target.value as '' | 'rectangle' | 'ellipse';
@@ -647,7 +706,7 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
               {prop('maskFeather', 'Suavizado del borde')}
               <label className="flex items-center justify-between text-xs">
                 <span className="text-zinc-400">Invertir (ocultar el interior)</span>
-                <input type="checkbox" checked={Boolean(clip.mask.invert)} onChange={(event) => clip.mask && onUpdate({ mask: { ...clip.mask, invert: event.target.checked } })} className="h-3.5 w-3.5 accent-emerald-400" />
+                <input type="checkbox" title="Muestra lo de afuera de la mascara y oculta lo de adentro" checked={Boolean(clip.mask.invert)} onChange={(event) => clip.mask && onUpdate({ mask: { ...clip.mask, invert: event.target.checked } })} className="h-3.5 w-3.5 accent-emerald-400" />
               </label>
             </>
           ) : (
@@ -658,16 +717,16 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
 
       {media ? (
         <>
-        <Section title="Audio">
+        <Section title="Audio" hint="Volumen, ganancia y normalizacion del sonido del clip.">
           {slider({ label: 'Volumen', value: valueAt(clip, 'volume', localTime), min: 0, max: 2, step: 0.01, format: percent, onChange: (value) => animated('volume', value), keyframe: keyframeToggle('volume') })}
           <label className="flex items-center justify-between text-xs">
             <span className="text-zinc-400">Silenciar clip</span>
-            <input type="checkbox" checked={clip.muted} onChange={(event) => onUpdate({ muted: event.target.checked })} className="h-3.5 w-3.5 accent-emerald-400" />
+            <input type="checkbox" title="Silencia el audio de este clip sin borrarlo" checked={clip.muted} onChange={(event) => onUpdate({ muted: event.target.checked })} className="h-3.5 w-3.5 accent-emerald-400" />
           </label>
           <p className="ui-hint">Tambien puedes arrastrar la linea amarilla del clip en la timeline. Alt + clic sobre ella agrega un keyframe de volumen.</p>
           {slider({ label: 'Ganancia', value: audioValue(audio, 'gainDb'), min: -24, max: 24, step: 0.1, format: db, onChange: (value) => setAudio({ gainDb: value }, true) })}
           <div className="grid grid-cols-[1fr_auto] gap-1.5">
-            <select className="ui-select h-8 w-full text-xs" aria-label="Objetivo de normalizacion" value={normalizeTarget} onChange={(event) => setNormalizeTarget(event.target.value as LoudnessTarget)}>
+            <select className="ui-select h-8 w-full text-xs" aria-label="Objetivo de normalizacion" title="Nivel al que se lleva el audio: pico a -1 dB, -14 LUFS (YouTube, Spotify), -16 LUFS (podcasts) o -23 LUFS (television)" value={normalizeTarget} onChange={(event) => setNormalizeTarget(event.target.value as LoudnessTarget)}>
               {LOUDNESS_TARGETS.map((target) => (
                 <option key={target.value} value={target.value}>
                   {target.label}
@@ -680,7 +739,7 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
           </div>
           <label className="block">
             <span className="ui-label mb-1.5 block">Curva de los fundidos</span>
-            <select className="ui-select h-8 w-full text-xs" aria-label="Curva de los fundidos" value={audio.fadeCurve ?? 'linear'} onChange={(event) => setAudio({ fadeCurve: event.target.value as AudioFadeCurve })}>
+            <select className="ui-select h-8 w-full text-xs" aria-label="Curva de los fundidos" title="Forma en que sube y baja el volumen en los fundidos" value={audio.fadeCurve ?? 'linear'} onChange={(event) => setAudio({ fadeCurve: event.target.value as AudioFadeCurve })}>
               {FADE_CURVES.map((curve) => (
                 <option key={curve.value} value={curve.value} title={curve.hint}>
                   {curve.label}
@@ -690,14 +749,14 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
           </label>
         </Section>
 
-        <Section title="Ecualizador y dinamica" defaultOpen={false}>
+        <Section title="Ecualizador y dinamica" defaultOpen={false} hint="Ecualizador de 3 bandas, filtro de ruido, compresor y ducking. Se oyen en la vista previa y se aplican al exportar.">
           {slider({ label: 'Graves (200 Hz)', value: audioValue(audio, 'eqLow'), min: -12, max: 12, step: 0.5, format: db, onChange: (value) => setAudio({ eqLow: value }, true) })}
           {slider({ label: 'Medios (1,5 kHz)', value: audioValue(audio, 'eqMid'), min: -12, max: 12, step: 0.5, format: db, onChange: (value) => setAudio({ eqMid: value }, true) })}
           {slider({ label: 'Agudos (5 kHz)', value: audioValue(audio, 'eqHigh'), min: -12, max: 12, step: 0.5, format: db, onChange: (value) => setAudio({ eqHigh: value }, true) })}
           {slider({ label: 'Filtro de ruido (pasa altos)', value: audioValue(audio, 'highpass'), min: 0, max: 400, step: 10, format: (value) => (value > 0 ? `${Math.round(value)} Hz` : 'Apagado'), onChange: (value) => setAudio({ highpass: value }, true) })}
           <label className="flex items-center justify-between text-xs" title="Iguala el volumen bajando los picos fuertes">
             <span className="text-zinc-400">Compresor</span>
-            <input type="checkbox" checked={Boolean(audio.compressor)} onChange={(event) => setAudio({ compressor: event.target.checked })} className="h-3.5 w-3.5 accent-emerald-400" aria-label="Compresor" />
+            <input type="checkbox" checked={Boolean(audio.compressor)} onChange={(event) => setAudio({ compressor: event.target.checked })} className="h-3.5 w-3.5 accent-emerald-400" aria-label="Compresor" title="Empareja el volumen: baja los picos fuertes para que la voz suene pareja" />
           </label>
           {audio.compressor ? (
             <>
@@ -707,20 +766,20 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
           ) : null}
           <label className="flex items-center justify-between text-xs" title="Baja este clip (por ejemplo la musica) mientras otro clip tiene voz o sonido">
             <span className="text-zinc-400">Ducking: bajar cuando hay voz</span>
-            <input type="checkbox" checked={Boolean(audio.duck)} onChange={(event) => setAudio({ duck: event.target.checked })} className="h-3.5 w-3.5 accent-emerald-400" aria-label="Ducking" />
+            <input type="checkbox" checked={Boolean(audio.duck)} onChange={(event) => setAudio({ duck: event.target.checked })} className="h-3.5 w-3.5 accent-emerald-400" aria-label="Ducking" title="Baja este audio automaticamente cuando suena una voz u otro audio en otra pista (ideal para musica de fondo)" />
           </label>
           {audio.duck ? slider({ label: 'Cuanto baja', value: audioValue(audio, 'duckAmount'), min: -30, max: -3, step: 1, format: (value) => `${Math.round(value)} dB`, onChange: (value) => setAudio({ duckAmount: value }, true) }) : null}
-          <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm w-full" onClick={() => onUpdate({ audio: undefined })} disabled={!clip.audio}>
+          <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm w-full" onClick={() => onUpdate({ audio: undefined })} disabled={!clip.audio} title="Quita ganancia, ecualizador, compresor y ducking del clip">
             Restablecer audio
           </button>
         </Section>
         </>
       ) : null}
 
-      <Section title="Tiempo y velocidad" defaultOpen={false}>
+      <Section title="Tiempo y velocidad" defaultOpen={false} hint="Pista, velocidad, reversa y que parte del archivo original usa el clip.">
         <label className="block">
           <span className="ui-label mb-1.5 block">Pista</span>
-          <select className="ui-select h-8 w-full text-xs" value={clip.trackId} onChange={(event) => onUpdate({ trackId: event.target.value })}>
+          <select className="ui-select h-8 w-full text-xs" title="Pista de la timeline en la que esta el clip" value={clip.trackId} onChange={(event) => onUpdate({ trackId: event.target.value })}>
             {compatibleTracks.map((track) => (
               <option key={track.id} value={track.id}>
                 {track.label}
@@ -741,14 +800,14 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
             })}
             <div className="flex flex-wrap gap-1">
               {SPEED_PRESETS.map((preset) => (
-                <button key={preset} type="button" className="ui-btn ui-btn-sm h-6 px-2 text-[11px]" data-active={speed === preset} onClick={() => onUpdate({ speed: preset })}>
+                <button key={preset} type="button" className="ui-btn ui-btn-sm h-6 px-2 text-[11px]" data-active={speed === preset} onClick={() => onUpdate({ speed: preset })} title={`Velocidad ${preset}x`}>
                   {preset}x
                 </button>
               ))}
             </div>
             <label className="flex items-center justify-between text-xs">
               <span className="text-zinc-400">Reproducir en reversa (sin audio)</span>
-              <input type="checkbox" checked={Boolean(clip.reversed)} onChange={onToggleReverse} className="h-3.5 w-3.5 accent-emerald-400" />
+              <input type="checkbox" title="Reproduce el clip de atras hacia adelante (el audio se silencia)" checked={Boolean(clip.reversed)} onChange={onToggleReverse} className="h-3.5 w-3.5 accent-emerald-400" />
             </label>
           </>
         ) : null}
@@ -790,17 +849,17 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
           {slider({ label: 'Fundido de salida', value: clip.fadeOut ?? 0, min: 0, max: Math.max(0, duration - MIN_CLIP_DURATION), step: 0.01, format: (value) => `${value.toFixed(2)} s`, onChange: (value) => live({ fadeOut: value }) })}
         </Section>
       ) : media ? (
-        <Section title="Fundidos" defaultOpen={false}>
+        <Section title="Fundidos" defaultOpen={false} hint="Sube el audio desde silencio al comienzo y lo apaga al final.">
           {slider({ label: 'Fundido de entrada', value: clip.fadeIn ?? 0, min: 0, max: Math.max(0, duration - MIN_CLIP_DURATION), step: 0.01, format: (value) => `${value.toFixed(2)} s`, onChange: (value) => live({ fadeIn: value }) })}
           {slider({ label: 'Fundido de salida', value: clip.fadeOut ?? 0, min: 0, max: Math.max(0, duration - MIN_CLIP_DURATION), step: 0.01, format: (value) => `${value.toFixed(2)} s`, onChange: (value) => live({ fadeOut: value }) })}
         </Section>
       ) : null}
 
       {visual ? (
-        <Section title="Color y efectos" defaultOpen={false}>
+        <Section title="Color y efectos" defaultOpen={false} hint="Filtros rapidos y ajustes de brillo, contraste, color y vineta.">
           <div className="flex flex-wrap gap-1">
             {FILTER_PRESETS.map((preset) => (
-              <button key={preset.value} type="button" className="ui-btn ui-btn-sm h-6 px-2 text-[11px]" data-active={(clip.filter ?? 'none') === preset.value} onClick={() => onUpdate({ filter: preset.value })}>
+              <button key={preset.value} type="button" className="ui-btn ui-btn-sm h-6 px-2 text-[11px]" data-active={(clip.filter ?? 'none') === preset.value} onClick={() => onUpdate({ filter: preset.value })} title={preset.value === 'none' ? 'Sin filtro' : `Filtro ${preset.label}`}>
                 {preset.label}
               </button>
             ))}
@@ -812,7 +871,7 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
           {slider({ label: 'Tono', value: adjustments.hue ?? 0, min: -180, max: 180, step: 1, format: (value) => `${Math.round(value)}°`, onChange: (value) => setAdjustment('hue', value) })}
           {prop('blur')}
           {slider({ label: 'Vineta', value: adjustments.vignette ?? 0, min: 0, max: 1, step: 0.01, format: percent, onChange: (value) => setAdjustment('vignette', value) })}
-          <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm w-full" onClick={() => onUpdate({ adjustments: undefined, filter: 'none' })} disabled={!clip.adjustments && (clip.filter ?? 'none') === 'none'}>
+          <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm w-full" onClick={() => onUpdate({ adjustments: undefined, filter: 'none' })} disabled={!clip.adjustments && (clip.filter ?? 'none') === 'none'} title="Quita filtros y ajustes de color del clip">
             Restablecer color
           </button>
         </Section>
@@ -821,12 +880,13 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
       {visual ? (
         <Section
           title="Efectos"
+          hint="Pila de efectos del clip: se aplican de arriba hacia abajo. Puedes desactivarlos, reordenarlos y animar sus parametros con el rombo."
           defaultOpen={Boolean(clip.effects?.length) || adjustmentLayer}
           badge={clip.effects?.length ? <span className="rounded bg-violet-400/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-200">{clip.effects.length}</span> : null}
         >
           <label className="block">
             <span className="ui-label mb-1.5 block">Modo de fusion</span>
-            <select className="ui-select h-8 w-full text-xs" aria-label="Modo de fusion" value={clip.blendMode ?? 'source-over'} onChange={(event) => onUpdate({ blendMode: event.target.value === 'source-over' ? undefined : (event.target.value as BlendMode) })}>
+            <select className="ui-select h-8 w-full text-xs" aria-label="Modo de fusion" title="Como se mezcla el clip con lo que hay debajo (multiplicar oscurece, trama aclara, superponer da contraste)" value={clip.blendMode ?? 'source-over'} onChange={(event) => onUpdate({ blendMode: event.target.value === 'source-over' ? undefined : (event.target.value as BlendMode) })}>
               {BLEND_MODES.map((mode) => (
                 <option key={mode.value} value={mode.value}>
                   {mode.label}

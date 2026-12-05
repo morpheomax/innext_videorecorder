@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://video.innext.cl/sitemap-index.xml

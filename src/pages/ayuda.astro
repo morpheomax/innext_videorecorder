@@ -1,101 +1,311 @@
 ---
 import SiteLayout from '../layouts/SiteLayout.astro';
+import SiteHeader from '../components/site/SiteHeader.astro';
+import SiteFooter from '../components/site/SiteFooter.astro';
+import { EDITOR_SHORTCUTS, STUDIO_SHORTCUTS } from '../features/shortcuts';
 
-const title = 'Ayuda y flujo | Studio Recorder';
-const description = 'Guia rapida de uso del estudio de grabacion streaming y editor multipista local.';
+const title = 'Guía de uso y atajos | Studio Recorder';
+const description =
+  'Cómo funciona Studio Recorder: grabar pantalla y cámara, editar en la timeline multipista, animar, aplicar efectos, mejorar el audio, exportar y todos los atajos de teclado.';
 
-const features = [
-  { title: 'Edicion exacta al fotograma', text: 'Mueve clips libremente a un fotograma o timecode exacto (hh:mm:ss:ff), con iman opcional a bordes, playhead y marcadores. El modo ripple es opcional.' },
-  { title: 'Superponer = transicion', text: 'Arrastra un clip sobre otro en la misma pista: la zona superpuesta es el fundido. Cambia el tipo con doble clic y el largo con sus tiradores.' },
-  { title: 'Herramientas de precision', text: 'Cuchilla, rodar corte, deslizar contenido y deslizar clip; seleccion con rectangulo, marcadores con nombre y color, y rango de entrada/salida para quitar o exportar.' },
-  { title: 'Animacion', text: 'Keyframes con curvas bezier y editor de curvas; presets de entrada, salida y enfasis; punto de anclaje, recorte, mascaras animadas y desenfoque de movimiento.' },
-  { title: 'Efectos y color', text: 'Pila de efectos por clip: croma, LUT .cube, curvas RGB, ruedas lift/gamma/gain, nitidez, grano, glitch, pixelado, sombra, resplandor y contorno, con parametros animables por keyframes. Modos de fusion y capas de ajuste. Usa la GPU (WebGL2) y, si no esta disponible, el procesador.' },
-  { title: 'Audio', text: 'Linea de volumen en el clip con keyframes (Alt + clic), normalizar por pico o sonoridad (-14, -16 o -23 LUFS), curvas de fundido, ecualizador de 3 bandas, compresor, filtro de ruido y ducking automatico por clip o por pista cuando hay voz.' },
-  { title: 'Texto y subtitulos', text: 'Plantillas de titulos, texto enriquecido, efecto maquina de escribir y subtitulos que se importan y exportan en SRT o VTT.' },
-  { title: 'Exportacion y proyectos', text: 'MP4 o WebM hasta 4K, mas rapido que tiempo real en Chrome y Edge, todo o solo el rango de entrada/salida. Proyectos en el navegador o en archivos .srproj.' },
+const toc = [
+  { id: 'como-funciona', label: 'Cómo funciona' },
+  { id: 'requisitos', label: 'Requisitos' },
+  { id: 'grabar', label: 'Grabar' },
+  { id: 'biblioteca', label: 'Biblioteca' },
+  { id: 'editor', label: 'El editor' },
+  { id: 'edicion', label: 'Editar en la timeline' },
+  { id: 'transiciones', label: 'Transiciones' },
+  { id: 'animacion', label: 'Animación' },
+  { id: 'efectos', label: 'Efectos y color' },
+  { id: 'audio', label: 'Audio' },
+  { id: 'texto', label: 'Texto y subtítulos' },
+  { id: 'proyectos', label: 'Proyectos y guardado' },
+  { id: 'exportar', label: 'Exportar' },
+  { id: 'atajos', label: 'Atajos de teclado' },
+  { id: 'glosario', label: 'Glosario' },
+  { id: 'problemas', label: 'Solución de problemas' },
 ];
 
-const shortcuts = [
-  { action: 'Reproducir o pausar', keys: 'Espacio' },
-  { action: 'Atras / pausa / adelante (x1, x2, x4)', keys: 'J / K / L' },
-  { action: 'Fotograma anterior o siguiente', keys: '← / →' },
-  { action: 'Saltar 10 fotogramas', keys: 'Shift + ← / →' },
-  { action: 'Mover el clip seleccionado 1 fotograma', keys: 'Alt + ← / →' },
-  { action: 'Corte anterior o siguiente', keys: '↑ / ↓' },
-  { action: 'Marcador anterior o siguiente', keys: 'Shift + ↑ / ↓' },
-  { action: 'Inicio o final de la timeline', keys: 'Inicio / Fin' },
-  { action: 'Marcar entrada o salida', keys: 'I / O' },
-  { action: 'Borrar entrada, salida o ambas', keys: 'Alt + I / O / X' },
-  { action: 'Quitar el rango (deja hueco / cierra hueco)', keys: '; / \'' },
-  { action: 'Agregar marcador', keys: 'M' },
-  { action: 'Activar o desactivar el iman', keys: 'N' },
-  { action: 'Cortar el clip en el playhead', keys: 'S' },
-  { action: 'Eliminar / eliminar y cerrar hueco', keys: 'Supr / Shift + Supr' },
-  { action: 'Seleccion, cuchilla, rodar, deslizar contenido, deslizar clip, mano', keys: 'V C B Y U H' },
-  { action: 'Volver a seleccion', keys: 'Esc' },
-  { action: 'Deshacer / rehacer', keys: 'Ctrl/Cmd + Z / Shift + Z' },
-  { action: 'Acercar o alejar la timeline', keys: 'Ctrl/Cmd + + / -' },
-  { action: 'Editor en pantalla completa', keys: 'F11' },
+const glossary = [
+  { term: 'Timeline', text: 'La línea de tiempo donde ordenas los clips en pistas. De izquierda a derecha avanza el tiempo; las pistas de arriba se dibujan sobre las de abajo.' },
+  { term: 'Playhead', text: 'La línea roja vertical que marca el fotograma que ves en la vista previa. Casi todo lo que agregas se inserta en el playhead.' },
+  { term: 'Keyframe', text: 'Un valor guardado en un momento. Con dos o más keyframes, la propiedad se anima de uno a otro.' },
+  { term: 'Ripple', text: 'Modo en que borrar o insertar un clip mueve los siguientes para no dejar huecos.' },
+  { term: 'Imán', text: 'Hace que los clips se peguen a bordes, playhead y marcadores cercanos al moverlos.' },
+  { term: 'Capa de ajuste', text: 'Un clip sin imagen que aplica sus efectos y color a todo lo que está debajo mientras dura.' },
+  { term: 'Croma (chroma key)', text: 'Vuelve transparente un color, normalmente el verde de un fondo, para poner otra imagen detrás.' },
+  { term: 'LUT .cube', text: 'Una tabla de color exportada de DaVinci Resolve, Premiere u otras herramientas, que aplica un look completo.' },
+  { term: 'LUFS', text: 'Unidad de sonoridad percibida. YouTube y Spotify normalizan cerca de −14 LUFS; los podcasts suelen usar −16.' },
+  { term: 'Ducking', text: 'Bajar automáticamente la música mientras se escucha una voz.' },
+  { term: 'Compresor', text: 'Reduce la diferencia entre partes fuertes y suaves para que la voz suene pareja.' },
+  { term: '.srproj', text: 'Archivo de proyecto de Studio Recorder con la timeline y todos sus medios, para respaldarlo o abrirlo en otro equipo.' },
 ];
+
+const problems = [
+  {
+    q: 'El navegador no me pide permiso o no aparece la cámara',
+    a: 'Revisa el ícono de cámara en la barra de direcciones y permite cámara y micrófono para este sitio. En macOS también debes permitir el navegador en Ajustes del Sistema › Privacidad y seguridad › Cámara, Micrófono y Grabación de pantalla. Luego pulsa «Permitir cámara y micrófono» en el panel Fuentes.',
+  },
+  {
+    q: 'La grabación no tiene el audio del computador',
+    a: 'Al elegir qué compartir, activa «Compartir audio». En Chrome y Edge funciona siempre con una pestaña; con la pantalla completa depende del sistema operativo. Firefox y Safari no capturan el audio del sistema: usa el micrófono.',
+  },
+  {
+    q: 'La exportación tarda tanto como el video',
+    a: 'Firefox y Safari exportan en tiempo real. En Chrome o Edge el render es acelerado (WebCodecs) y normalmente termina antes que la duración del video.',
+  },
+  {
+    q: 'Los efectos van lentos en la vista previa',
+    a: 'Los efectos usan la GPU (WebGL2). Si tu navegador no la ofrece, se calculan con el procesador y la vista previa puede ir más lenta con varios efectos a 1080p o 4K, aunque el video exportado se ve igual. Activa la aceleración por hardware en los ajustes del navegador.',
+  },
+  {
+    q: 'Me quedo sin espacio o desaparecieron mis grabaciones',
+    a: 'Las grabaciones viven en el almacenamiento del navegador. Pulsa «Evitar que el navegador lo borre» en la biblioteca, borra lo que no uses y exporta tus proyectos importantes como .srproj. Borrar los datos del sitio elimina también las grabaciones.',
+  },
+  {
+    q: 'Una tecla de atajo no responde',
+    a: 'Los atajos no funcionan mientras escribes en un campo de texto. Haz clic en la timeline o pulsa Esc y vuelve a intentarlo. Pulsa ? dentro de la app para ver la lista.',
+  },
+];
+
+const breadcrumbSchema = {
+  '@type': 'BreadcrumbList',
+  itemListElement: [
+    { '@type': 'ListItem', position: 1, name: 'Inicio', item: new URL('/', Astro.site).toString() },
+    { '@type': 'ListItem', position: 2, name: 'Guía de uso', item: new URL('/ayuda/', Astro.site).toString() },
+  ],
+};
+
+const glossarySchema = {
+  '@type': 'DefinedTermSet',
+  name: 'Glosario de Studio Recorder',
+  hasDefinedTerm: glossary.map((entry) => ({ '@type': 'DefinedTerm', name: entry.term, description: entry.text })),
+};
+
+const allShortcutGroups = [...STUDIO_SHORTCUTS.map((group) => ({ ...group, title: `Estudio: ${group.title.toLowerCase()}` })), ...EDITOR_SHORTCUTS.map((group) => ({ ...group, title: `Editor: ${group.title.toLowerCase()}` }))];
 ---
 
-<SiteLayout title={title} description={description}>
-  <main class="shell py-16">
-    <a href="/" class="text-sm text-sky-300">Volver al inicio</a>
+<SiteLayout title={title} description={description} schema={[breadcrumbSchema, glossarySchema]}>
+  <SiteHeader current="ayuda" />
 
-    <section class="mt-6 rounded-[32px] border border-white/8 bg-white/4 p-8">
-      <p class="text-sm uppercase tracking-[0.3em] text-emerald-300">Flujo rapido</p>
-      <h1 class="mt-4 text-4xl font-semibold text-white">Como usar Studio Recorder</h1>
+  <main class="shell py-12 md:py-16">
+    <nav aria-label="Ruta" class="text-sm text-slate-400">
+      <a href="/" class="hover:text-white">Inicio</a> <span aria-hidden="true">/</span> <span class="text-slate-200">Guía de uso</span>
+    </nav>
 
-      <div class="mt-8 grid gap-4 md:grid-cols-3">
-        <article class="rounded-[28px] border border-white/8 bg-slate-950/35 p-5">
-          <strong class="text-white">1. Elige la pantalla</strong>
-          <p class="mt-2 text-sm leading-7 text-slate-400">Escoge monitor, ventana o pestaña. Si el navegador lo permite, activa audio de sistema.</p>
-        </article>
-        <article class="rounded-[28px] border border-white/8 bg-slate-950/35 p-5">
-          <strong class="text-white">2. Activa camara y microfono</strong>
-          <p class="mt-2 text-sm leading-7 text-slate-400">Ajusta forma, borde, espejo y posicion de la camara antes de iniciar.</p>
-        </article>
-        <article class="rounded-[28px] border border-white/8 bg-slate-950/35 p-5">
-          <strong class="text-white">3. Graba y edita</strong>
-          <p class="mt-2 text-sm leading-7 text-slate-400">Presiona Grabar (si no elegiste pantalla, se abre el selector). Al detener, la grabacion queda en la biblioteca local y puedes abrirla en el editor.</p>
-        </article>
+    <header class="mt-6 max-w-3xl">
+      <p class="eyebrow text-emerald-300">Guía de uso</p>
+      <h1 class="mt-3 text-4xl font-semibold tracking-tight text-white md:text-5xl">Cómo usar Studio Recorder</h1>
+      <p class="mt-5 text-lg leading-8 text-slate-300">
+        Todo lo que necesitas para grabar, editar y exportar tus videos. Dentro de la app, pasa el puntero sobre cualquier botón para ver qué hace y pulsa <kbd class="rounded border border-white/15 bg-slate-950/60 px-1.5 font-mono text-sm">?</kbd> para ver los atajos.
+      </p>
+      <div class="mt-6 flex flex-wrap gap-3">
+        <a href="/studio/" class="btn-primary">Abrir el estudio</a>
+        <a href="#atajos" class="btn-secondary">Ver atajos</a>
       </div>
-    </section>
+    </header>
 
-    <section class="mt-8 rounded-[32px] border border-white/8 bg-white/4 p-8">
-      <p class="text-sm uppercase tracking-[0.3em] text-sky-300">Editor</p>
-      <h2 class="mt-4 text-3xl font-semibold text-white">Edita con un flujo multipista profesional</h2>
-      <ul class="mt-6 grid gap-3 text-sm text-slate-300 md:grid-cols-2">
-        {features.map((item) => (
-          <li class="rounded-2xl border border-white/8 bg-slate-950/35 px-4 py-4">
-            <strong class="block text-white">{item.title}</strong>
-            <span class="mt-1 block leading-6 text-slate-400">{item.text}</span>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <div class="mt-12 grid gap-10 lg:grid-cols-[220px_1fr]">
+      <aside class="lg:sticky lg:top-24 lg:self-start">
+        <nav aria-label="Contenido de la guía" class="rounded-2xl border border-white/8 bg-white/[0.02] p-4">
+          <p class="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">En esta guía</p>
+          <ol class="mt-3 space-y-1 text-sm">
+            {toc.map((entry) => (
+              <li><a href={`#${entry.id}`} class="block rounded-lg px-2 py-1.5 text-slate-300 hover:bg-white/5 hover:text-white">{entry.label}</a></li>
+            ))}
+          </ol>
+        </nav>
+      </aside>
 
-    <section class="mt-8 rounded-[32px] border border-white/8 bg-white/4 p-8">
-      <p class="text-sm uppercase tracking-[0.3em] text-violet-300">Atajos del editor</p>
-      <h2 class="mt-4 text-3xl font-semibold text-white">Teclado</h2>
-      <div class="mt-6 grid gap-x-8 gap-y-2 text-sm md:grid-cols-2">
-        {shortcuts.map((entry) => (
-          <div class="flex items-center justify-between gap-4 border-b border-white/6 py-2">
-            <span class="text-slate-300">{entry.action}</span>
-            <kbd class="shrink-0 rounded-md border border-white/10 bg-slate-950/50 px-2 py-0.5 font-mono text-xs text-slate-200">{entry.keys}</kbd>
+      <article class="prose-site min-w-0 max-w-3xl">
+        <section id="como-funciona" class="scroll-mt-24">
+          <h2 class="!mt-0">Cómo funciona</h2>
+          <p>
+            Studio Recorder es una aplicación web que corre completa en tu navegador. Tiene tres partes conectadas:
+          </p>
+          <ul>
+            <li><strong>Estudio:</strong> el set de grabación. Combina en vivo tu pantalla, tu cámara y tu audio en un solo video, con la cámara en la posición y forma que elijas.</li>
+            <li><strong>Biblioteca:</strong> cada grabación se guarda sola en el almacenamiento privado del navegador, en tu equipo.</li>
+            <li><strong>Editor:</strong> una timeline multipista para cortar, ordenar, animar, agregar texto, música y efectos, y exportar el video final.</li>
+          </ul>
+          <p>
+            No hay servidor que reciba tus videos: la captura usa las APIs del navegador (getDisplayMedia, getUserMedia, Web Audio), la composición se dibuja en un canvas, los efectos se calculan en tu GPU con WebGL2 y la exportación usa WebCodecs. Por eso funciona sin cuenta y tus archivos no salen de tu equipo.
+          </p>
+        </section>
+
+        <section id="requisitos" class="scroll-mt-24">
+          <h2>Requisitos</h2>
+          <ul>
+            <li><strong>Un computador</strong> con Windows, macOS, Linux o ChromeOS. Los celulares no permiten capturar la pantalla.</li>
+            <li><strong>Chrome o Edge actualizados</strong> para la mejor experiencia: exportación acelerada y audio del sistema. Firefox y Safari graban y editan, pero exportan en tiempo real.</li>
+            <li><strong>Permisos</strong> de cámara, micrófono y captura de pantalla para este sitio (el navegador los pide la primera vez).</li>
+            <li><strong>Espacio en disco:</strong> los videos se guardan en el navegador. Cada minuto de grabación ocupa unos 30 MB.</li>
+          </ul>
+        </section>
+
+        <section id="grabar" class="scroll-mt-24">
+          <h2>Grabar</h2>
+          <h3>1. Elige qué compartir</h3>
+          <p>En el panel <strong>Fuentes</strong> pulsa <strong>Elegir pantalla</strong> y selecciona la pantalla completa, una ventana o una pestaña. Si quieres el sonido del computador, activa «Compartir audio» en ese mismo diálogo.</p>
+          <h3>2. Activa la cámara y el micrófono</h3>
+          <p>Pulsa <strong>Permitir cámara y micrófono</strong> y elige los dispositivos en las listas. Con los controles de volumen ajustas cuánto se oye el micrófono y cuánto el sistema.</p>
+          <h3>3. Ajusta el set</h3>
+          <ul>
+            <li><strong>Cámara:</strong> forma circular, cuadrada o vertical, color de borde, espejo y tamaño. Arrástrala sobre la vista previa o usa <kbd>Alt</kbd> + <kbd>1</kbd>…<kbd>8</kbd> para llevarla a esquinas y bordes.</li>
+            <li><strong>Salida:</strong> formato 16:9, 9:16 o 1:1, y si el puntero del mouse se ve siempre, solo al moverlo o nunca.</li>
+          </ul>
+          <h3>4. Graba</h3>
+          <p>Pulsa <strong>Grabar</strong> o <kbd>Ctrl/Cmd</kbd> + <kbd>R</kbd>. Durante la grabación, <kbd>Espacio</kbd> pausa y reanuda. Al detenerla, el video se guarda en la biblioteca y puedes abrirlo en el editor o descargarlo tal cual.</p>
+        </section>
+
+        <section id="biblioteca" class="scroll-mt-24">
+          <h2>Biblioteca</h2>
+          <p>La pestaña <strong>Biblioteca</strong> muestra tus grabaciones con miniatura, duración y tamaño. Desde ahí puedes abrir cada una en el editor, descargar el archivo original o eliminarla. La barra de almacenamiento indica cuánto espacio usa el sitio; pulsa <strong>Evitar que el navegador lo borre</strong> para pedir almacenamiento persistente.</p>
+        </section>
+
+        <section id="editor" class="scroll-mt-24">
+          <h2>El editor</h2>
+          <p>La pantalla del editor tiene cuatro zonas:</p>
+          <ul>
+            <li><strong>Panel lateral</strong> (izquierda): Medios, Audio, Texto, Subtítulos, Transiciones, Efectos y Proyectos. Desde Medios importas videos, audios e imágenes de tu equipo o los sueltas directamente.</li>
+            <li><strong>Vista previa</strong> (centro): muestra el fotograma del playhead. Puedes mover y escalar los clips arrastrándolos aquí. Los botones de abajo activan guías y zonas seguras, un monitor en segunda pantalla y la pantalla completa.</li>
+            <li><strong>Inspector</strong> (derecha): todas las propiedades del clip seleccionado, agrupadas en secciones que se abren y cierran: transformar, animación, recorte, máscara, audio, ecualizador, velocidad, transiciones, color y efectos.</li>
+            <li><strong>Timeline</strong> (abajo): las pistas con los clips, la regla con marcadores y la barra de herramientas.</li>
+          </ul>
+          <p>Cada botón explica lo que hace al pasar el puntero sobre él, y el botón <strong>?</strong> de la barra superior abre la lista de atajos.</p>
+        </section>
+
+        <section id="edicion" class="scroll-mt-24">
+          <h2>Editar en la timeline</h2>
+          <ul>
+            <li><strong>Agregar:</strong> arrastra un medio desde el panel a una pista, o pulsa <strong>+</strong> en su miniatura para insertarlo en el playhead.</li>
+            <li><strong>Mover:</strong> arrastra el clip. En modo <strong>Libre</strong> queda exactamente donde lo sueltas, alineado al fotograma; en modo <strong>Ripple</strong> los demás clips se desplazan para no dejar huecos. Con el clip seleccionado, <kbd>Alt</kbd> + <kbd>←</kbd>/<kbd>→</kbd> lo mueve un fotograma.</li>
+            <li><strong>Recortar:</strong> arrastra el borde izquierdo o derecho del clip.</li>
+            <li><strong>Cortar:</strong> <kbd>S</kbd> corta el clip seleccionado en el playhead; con la cuchilla (<kbd>C</kbd>) haces clic donde quieras cortar.</li>
+            <li><strong>Herramientas avanzadas:</strong> rodar corte (<kbd>B</kbd>) mueve el punto de corte entre dos clips; deslizar contenido (<kbd>Y</kbd>) cambia qué parte del video muestra un clip sin moverlo; deslizar clip (<kbd>U</kbd>) lo mueve entre sus vecinos sin cambiar la duración total.</li>
+            <li><strong>Imán:</strong> <kbd>N</kbd> lo activa o desactiva. Los clips se pegan a bordes, playhead y marcadores de todas las pistas.</li>
+            <li><strong>Rango de entrada y salida:</strong> marca <kbd>I</kbd> y <kbd>O</kbd> para quitar ese tramo (<kbd>;</kbd> deja el hueco, <kbd>'</kbd> lo cierra) o exportar solo esa parte.</li>
+            <li><strong>Marcadores:</strong> <kbd>M</kbd> agrega uno en el playhead; doble clic para cambiarle nombre y color.</li>
+            <li><strong>Posición exacta:</strong> escribe un tiempo en el campo de timecode (por ejemplo <code>00:00:12:15</code>, <code>12.5</code> o <code>45f</code>) y pulsa Enter.</li>
+            <li><strong>Deshacer:</strong> <kbd>Ctrl/Cmd</kbd> + <kbd>Z</kbd>; rehacer con <kbd>Shift</kbd> agregado.</li>
+          </ul>
+        </section>
+
+        <section id="transiciones" class="scroll-mt-24">
+          <h2>Transiciones</h2>
+          <p>Para pasar de un clip a otro con una transición, <strong>superpón el comienzo de un clip sobre el final del anterior en la misma pista</strong>: la zona superpuesta se convierte en la transición (disolvencia por defecto). Doble clic sobre ella cambia el tipo y sus bordes cambian la duración.</p>
+          <p>Desde el panel Transiciones también puedes aplicar entradas y salidas a un clip suelto, o convertir todos los cortes de una pista en disolvencias con un botón. Hay fundidos, disolvencias, deslizamientos, barridos, zoom y desenfoque.</p>
+        </section>
+
+        <section id="animacion" class="scroll-mt-24">
+          <h2>Animación</h2>
+          <p>Casi todas las propiedades del inspector tienen un <strong>rombo</strong>: púlsalo para guardar un keyframe con el valor actual en el playhead. Mueve el playhead, cambia el valor y se crea otro keyframe; el clip se anima entre ambos.</p>
+          <ul>
+            <li>Los keyframes se ven como rombos sobre el clip en la timeline y se pueden arrastrar.</li>
+            <li>La sección <strong>Curvas</strong> ajusta la aceleración entre keyframes con tiradores bezier o presets (suave, acelerar, frenar, rebote).</li>
+            <li>La sección <strong>Animación</strong> agrega animaciones listas de entrada, salida y énfasis que generan keyframes editables.</li>
+            <li><strong>Máscara</strong> muestra solo una zona del clip (rectángulo o elipse) y <strong>Recorte</strong> oculta sus bordes; ambos se pueden animar.</li>
+          </ul>
+        </section>
+
+        <section id="efectos" class="scroll-mt-24">
+          <h2>Efectos y color</h2>
+          <p>Cada clip tiene una <strong>pila de efectos</strong> que se aplica de arriba hacia abajo: croma, LUT .cube, curvas RGB, ruedas lift/gamma/gain, nitidez, grano, glitch, pixelado, sombra, resplandor y contorno. Puedes desactivarlos, reordenarlos y animar sus parámetros con el rombo.</p>
+          <ul>
+            <li><strong>Looks y filtros:</strong> en el panel Efectos aplicas un estilo de color con un clic. Los ajustes finos (brillo, contraste, saturación, temperatura, viñeta) están en el inspector.</li>
+            <li><strong>Modos de fusión:</strong> multiplicar, trama, superponer y otros, para mezclar un clip con lo que hay debajo.</li>
+            <li><strong>Capa de ajuste:</strong> un clip que aplica sus efectos a todas las pistas de abajo mientras dura. Ideal para dar el mismo color a varias tomas.</li>
+          </ul>
+        </section>
+
+        <section id="audio" class="scroll-mt-24">
+          <h2>Audio</h2>
+          <ul>
+            <li><strong>Línea de volumen:</strong> la línea amarilla sobre cada clip de audio o video. Arrástrala para subir o bajar el volumen y usa <kbd>Alt</kbd> + clic para agregar puntos y hacer subidas o bajadas.</li>
+            <li><strong>Normalizar:</strong> mide el clip y ajusta la ganancia a un pico de −1 dB o a −14, −16 o −23 LUFS, sin pasar nunca de −1 dB de pico.</li>
+            <li><strong>Ecualizador y dinámica:</strong> graves, medios y agudos, filtro de ruido (pasa altos) y compresor.</li>
+            <li><strong>Ducking:</strong> baja la música automáticamente mientras hay voz. Actívalo en un clip desde el inspector o en una pista entera desde su control de volumen.</li>
+            <li><strong>Pistas:</strong> cada pista tiene volumen, paneo, silencio y solo.</li>
+          </ul>
+        </section>
+
+        <section id="texto" class="scroll-mt-24">
+          <h2>Texto y subtítulos</h2>
+          <p>El panel <strong>Texto</strong> tiene plantillas de títulos, tercios inferiores y textos libres. En el inspector cambias tipografía, colores, caja de fondo, borde y sombra; la propiedad «Revelar texto» crea el efecto máquina de escribir.</p>
+          <p>El panel <strong>Subtítulos</strong> crea subtítulos en el playhead, importa archivos SRT o VTT y exporta los tuyos en ambos formatos. «Usar el estilo de este subtítulo en todos» unifica el formato.</p>
+        </section>
+
+        <section id="proyectos" class="scroll-mt-24">
+          <h2>Proyectos y guardado</h2>
+          <ul>
+            <li>El editor guarda un <strong>borrador automático</strong> mientras trabajas. Si cierras la pestaña, la próxima vez te ofrece recuperarlo.</li>
+            <li><strong>Guardar</strong> crea un proyecto con nombre en el navegador, con sus medios, pistas, marcadores y efectos. Lo abres desde el panel Proyectos.</li>
+            <li><strong>Exportar .srproj</strong> descarga el proyecto con todos sus medios en un solo archivo, para respaldarlo o abrirlo en otro equipo con <strong>Importar .srproj</strong>.</li>
+          </ul>
+        </section>
+
+        <section id="exportar" class="scroll-mt-24">
+          <h2>Exportar</h2>
+          <p>Pulsa <strong>Exportar</strong> en la barra superior y elige:</p>
+          <ul>
+            <li><strong>Formato:</strong> MP4 (H.264 + AAC), el más compatible con redes sociales y reproductores, o WebM (VP9 + Opus) para la web.</li>
+            <li><strong>Resolución y fotogramas:</strong> 720p, 1080p o 4K a 24, 30 o 60 fps (en Chrome y Edge).</li>
+            <li><strong>Qué exportar:</strong> la timeline completa o solo el rango entre entrada y salida.</li>
+          </ul>
+          <p>El video se descarga al terminar. Se exporta sin marca de agua.</p>
+        </section>
+
+        <section id="atajos" class="scroll-mt-24">
+          <h2>Atajos de teclado</h2>
+          <p>En Mac usa <kbd>Cmd</kbd> donde dice <kbd>Ctrl/Cmd</kbd>. Dentro de la app, <kbd>?</kbd> abre esta misma lista.</p>
+          <div class="mt-6 grid gap-6 md:grid-cols-2">
+            {allShortcutGroups.map((group) => (
+              <div class="rounded-2xl border border-white/8 bg-white/[0.02] p-5">
+                <h3 class="!mt-0 text-base">{group.title}</h3>
+                <dl class="mt-3 text-sm">
+                  {group.shortcuts.map((shortcut) => (
+                    <div class="flex items-center justify-between gap-4 border-b border-white/6 py-2 last:border-0">
+                      <dt class="text-slate-300">{shortcut.action}</dt>
+                      <dd class="shrink-0"><kbd>{shortcut.keys}</kbd></dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
-    </section>
+        </section>
 
-    <section class="mt-8 rounded-[32px] border border-white/8 bg-white/4 p-8">
-      <p class="text-sm uppercase tracking-[0.3em] text-amber-300">Navegadores y almacenamiento</p>
-      <h2 class="mt-4 text-3xl font-semibold text-white">Todo queda en tu equipo</h2>
-      <div class="mt-6 grid gap-3 text-sm leading-7 text-slate-300 md:grid-cols-2">
-        <p class="rounded-2xl border border-white/8 bg-slate-950/35 px-4 py-4">Recomendado: Chrome o Edge de escritorio. Firefox y Safari graban y editan, pero exportan en tiempo real y algunas funciones (audio de sistema, captura de pestanas) dependen del navegador.</p>
-        <p class="rounded-2xl border border-white/8 bg-slate-950/35 px-4 py-4">Los videos se guardan en el almacenamiento privado del navegador para este sitio. Si borras los datos del sitio, se borran tus grabaciones: exporta los proyectos importantes como .srproj.</p>
-      </div>
-    </section>
+        <section id="glosario" class="scroll-mt-24">
+          <h2>Glosario</h2>
+          <dl class="mt-4 grid gap-3 sm:grid-cols-2">
+            {glossary.map((entry) => (
+              <div class="rounded-2xl border border-white/8 bg-white/[0.02] p-4">
+                <dt class="font-semibold text-white">{entry.term}</dt>
+                <dd class="mt-1 text-sm leading-6 text-slate-400">{entry.text}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+
+        <section id="problemas" class="scroll-mt-24">
+          <h2>Solución de problemas</h2>
+          <div class="mt-4 space-y-3">
+            {problems.map((entry) => (
+              <details class="group rounded-2xl border border-white/8 bg-white/[0.02] px-5 py-4">
+                <summary class="flex cursor-pointer list-none items-center justify-between gap-4 font-medium text-white [&::-webkit-details-marker]:hidden">
+                  {entry.q}
+                  <span class="text-xl leading-none text-slate-400 transition-transform group-open:rotate-45" aria-hidden="true">+</span>
+                </summary>
+                <p class="!mt-3 text-sm">{entry.a}</p>
+              </details>
+            ))}
+          </div>
+          <p class="mt-6">¿Algo más? Revisa las <a href="/#preguntas">preguntas frecuentes</a> o la <a href="/privacidad/">política de privacidad</a>.</p>
+        </section>
+      </article>
+    </div>
   </main>
+
+  <SiteFooter />
 </SiteLayout>

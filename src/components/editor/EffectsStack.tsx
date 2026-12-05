@@ -35,6 +35,31 @@ interface EffectsStackProps {
   ensurePlayheadInside: () => number;
 }
 
+/** What each effect parameter does, shown on hover (keyed by effect type and parameter). */
+const PARAM_HINTS: Record<string, string> = {
+  'chromaKey.color': 'Color del fondo que se vuelve transparente (por ejemplo, el verde de la pantalla)',
+  'chromaKey.similarity': 'Cuanto se parece un color al color clave para borrarse. Subelo si quedan restos de fondo',
+  'chromaKey.smoothness': 'Suaviza el borde entre lo que se borra y lo que queda',
+  'chromaKey.spill': 'Quita el tono verde (o del color clave) que rebota sobre la persona',
+  'lut.intensity': 'Mezcla entre la imagen original (0%) y el LUT completo (100%)',
+  'sharpen.amount': 'Cuanto se realzan los bordes. Demasiado agrega halos',
+  'grain.amount': 'Cantidad de grano',
+  'grain.size': 'Tamano de cada grano',
+  'glitch.amount': 'Frecuencia y fuerza de las franjas desplazadas',
+  'glitch.split': 'Separacion de los canales rojo y azul',
+  'pixelate.size': 'Tamano de cada bloque en pixeles',
+  'shadow.color': 'Color de la sombra',
+  'shadow.opacity': 'Que tan oscura es la sombra',
+  'shadow.blur': 'Que tan difusa es la sombra',
+  'shadow.distance': 'Separacion entre la sombra y el contenido',
+  'shadow.angle': 'Direccion hacia la que cae la sombra',
+  'glow.color': 'Color del resplandor',
+  'glow.strength': 'Intensidad del resplandor',
+  'glow.radius': 'Hasta donde llega el resplandor',
+  'stroke.color': 'Color del contorno',
+  'stroke.width': 'Grosor del contorno',
+};
+
 function newEffectId() {
   return `fx-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 6)}`;
 }
@@ -83,6 +108,7 @@ export function EffectsStack({ effects, onChange, onBegin, onEnd, notify, glAvai
       <select
         className="ui-select h-8 w-full text-xs"
         aria-label="Agregar efecto"
+        title="Agrega un efecto al final de la pila del clip"
         value=""
         onChange={(event) => {
           const type = event.target.value as EffectType;
@@ -111,17 +137,17 @@ export function EffectsStack({ effects, onChange, onBegin, onEnd, notify, glAvai
         return (
           <div key={effect.id} className={['rounded-md border p-2.5', effect.enabled ? 'border-white/[0.09] bg-white/[0.02]' : 'border-white/[0.05] opacity-60'].join(' ')} aria-label={`Efecto ${definition.label}`} role="group">
             <div className="mb-2 flex items-center gap-1.5">
-              <input type="checkbox" className="h-3.5 w-3.5 accent-emerald-400" checked={effect.enabled} onChange={(event) => update(effect.id, { enabled: event.target.checked })} aria-label={`Activar ${definition.label}`} />
+              <input type="checkbox" className="h-3.5 w-3.5 accent-emerald-400" checked={effect.enabled} onChange={(event) => update(effect.id, { enabled: event.target.checked })} aria-label={`Activar ${definition.label}`} title="Activar o desactivar este efecto sin borrarlo" />
               <strong className="min-w-0 flex-1 truncate text-xs text-zinc-100" title={definition.hint}>
                 {definition.label}
               </strong>
-              <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm h-6 px-1.5 text-[11px]" disabled={index === 0} onClick={() => move(index, -1)} aria-label={`Subir ${definition.label}`} title="Subir">
+              <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm h-6 px-1.5 text-[11px]" disabled={index === 0} onClick={() => move(index, -1)} aria-label={`Subir ${definition.label}`} title="Subir: se aplica antes">
                 ↑
               </button>
-              <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm h-6 px-1.5 text-[11px]" disabled={index === effects.length - 1} onClick={() => move(index, 1)} aria-label={`Bajar ${definition.label}`} title="Bajar">
+              <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm h-6 px-1.5 text-[11px]" disabled={index === effects.length - 1} onClick={() => move(index, 1)} aria-label={`Bajar ${definition.label}`} title="Bajar: se aplica despues">
                 ↓
               </button>
-              <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm h-6 px-1.5 text-[11px] text-rose-300" onClick={() => onChange(effects.filter((entry) => entry.id !== effect.id))} aria-label={`Quitar ${definition.label}`} title="Quitar">
+              <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm h-6 px-1.5 text-[11px] text-rose-300" onClick={() => onChange(effects.filter((entry) => entry.id !== effect.id))} aria-label={`Quitar ${definition.label}`} title="Quitar este efecto">
                 ×
               </button>
             </div>
@@ -131,7 +157,7 @@ export function EffectsStack({ effects, onChange, onBegin, onEnd, notify, glAvai
               {definition.custom === 'wheels' ? <ColorWheels effect={effect} onChange={(params, live) => setParams(effect, params, live)} onBegin={onBegin} onEnd={onEnd} /> : null}
               {definition.params.map((param) =>
                 param.type === 'color' ? (
-                  <label key={param.key} className="flex items-center justify-between gap-2 text-xs">
+                  <label key={param.key} className="flex items-center justify-between gap-2 text-xs" title={PARAM_HINTS[`${effect.type}.${param.key}`]}>
                     <span className="text-zinc-400">{param.label}</span>
                     <input
                       type="color"
@@ -142,7 +168,7 @@ export function EffectsStack({ effects, onChange, onBegin, onEnd, notify, glAvai
                     />
                   </label>
                 ) : (
-                  <label key={param.key} className="block">
+                  <label key={param.key} className="block" title={PARAM_HINTS[`${effect.type}.${param.key}`]}>
                     <div className="mb-1 flex items-center justify-between text-xs">
                       <span className="flex items-center gap-1 text-zinc-400">
                         <KeyToggle
@@ -226,7 +252,7 @@ function LutPicker({ effect, onLoad, notify }: { effect: EffectInstance; onLoad:
           }
         }}
       />
-      <button type="button" className="ui-btn ui-btn-sm" onClick={() => inputRef.current?.click()}>
+      <button type="button" className="ui-btn ui-btn-sm" onClick={() => inputRef.current?.click()} title="Carga un archivo .cube exportado de DaVinci Resolve, Premiere u otra herramienta de color">
         {name ? 'Cambiar .cube' : 'Cargar .cube'}
       </button>
       <span className="min-w-0 truncate text-[11px] text-zinc-400" title={name}>
@@ -262,7 +288,7 @@ function CurvesEditor({ effect, onChange, onBegin, onEnd }: { effect: EffectInst
     <div className="space-y-1.5">
       <div className="ui-segmented w-full" role="radiogroup" aria-label="Canal de la curva">
         {CURVE_CHANNELS.map((entry) => (
-          <button key={entry.key} type="button" role="radio" aria-checked={channel === entry.key} className="ui-segment flex-1 text-[11px]" data-active={channel === entry.key} onClick={() => setChannel(entry.key)}>
+          <button key={entry.key} type="button" role="radio" aria-checked={channel === entry.key} className="ui-segment flex-1 text-[11px]" data-active={channel === entry.key} onClick={() => setChannel(entry.key)} title={entry.key === 'master' ? 'Curva de luminosidad (todos los canales)' : `Curva del canal ${entry.key === 'red' ? 'rojo' : entry.key === 'green' ? 'verde' : 'azul'}`}>
             {entry.label}
           </button>
         ))}
@@ -326,7 +352,7 @@ function CurvesEditor({ effect, onChange, onBegin, onEnd }: { effect: EffectInst
         </svg>
         <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
           <p>Arrastra sombras, medios y luces. Doble clic restablece un punto.</p>
-          <button type="button" className="ui-btn ui-btn-sm shrink-0" onClick={() => onChange({ [channel]: [0, 0, 0] })}>
+          <button type="button" className="ui-btn ui-btn-sm shrink-0" onClick={() => onChange({ [channel]: [0, 0, 0] })} title="Vuelve esta curva a una linea recta">
             Restablecer
           </button>
         </div>
@@ -395,7 +421,7 @@ function WheelPad({ label, value, onChange, onBegin, onEnd }: { label: string; v
           }
         }}
         onDoubleClick={() => onChange([0, 0, luminance])}
-        title="Arrastra para tenir. Doble clic para centrar."
+        title="Arrastra el punto hacia un color para tenir esta zona. Doble clic para centrar."
       >
         <span className="pointer-events-none absolute h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-black/40 shadow" style={{ left: radius + x * radius, top: radius - y * radius }} />
       </div>
@@ -412,6 +438,7 @@ function WheelPad({ label, value, onChange, onBegin, onEnd }: { label: string; v
         onPointerUp={onEnd}
         onChange={(event) => onChange([x, y, Number(event.target.value)], true)}
         onDoubleClick={() => onChange([x, y, 0])}
+        title="Brillo de esta zona. Doble clic para restablecer"
         className="w-full accent-emerald-400"
         aria-label={`${label}: brillo`}
       />

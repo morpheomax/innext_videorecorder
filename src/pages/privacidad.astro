@@ -1,34 +1,104 @@
 ---
 import SiteLayout from '../layouts/SiteLayout.astro';
+import SiteHeader from '../components/site/SiteHeader.astro';
+import SiteFooter from '../components/site/SiteFooter.astro';
+import { SITE } from '../site';
 
-const title = 'Privacidad | Studio Recorder';
-const description = 'Politica de privacidad simple para una herramienta que procesa todo localmente y sin registro.';
+const title = 'Política de privacidad | Studio Recorder';
+const description =
+  'Studio Recorder procesa tus grabaciones solo en tu navegador: sin cuentas, sin analítica, sin cookies de seguimiento y sin subir tus videos a ningún servidor.';
+const updated = '2026-12-05';
+const updatedLabel = '5 de diciembre de 2026';
+
+const summary = [
+  { title: 'Sin cuentas', text: 'No pedimos nombre, correo ni contraseña.' },
+  { title: 'Sin subidas', text: 'Tus videos, audios y proyectos no se envían a ningún servidor.' },
+  { title: 'Sin rastreo', text: 'No usamos analítica, publicidad ni cookies de seguimiento.' },
+];
+
+const breadcrumbSchema = {
+  '@type': 'BreadcrumbList',
+  itemListElement: [
+    { '@type': 'ListItem', position: 1, name: 'Inicio', item: new URL('/', Astro.site).toString() },
+    { '@type': 'ListItem', position: 2, name: 'Privacidad', item: new URL('/privacidad/', Astro.site).toString() },
+  ],
+};
 ---
 
-<SiteLayout title={title} description={description}>
-  <main class="shell py-16">
-    <a href="/" class="text-sm text-sky-300">Volver al inicio</a>
-    <div class="mt-6 max-w-4xl rounded-[32px] border border-white/8 bg-white/4 p-8">
-      <p class="text-sm uppercase tracking-[0.3em] text-emerald-300">Privacidad primero</p>
-      <h1 class="mt-4 text-4xl font-semibold text-white">Todo local. Sin cuentas. Sin servidores.</h1>
-      <div class="mt-8 space-y-5 text-base leading-8 text-slate-300">
-        <p>
-          Studio Recorder fue pensado para ayudar a la comunidad con una herramienta profesional y libre. El objetivo
-          es que puedas grabar tu pantalla, tu camara y tu audio sin entregar tu contenido a terceros.
-        </p>
-        <p>
-          La aplicacion no requiere registro. Las grabaciones se procesan en tu propio navegador usando APIs del sistema
-          como Canvas, Web Audio, MediaRecorder e IndexedDB cuando la biblioteca local este habilitada.
-        </p>
-        <p>
-          La biblioteca local y los proyectos guardados quedan en tu navegador. No se envian a un backend porque este
-          proyecto mantiene la restriccion de ser 100% client-side.
-        </p>
-        <p>
-          Para despliegues en hosting tradicional recomendamos usar CSP y otras cabeceras de endurecimiento, pero la app
-          seguira funcionando como un sitio estatico compatible con cPanel.
-        </p>
-      </div>
-    </div>
+<SiteLayout title={title} description={description} schema={[breadcrumbSchema]}>
+  <SiteHeader current="privacidad" />
+
+  <main class="shell py-12 md:py-16">
+    <nav aria-label="Ruta" class="text-sm text-slate-400">
+      <a href="/" class="hover:text-white">Inicio</a> <span aria-hidden="true">/</span> <span class="text-slate-200">Privacidad</span>
+    </nav>
+
+    <header class="mt-6 max-w-3xl">
+      <p class="eyebrow text-emerald-300">Privacidad</p>
+      <h1 class="mt-3 text-4xl font-semibold tracking-tight text-white md:text-5xl">Tus videos se quedan en tu equipo</h1>
+      <p class="mt-5 text-lg leading-8 text-slate-300">
+        Studio Recorder funciona completo en tu navegador. Esta página explica qué datos se usan, dónde quedan y cómo borrarlos.
+      </p>
+      <p class="mt-3 text-sm text-slate-500">Última actualización: <time datetime={updated}>{updatedLabel}</time></p>
+    </header>
+
+    <ul class="mt-10 grid max-w-4xl gap-4 md:grid-cols-3">
+      {summary.map((item) => (
+        <li class="rounded-2xl border border-emerald-400/20 bg-emerald-400/[0.05] p-5">
+          <p class="flex items-center gap-2 font-semibold text-white"><span class="check" aria-hidden="true"></span>{item.title}</p>
+          <p class="mt-2 text-sm leading-6 text-slate-300">{item.text}</p>
+        </li>
+      ))}
+    </ul>
+
+    <article class="prose-site mt-6 max-w-3xl">
+      <h2>Qué hace la aplicación con tus datos</h2>
+      <p>
+        Cuando grabas, el navegador te pide permiso para usar la pantalla, la cámara y el micrófono. Esas señales se combinan en tu propio equipo (con Canvas, Web Audio y MediaRecorder) y el resultado se guarda en tu navegador. Editar y exportar también ocurre en tu equipo, con WebGL y WebCodecs. En ningún momento la aplicación envía imágenes, audio ni archivos a un servidor.
+      </p>
+
+      <h2>Dónde se guardan tus grabaciones y proyectos</h2>
+      <ul>
+        <li><strong>Grabaciones, medios importados y proyectos:</strong> en el almacenamiento privado de tu navegador para este sitio (IndexedDB y el sistema de archivos privado del origen). Solo este sitio, en este navegador y en este equipo, puede leerlos.</li>
+        <li><strong>Preferencias del editor</strong> (por ejemplo la altura de la timeline o si el imán está activo): en el almacenamiento local del navegador. No son cookies y no se envían a ningún lado.</li>
+        <li><strong>Archivos que descargas</strong> (videos exportados, .srproj, subtítulos): quedan en la carpeta de descargas que elijas.</li>
+      </ul>
+
+      <h2>Permisos de cámara, micrófono y pantalla</h2>
+      <p>
+        Los permisos los administra tu navegador. Puedes revocarlos en cualquier momento desde el ícono de la barra de direcciones o en la configuración del sitio. Sin permiso, la aplicación no tiene acceso a esos dispositivos. La captura de pantalla siempre requiere que elijas qué compartir.
+      </p>
+
+      <h2>Lo que no hacemos</h2>
+      <ul>
+        <li>No pedimos registro ni datos personales.</li>
+        <li>No usamos herramientas de analítica, píxeles de publicidad ni cookies de seguimiento.</li>
+        <li>No cargamos scripts, fuentes ni servicios de terceros: todos los archivos de la aplicación se sirven desde este mismo dominio.</li>
+        <li>No vendemos ni compartimos información, porque no la recibimos.</li>
+      </ul>
+
+      <h2>Datos técnicos del servidor</h2>
+      <p>
+        Como cualquier sitio web, el servidor que entrega los archivos de la aplicación puede registrar datos técnicos estándar de cada solicitud (dirección IP, fecha, navegador y página pedida) por seguridad y funcionamiento. Esos registros no contienen tus grabaciones ni nada de lo que haces dentro de la aplicación.
+      </p>
+
+      <h2>Cómo borrar tus datos</h2>
+      <ul>
+        <li>Elimina grabaciones una por una desde la biblioteca, o todas con <strong>Borrar todo</strong>.</li>
+        <li>Elimina proyectos desde el panel <strong>Proyectos</strong> del editor.</li>
+        <li>Para borrar todo de una vez, elimina los datos del sitio en la configuración de tu navegador. Ojo: esto también borra tus grabaciones, así que descarga antes lo que quieras conservar.</li>
+      </ul>
+
+      <h2>Menores de edad</h2>
+      <p>La aplicación no recopila datos personales de nadie, incluidos menores. Si un menor la usa, recomendamos la supervisión de un adulto, como con cualquier herramienta que use cámara y micrófono.</p>
+
+      <h2>Cambios en esta política</h2>
+      <p>Si la forma en que funciona la aplicación cambia de un modo que afecte tu privacidad, actualizaremos esta página y su fecha.</p>
+
+      <h2>Contacto</h2>
+      <p>Studio Recorder es un proyecto de <a href={SITE.publisher.url} rel="noopener">{SITE.publisher.name}</a>. Para consultas sobre privacidad, escríbenos a través de nuestro sitio.</p>
+    </article>
   </main>
+
+  <SiteFooter />
 </SiteLayout>

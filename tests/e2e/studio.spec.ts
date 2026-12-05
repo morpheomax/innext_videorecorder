@@ -412,11 +412,55 @@ test('a .srproj keeps effects, blend mode, adjustment layers and audio settings'
   await expect(page.getByLabel('Ducking')).toBeChecked();
 });
 
-test('help page lists the editor shortcuts', async ({ page }) => {
+test('help page explains the tool and lists the shortcuts', async ({ page }) => {
   await page.goto('/ayuda/');
-  await expect(page.getByRole('heading', { name: 'Teclado' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Cómo usar Studio Recorder' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Atajos de teclado' })).toBeVisible();
   await expect(page.getByText('Atras / pausa / adelante (x1, x2, x4)')).toBeVisible();
-  await expect(page.getByText('Superponer = transicion')).toBeVisible();
+  await expect(page.getByText('Empezar o detener la grabacion')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Transiciones', exact: true })).toBeVisible();
+});
+
+test('site is ready for search engines and AI assistants', async ({ page, request }) => {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Graba tu pantalla y cámara');
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', /\/$/);
+  await expect(page.locator('meta[property="og:image"]')).toHaveAttribute('content', /og-image\.png$/);
+  const schema = JSON.parse((await page.locator('script[type="application/ld+json"]').textContent()) ?? '{}');
+  const types = schema['@graph'].map((node: { '@type': string }) => node['@type']);
+  expect(types).toEqual(expect.arrayContaining(['WebSite', 'WebApplication', 'FAQPage', 'HowTo']));
+  for (const path of ['/robots.txt', '/llms.txt', '/sitemap-index.xml', '/og-image.png', '/site.webmanifest', '/apple-touch-icon.png']) {
+    expect((await request.get(path)).status(), path).toBe(200);
+  }
+  expect(await (await request.get('/robots.txt')).text()).toContain('Sitemap: ');
+  expect(await (await request.get('/llms.txt')).text()).toContain('## Preguntas frecuentes');
+});
+
+test('buttons show a tooltip on hover and ? opens the shortcuts', async ({ page }) => {
+  await page.goto('/studio/');
+  const help = page.getByRole('button', { name: 'Atajos de teclado' });
+  await help.hover();
+  await expect(page.getByTestId('app-tooltip')).toHaveText('Atajos de teclado y ayuda (?)');
+  await page.mouse.move(5, 400);
+  await expect(page.getByTestId('app-tooltip')).toHaveCount(0);
+  // The title comes back after the tooltip hides, so it keeps working.
+  await expect(help).toHaveAttribute('title', 'Atajos de teclado y ayuda (?)');
+
+  await page.keyboard.press('?');
+  await expect(page.getByRole('dialog', { name: 'Atajos del estudio' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Atajos del estudio' })).toHaveCount(0);
+
+  await recordClip(page, 2);
+  await openEditor(page);
+  await page.getByRole('button', { name: 'Agregar marcador' }).hover();
+  await expect(page.getByTestId('app-tooltip')).toContainText('Agregar marcador en el playhead (M)');
+  await page.getByRole('button', { name: 'Atajos de teclado' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Atajos del editor' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText('Rodar corte')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Entendido' }).click();
+  await expect(dialog).toHaveCount(0);
 });
 
 test('effects without WebGL2 run on the CPU, and effect params animate with keyframes', async ({ page }) => {

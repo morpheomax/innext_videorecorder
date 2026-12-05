@@ -1,29 +1,73 @@
 ---
 import '../styles/global.css';
+import { FEATURE_LIST, SITE } from '../site';
 
 interface Props {
   title: string;
   description: string;
   canonical?: string;
+  /** Extra JSON-LD nodes for this page (FAQPage, BreadcrumbList, ...). */
+  schema?: Record<string, unknown>[];
+  /** Keep the page out of search results (404). */
+  noindex?: boolean;
 }
 
-const { title, description, canonical } = Astro.props;
+const { title, description, canonical, schema = [], noindex = false } = Astro.props;
+const siteUrl = new URL('/', Astro.site).toString();
 const pageUrl = canonical ?? new URL(Astro.url.pathname, Astro.site).toString();
+const imageUrl = new URL(SITE.ogImage, Astro.site).toString();
 
-const softwareSchema = {
-  '@context': 'https://schema.org',
-  '@type': 'SoftwareApplication',
-  name: 'Studio Recorder',
-  applicationCategory: 'MultimediaApplication',
-  operatingSystem: 'Web',
-  offers: {
-    '@type': 'Offer',
-    price: '0',
-    priceCurrency: 'USD',
+const organizationId = `${siteUrl}#organization`;
+const websiteId = `${siteUrl}#website`;
+const appId = `${siteUrl}#app`;
+
+const graph = [
+  {
+    '@type': 'Organization',
+    '@id': organizationId,
+    name: SITE.publisher.name,
+    url: SITE.publisher.url,
   },
-  description,
-  url: pageUrl,
-};
+  {
+    '@type': 'WebSite',
+    '@id': websiteId,
+    name: SITE.name,
+    url: siteUrl,
+    description: SITE.description,
+    inLanguage: SITE.language,
+    publisher: { '@id': organizationId },
+  },
+  {
+    '@type': 'WebApplication',
+    '@id': appId,
+    name: SITE.name,
+    url: new URL('/studio/', Astro.site).toString(),
+    description: SITE.description,
+    applicationCategory: 'MultimediaApplication',
+    applicationSubCategory: 'Grabador de pantalla y editor de video',
+    operatingSystem: 'Windows, macOS, Linux, ChromeOS',
+    browserRequirements: 'Requiere un navegador moderno de escritorio. Recomendado: Chrome o Edge.',
+    inLanguage: SITE.language,
+    isAccessibleForFree: true,
+    featureList: FEATURE_LIST,
+    screenshot: imageUrl,
+    offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+    publisher: { '@id': organizationId },
+  },
+  {
+    '@type': 'WebPage',
+    '@id': `${pageUrl}#webpage`,
+    url: pageUrl,
+    name: title,
+    description,
+    inLanguage: SITE.language,
+    isPartOf: { '@id': websiteId },
+    about: { '@id': appId },
+    primaryImageOfPage: imageUrl,
+  },
+  ...schema,
+];
+const jsonLd = JSON.stringify({ '@context': 'https://schema.org', '@graph': graph });
 ---
 
 <!doctype html>
@@ -34,17 +78,39 @@ const softwareSchema = {
     <meta name="generator" content={Astro.generator} />
     <title>{title}</title>
     <meta name="description" content={description} />
+    <meta name="robots" content={noindex ? 'noindex, follow' : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1'} />
+    <meta name="keywords" content={SITE.keywords.join(', ')} />
+    <meta name="application-name" content={SITE.name} />
+    <meta name="theme-color" content={SITE.themeColor} />
+    <meta name="color-scheme" content="dark" />
+    <meta name="format-detection" content="telephone=no" />
+    {noindex ? null : <link rel="canonical" href={pageUrl} />}
+
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="canonical" href={pageUrl} />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <link rel="sitemap" href="/sitemap-index.xml" />
+    <link rel="alternate" type="text/plain" title="Resumen para asistentes de IA" href="/llms.txt" />
+
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content={SITE.name} />
+    <meta property="og:locale" content={SITE.locale} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={pageUrl} />
-    <meta property="og:site_name" content="Studio Recorder" />
+    <meta property="og:image" content={imageUrl} />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={SITE.ogImageAlt} />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
-    <script is:inline type="application/ld+json" set:html={JSON.stringify(softwareSchema)}></script>
+    <meta name="twitter:image" content={imageUrl} />
+    <meta name="twitter:image:alt" content={SITE.ogImageAlt} />
+
+    <script is:inline type="application/ld+json" set:html={jsonLd}></script>
   </head>
   <body>
     <slot />

@@ -15,6 +15,9 @@ import { studioStorage, type RecordingMeta } from '../../core/storage/studio-sto
 import { describeStorageError, mediaStore, type AssetWriter, type StorageEstimateInfo } from '../../core/storage/media-store';
 import type { EditorAsset } from '../../features/editor/types';
 import { Icon, type AppIconName } from '../ui/Icon';
+import { ShortcutsDialog } from '../ui/ShortcutsDialog';
+import { TooltipLayer } from '../ui/TooltipLayer';
+import { STUDIO_SHORTCUTS } from '../../features/shortcuts';
 
 type RecorderState = 'inactive' | 'recording' | 'paused';
 type Toast = { id: number; message: string; tone: 'success' | 'error' | 'info' };
@@ -40,12 +43,7 @@ const audioSourceOptions: Array<{ value: AudioSourceMode; label: string; hint: s
   { value: 'system', label: 'Solo sistema', hint: 'Usa solo audio de pantalla/pestana' },
 ];
 
-const hotkeyLabels: Array<{ combo: string; action: string }> = [
-  { combo: 'Ctrl/Cmd + R', action: 'Iniciar o detener la grabacion' },
-  { combo: 'Espacio', action: 'Pausar o reanudar' },
-  { combo: 'Tab', action: 'Abrir o cerrar el panel' },
-  { combo: 'Alt + 1..8', action: 'Mover la camara entre esquinas y centros de borde' },
-];
+const hotkeyLabels = STUDIO_SHORTCUTS.flatMap((group) => group.shortcuts).map((shortcut) => ({ combo: shortcut.keys, action: shortcut.action }));
 
 const cameraSizeOptions: Array<{ value: CameraSizePreset; label: string; shortLabel: string; scale: number }> = [
   { value: 'small', label: 'Achicar', shortLabel: '-', scale: 0.8 },
@@ -187,7 +185,7 @@ function StorageMeter({ info, onRequestPersistence }: { info: StorageEstimateInf
         {info.persisted ? (
           <span className="text-emerald-300">Persistente</span>
         ) : (
-          <button type="button" className="rounded-full border border-white/10 px-3 py-1 text-slate-200" onClick={onRequestPersistence}>
+          <button type="button" className="rounded-full border border-white/10 px-3 py-1 text-slate-200" onClick={onRequestPersistence} title="Pide al navegador que no borre tus grabaciones cuando falte espacio en el disco">
             Evitar que el navegador lo borre
           </button>
         )}
@@ -242,6 +240,10 @@ export default function StudioApp() {
   const [latestRecordingUrl, setLatestRecordingUrl] = useState<string | null>(null);
   const [latestRecordingMime, setLatestRecordingMime] = useState('video/webm');
   const [view, setView] = useState<StudioView>('studio');
+  const viewRef = useRef<StudioView>('studio');
+  viewRef.current = view;
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const closeShortcuts = useCallback(() => setShortcutsOpen(false), []);
   const [studioTab, setStudioTab] = useState<'set' | 'library'>('set');
   const [screenReady, setScreenReady] = useState(false);
   const [editorAsset, setEditorAsset] = useState<EditorAsset | null>(null);
@@ -437,6 +439,11 @@ export default function StudioApp() {
       if (event.key === 'Tab' && nothingFocused) {
         event.preventDefault();
         setSidebarOpen((current) => !current);
+      }
+
+      if (!isEditable && event.key === '?' && viewRef.current === 'studio') {
+        event.preventDefault();
+        setShortcutsOpen(true);
       }
 
       if (!isEditable && event.code === 'Space' && recordingState !== 'inactive') {
@@ -987,6 +994,7 @@ export default function StudioApp() {
       <>
         <StudioEditor initialAsset={editorAsset} sessionKey={editorSessionKey} onBackToStudio={() => setView('studio')} />
         {toastStack}
+        <TooltipLayer />
       </>
     );
   }
@@ -1015,16 +1023,16 @@ export default function StudioApp() {
         </a>
         <div className="ui-divider hidden sm:block" />
         <nav className="ui-segmented" aria-label="Secciones">
-          <button type="button" className="ui-segment" data-active={studioTab === 'set'} onClick={() => setStudioTab('set')}>
+          <button type="button" className="ui-segment" data-active={studioTab === 'set'} onClick={() => setStudioTab('set')} title="Set de grabacion: fuentes, camara, fondo y vista previa">
             <Icon name="layout" className="h-3.5 w-3.5" />
             Estudio
           </button>
-          <button type="button" className="ui-segment" data-active={studioTab === 'library'} onClick={() => setStudioTab('library')}>
+          <button type="button" className="ui-segment" data-active={studioTab === 'library'} onClick={() => setStudioTab('library')} title="Grabaciones guardadas en este navegador">
             <Icon name="library" className="h-3.5 w-3.5" />
             Biblioteca
             {recordings.length > 0 ? <span className="text-zinc-500">{recordings.length}</span> : null}
           </button>
-          <button type="button" className="ui-segment" onClick={() => setView('editor')} disabled={isRecording}>
+          <button type="button" className="ui-segment" onClick={() => setView('editor')} disabled={isRecording} title={isRecording ? 'Deten la grabacion para abrir el editor' : 'Editor multipista: corta, une, anima y exporta tus videos'}>
             <Icon name="film" className="h-3.5 w-3.5" />
             Editor
           </button>
@@ -1036,6 +1044,9 @@ export default function StudioApp() {
             <StatusDot label="Camara" ready={Boolean(selectedCamera)} />
             <StatusDot label="Audio" ready={audioReady} />
           </div>
+          <button type="button" className="ui-btn ui-btn-ghost ui-icon-btn" onClick={() => setShortcutsOpen(true)} title="Atajos de teclado y ayuda (?)" aria-label="Atajos de teclado">
+            <Icon name="help" />
+          </button>
           <div className="ui-divider hidden md:block" />
           <span
             className={[
@@ -1067,7 +1078,7 @@ export default function StudioApp() {
                 void stopRecording();
               }
             }}
-            title="Ctrl/Cmd + R"
+            title={isRecording ? 'Detener y guardar la grabacion en la biblioteca (Ctrl/Cmd + R)' : 'Empezar a grabar; si no elegiste pantalla, se abre el selector (Ctrl/Cmd + R)'}
           >
             <Icon name={isRecording ? 'stop' : 'record'} />
             {isRecording ? 'Detener' : 'Grabar'}
@@ -1085,20 +1096,20 @@ export default function StudioApp() {
             aria-label="Configuracion del set"
           >
             <div className="flex justify-end border-b border-white/[0.07] px-4 py-2 lg:hidden">
-              <button type="button" className="ui-btn ui-btn-sm" onClick={() => setSidebarOpen(false)}>
+              <button type="button" className="ui-btn ui-btn-sm" onClick={() => setSidebarOpen(false)} title="Cierra el panel y muestra la vista previa (Tab)">
                 Ver vista previa
               </button>
             </div>
             <PanelSection title="Fuentes">
               <div className="flex items-center gap-2">
-                <button type="button" className={['ui-btn flex-1', screenReady ? '' : 'ui-btn-primary'].join(' ')} onClick={handleScreenSelection}>
+                <button type="button" className={['ui-btn flex-1', screenReady ? '' : 'ui-btn-primary'].join(' ')} onClick={handleScreenSelection} title="Elige que compartir: pantalla completa, una ventana o una pestana del navegador">
                   <Icon name="monitor" />
                   {screenReady ? 'Cambiar pantalla' : 'Elegir pantalla'}
                 </button>
               </div>
 
               <Field label="Camara" icon="camera">
-                <select value={selectedCamera} onChange={(event) => void handleCameraChange(event.target.value)} disabled={cameras.length === 0} className="ui-select">
+                <select value={selectedCamera} onChange={(event) => void handleCameraChange(event.target.value)} disabled={cameras.length === 0} className="ui-select" title="Camara que aparece en el recuadro sobre la pantalla">
                   <option value="">Desactivada</option>
                   {cameras.map((camera) => (
                     <option key={camera.deviceId} value={camera.deviceId}>
@@ -1109,7 +1120,7 @@ export default function StudioApp() {
               </Field>
 
               <Field label="Microfono" icon="mic">
-                <select value={selectedMic} onChange={(event) => void handleMicChange(event.target.value)} disabled={mics.length === 0} className="ui-select">
+                <select value={selectedMic} onChange={(event) => void handleMicChange(event.target.value)} disabled={mics.length === 0} className="ui-select" title="Microfono que se graba junto con el video">
                   <option value="">Desactivado</option>
                   {mics.map((mic) => (
                     <option key={mic.deviceId} value={mic.deviceId}>
@@ -1122,14 +1133,14 @@ export default function StudioApp() {
               {cameras.length === 0 || mics.length === 0 ? (
                 <div className="space-y-2 rounded-lg border border-dashed border-white/10 p-3">
                   <p className="ui-hint">El navegador muestra tus dispositivos despues de autorizar el acceso.</p>
-                  <button type="button" className="ui-btn ui-btn-sm w-full" onClick={() => void probeDevices()} disabled={probingDevices}>
+                  <button type="button" className="ui-btn ui-btn-sm w-full" onClick={() => void probeDevices()} disabled={probingDevices} title="Pide permiso al navegador para ver tus camaras y microfonos">
                     {probingDevices ? 'Detectando...' : 'Permitir camara y microfono'}
                   </button>
                   <div className="flex gap-2">
-                    <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm flex-1" onClick={() => void probeCameraOnly()} disabled={probingDevices}>
+                    <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm flex-1" onClick={() => void probeCameraOnly()} disabled={probingDevices} title="Pide permiso solo para la camara">
                       Solo camara
                     </button>
-                    <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm flex-1" onClick={() => void probeMicOnly()} disabled={probingDevices}>
+                    <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm flex-1" onClick={() => void probeMicOnly()} disabled={probingDevices} title="Pide permiso solo para el microfono">
                       Solo microfono
                     </button>
                   </div>
@@ -1164,7 +1175,7 @@ export default function StudioApp() {
               <Field label="Forma">
                 <div className="ui-segmented flex w-full">
                   {shapeOptions.map((option) => (
-                    <button key={option.value} type="button" className="ui-segment" data-active={shape === option.value} onClick={() => setShape(option.value)}>
+                    <button key={option.value} type="button" className="ui-segment" data-active={shape === option.value} onClick={() => setShape(option.value)} title={`Recuadro de camara con forma ${option.label.toLowerCase()}`}>
                       {option.label}
                     </button>
                   ))}
@@ -1178,11 +1189,12 @@ export default function StudioApp() {
                   onChange={(event) => setBorderColor(event.target.value)}
                   className="h-7 w-12 cursor-pointer rounded border border-white/10 bg-transparent p-0.5"
                   aria-label="Color de borde de la camara"
+                  title="Color del borde alrededor de la camara"
                 />
               </div>
               <label className="flex cursor-pointer items-center justify-between gap-3">
                 <span className="ui-label">Espejo</span>
-                <input type="checkbox" checked={mirrorCamera} onChange={(event) => setMirrorCamera(event.target.checked)} className="h-4 w-4 accent-emerald-400" />
+                <input type="checkbox" checked={mirrorCamera} onChange={(event) => setMirrorCamera(event.target.checked)} className="h-4 w-4 accent-emerald-400" title="Invierte la camara horizontalmente, como un espejo" />
               </label>
             </PanelSection>
 
@@ -1206,7 +1218,7 @@ export default function StudioApp() {
                 <p className="ui-hint mt-1.5">{formatOptions.find((option) => option.value === format)?.hint}</p>
               </Field>
               <Field label="Cursor" icon="cursor">
-                <select value={cursorMode} onChange={(event) => setCursorMode(event.target.value as 'always' | 'motion' | 'never')} className="ui-select">
+                <select value={cursorMode} onChange={(event) => setCursorMode(event.target.value as 'always' | 'motion' | 'never')} className="ui-select" title="Cuando se ve el puntero del mouse en la grabacion">
                   <option value="always">Siempre visible</option>
                   <option value="motion">Solo al moverlo</option>
                   <option value="never">Oculto</option>
@@ -1232,7 +1244,7 @@ export default function StudioApp() {
                 <h2 className="text-sm font-semibold text-white">Vista previa</h2>
                 <p className="ui-hint">Lo que ves es exactamente lo que se graba. Arrastra la camara para moverla.</p>
               </div>
-              <button type="button" className="ui-btn ui-btn-sm lg:hidden" onClick={() => setSidebarOpen(true)}>
+              <button type="button" className="ui-btn ui-btn-sm lg:hidden" onClick={() => setSidebarOpen(true)} title="Abre el panel de fuentes, camara y salida (Tab)">
                 <Icon name="sliders" className="h-3.5 w-3.5" />
                 Ajustes
               </button>
@@ -1300,6 +1312,7 @@ export default function StudioApp() {
                       onChange={(event) => setCameraBackgroundColor(event.target.value)}
                       className="h-8 w-10 shrink-0 cursor-pointer rounded border border-white/10 bg-transparent p-0.5"
                       aria-label="Color de fondo"
+                      title="Color de fondo detras de la camara"
                     />
                   ) : null}
                 </div>
@@ -1315,7 +1328,7 @@ export default function StudioApp() {
                 <h2 className="text-lg font-semibold text-white">Biblioteca local</h2>
                 <p className="ui-hint mt-1">Tus grabaciones se guardan solo en este navegador. Nada se sube a un servidor.</p>
               </div>
-              <button type="button" className="ui-btn ui-btn-sm ui-btn-danger" onClick={() => void clearLocalData()}>
+              <button type="button" className="ui-btn ui-btn-sm ui-btn-danger" onClick={() => void clearLocalData()} title="Borra todas las grabaciones y proyectos guardados en este navegador">
                 <Icon name="trash" className="h-3.5 w-3.5" />
                 Borrar todo
               </button>
@@ -1340,11 +1353,11 @@ export default function StudioApp() {
                   <p className="text-sm text-zinc-300">Lista para revisar, descargar o editar en la timeline.</p>
                   <p className="ui-hint">Formato: {latestRecordingMime}</p>
                   <div className="mt-auto flex flex-wrap gap-2">
-                    <button type="button" className="ui-btn ui-btn-primary" onClick={() => setView('editor')}>
+                    <button type="button" className="ui-btn ui-btn-primary" onClick={() => setView('editor')} title="Abre la ultima grabacion en el editor para cortarla y exportarla">
                       <Icon name="film" />
                       Editar
                     </button>
-                    <a href={latestRecordingUrl} download={createDownloadName(latestRecordingMime)} className="ui-btn">
+                    <a href={latestRecordingUrl} download={createDownloadName(latestRecordingMime)} className="ui-btn" title="Descarga la grabacion tal como salio, sin editar">
                       <Icon name="download" />
                       Descargar
                     </a>
@@ -1363,7 +1376,7 @@ export default function StudioApp() {
                 <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-white/10 px-6 py-14 text-center">
                   <Icon name="library" className="h-6 w-6 text-zinc-600" />
                   <p className="text-sm text-zinc-400">Todavia no hay grabaciones en este navegador.</p>
-                  <button type="button" className="ui-btn ui-btn-sm" onClick={() => setStudioTab('set')}>
+                  <button type="button" className="ui-btn ui-btn-sm" onClick={() => setStudioTab('set')} title="Vuelve al set para grabar">
                     Ir al estudio
                   </button>
                 </div>
@@ -1376,6 +1389,7 @@ export default function StudioApp() {
                         className="relative flex aspect-video items-center justify-center bg-gradient-to-br from-zinc-800/60 to-zinc-900 text-zinc-500 transition-colors hover:text-zinc-200"
                         onClick={() => void openRecordingInEditor(recording.id)}
                         aria-label={`Abrir ${recording.name} en el editor`}
+                        title="Abrir en el editor"
                       >
                         {recording.thumbnail ? (
                           <img src={recording.thumbnail} alt="" className="absolute inset-0 h-full w-full object-cover opacity-90 transition-opacity group-hover:opacity-100" />
@@ -1395,13 +1409,13 @@ export default function StudioApp() {
                           {new Date(recording.createdAt).toLocaleString()} · {formatBytes(recording.sizeBytes)}
                         </span>
                         <div className="mt-2 flex items-center gap-1.5">
-                          <button type="button" className="ui-btn ui-btn-sm flex-1" onClick={() => void openRecordingInEditor(recording.id)}>
+                          <button type="button" className="ui-btn ui-btn-sm flex-1" onClick={() => void openRecordingInEditor(recording.id)} title="Abre esta grabacion en el editor multipista">
                             Abrir en editor
                           </button>
-                          <button type="button" className="ui-btn ui-btn-sm ui-icon-btn" onClick={() => void downloadRecording(recording.id)} aria-label="Descargar" title="Descargar">
+                          <button type="button" className="ui-btn ui-btn-sm ui-icon-btn" onClick={() => void downloadRecording(recording.id)} aria-label="Descargar" title="Descargar el archivo original">
                             <Icon name="download" className="h-3.5 w-3.5" />
                           </button>
-                          <button type="button" className="ui-btn ui-btn-sm ui-icon-btn ui-btn-danger" onClick={() => void deleteRecording(recording.id)} aria-label="Eliminar" title="Eliminar">
+                          <button type="button" className="ui-btn ui-btn-sm ui-icon-btn ui-btn-danger" onClick={() => void deleteRecording(recording.id)} aria-label="Eliminar" title="Eliminar esta grabacion del navegador">
                             <Icon name="trash" className="h-3.5 w-3.5" />
                           </button>
                         </div>
@@ -1416,6 +1430,8 @@ export default function StudioApp() {
       )}
 
       {toastStack}
+      <ShortcutsDialog open={shortcutsOpen} title="Atajos del estudio" groups={STUDIO_SHORTCUTS} onClose={closeShortcuts} />
+      <TooltipLayer />
     </div>
   );
 }
@@ -1448,7 +1464,7 @@ function RangeField({ label, value, onChange, disabled }: { label: string; value
         <span className="ui-label">{label}</span>
         <span className="font-mono text-[11px] tabular-nums text-zinc-500">{Math.round(value * 100)}%</span>
       </span>
-      <input type="range" min="0" max="2" step="0.05" value={value} onChange={(event) => onChange(Number(event.target.value))} disabled={disabled} className="ui-range" />
+      <input type="range" min="0" max="2" step="0.05" value={value} onChange={(event) => onChange(Number(event.target.value))} disabled={disabled} className="ui-range" title={`Volumen de ${label.toLowerCase()} en la grabacion`} />
     </label>
   );
 }

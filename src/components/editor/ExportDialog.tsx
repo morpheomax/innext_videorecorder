@@ -101,7 +101,7 @@ export function ExportDialog({ open, settings, onChange, onStart, onCancel, onCl
               {fastEngine ? 'Render local acelerado (WebCodecs): mas rapido que la duracion del video.' : 'Este navegador exporta en tiempo real: la exportacion dura lo mismo que el video.'}
             </p>
           </div>
-          <button type="button" className="ui-btn ui-btn-ghost ui-icon-btn" onClick={onClose} disabled={exporting} aria-label="Cerrar">
+          <button type="button" className="ui-btn ui-btn-ghost ui-icon-btn" onClick={onClose} disabled={exporting} aria-label="Cerrar" title="Cerrar (Esc)">
             <Icon name="x" />
           </button>
         </div>
@@ -123,7 +123,7 @@ export function ExportDialog({ open, settings, onChange, onStart, onCancel, onCl
               <button type="button" className="ui-btn" onClick={onClose}>
                 Cerrar
               </button>
-              <a className="ui-btn ui-btn-primary" href={result.url} download={result.fileName}>
+              <a className="ui-btn ui-btn-primary" href={result.url} download={result.fileName} title="Vuelve a descargar el video exportado">
                 <Icon name="download" />
                 Descargar de nuevo
               </a>
@@ -140,7 +140,7 @@ export function ExportDialog({ open, settings, onChange, onStart, onCancel, onCl
             </div>
             <p className="ui-hint">Puedes seguir en esta pestana; no cierres la ventana hasta que termine.</p>
             <div className="flex justify-end">
-              <button type="button" className="ui-btn" onClick={onCancel}>
+              <button type="button" className="ui-btn" onClick={onCancel} title="Detiene la exportacion en curso">
                 Cancelar
               </button>
             </div>
@@ -212,7 +212,7 @@ export function ExportDialog({ open, settings, onChange, onStart, onCancel, onCl
               <button type="button" className="ui-btn" onClick={onClose}>
                 Cancelar
               </button>
-              <button type="button" className="ui-btn ui-btn-primary" onClick={onStart} disabled={duration <= 0}>
+              <button type="button" className="ui-btn ui-btn-primary" onClick={onStart} disabled={duration <= 0} title="Empieza a renderizar el video con estas opciones">
                 <Icon name="export" />
                 Exportar
               </button>

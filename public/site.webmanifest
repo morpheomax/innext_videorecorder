@@ -1,0 +1,16 @@
+{
+  "name": "Studio Recorder",
+  "short_name": "Studio Recorder",
+  "description": "Grabador de pantalla y cámara con editor de video multipista, gratis y en tu navegador.",
+  "lang": "es",
+  "start_url": "/studio/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#07111f",
+  "theme_color": "#07111f",
+  "icons": [
+    { "src": "/favicon.svg", "type": "image/svg+xml", "sizes": "any" },
+    { "src": "/icon-192.png", "type": "image/png", "sizes": "192x192" },
+    { "src": "/icon-512.png", "type": "image/png", "sizes": "512x512" }
+  ]
+}

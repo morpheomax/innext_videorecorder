@@ -2,14 +2,17 @@
 import SiteLayout from '../layouts/SiteLayout.astro';
 import StudioApp from '../components/studio/StudioApp';
 
-const title = 'Studio | Grabador de pantalla con camara y audio';
+const title = 'Estudio de grabación y editor | Studio Recorder';
 const description =
-  'Set de grabacion streaming para capturar pantalla, camara, microfono y audio del sistema con preview real y descarga local.';
+  'Abre el estudio para grabar tu pantalla, cámara, micrófono y audio del sistema, y edita el resultado en una timeline multipista. Gratis y sin subir tus archivos.';
 ---
 
 <SiteLayout title={title} description={description}>
   <main class="app-root h-screen overflow-hidden">
-    <h1 class="sr-only">Studio Recorder: grabador de pantalla y editor en el navegador</h1>
+    <h1 class="sr-only">Studio Recorder: grabador de pantalla y editor de video en el navegador</h1>
+    <noscript>
+      <p class="p-6 text-center text-slate-300">Studio Recorder necesita JavaScript activado para grabar y editar. <a href="/ayuda/" class="text-sky-300">Ver la guía de uso</a>.</p>
+    </noscript>
     <StudioApp client:only="react" />
   </main>
 </SiteLayout>

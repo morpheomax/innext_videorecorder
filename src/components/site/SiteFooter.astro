@@ -1,0 +1,40 @@
+---
+import { SITE } from '../../site';
+
+const year = new Date().getFullYear();
+---
+
+<footer class="border-t border-white/8 bg-[#040a14]/70">
+  <div class="shell grid gap-10 py-12 md:grid-cols-[1.4fr_1fr_1fr]">
+    <div>
+      <a href="/" class="flex items-center gap-2.5">
+        <img src="/favicon.svg" alt="" width="28" height="28" class="h-7 w-7" />
+        <span class="font-semibold text-white">Studio Recorder</span>
+      </a>
+      <p class="mt-4 max-w-sm text-sm leading-6 text-slate-400">{SITE.shortDescription}</p>
+    </div>
+    <nav aria-label="Producto">
+      <p class="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">Producto</p>
+      <ul class="mt-4 space-y-2.5 text-sm text-slate-300">
+        <li><a href="/studio/" class="hover:text-white">Abrir el estudio</a></li>
+        <li><a href="/#funciones" class="hover:text-white">Funciones</a></li>
+        <li><a href="/#como-funciona" class="hover:text-white">Cómo funciona</a></li>
+        <li><a href="/#preguntas" class="hover:text-white">Preguntas frecuentes</a></li>
+      </ul>
+    </nav>
+    <nav aria-label="Recursos">
+      <p class="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">Recursos</p>
+      <ul class="mt-4 space-y-2.5 text-sm text-slate-300">
+        <li><a href="/ayuda/" class="hover:text-white">Guía de uso</a></li>
+        <li><a href="/ayuda/#atajos" class="hover:text-white">Atajos de teclado</a></li>
+        <li><a href="/privacidad/" class="hover:text-white">Privacidad</a></li>
+      </ul>
+    </nav>
+  </div>
+  <div class="border-t border-white/5">
+    <div class="shell flex flex-col gap-2 py-5 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between">
+      <p>© {year} {SITE.name}. Hecho por <a href={SITE.publisher.url} class="text-slate-400 hover:text-white" rel="noopener">{SITE.publisher.name}</a>.</p>
+      <p>Tus videos se quedan en tu equipo.</p>
+    </div>
+  </div>
+</footer>

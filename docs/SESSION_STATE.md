@@ -32,6 +32,12 @@ Fecha: 2026-12-05
 - El pool de medios se guarda con el proyecto y el .srproj (tambien los medios sin usar) y se reconstruye al abrir otro proyecto.
 - Correcciones: seleccionar un clip nuevo ya no deja seleccionados los anteriores (Supr borraba ambos); el menu de volumen/paneo de pista se cierra con Esc o clic fuera; editor de curvas a ancho completo.
 
+## Ayuda, sitio y SEO (2026-12-05)
+- Tooltips propios en toda la app (`components/ui/TooltipLayer.tsx`, lee los `title`); cada control del estudio y del editor explica lo que hace. Secciones del inspector con descripcion y ayuda por slider/parametro de efecto.
+- `?` o el boton de ayuda abre los atajos (estudio y editor), desde `features/shortcuts.ts`, la misma fuente que /ayuda y llms.txt.
+- Portada nueva (hero, pasos, funciones, casos de uso, privacidad, FAQ), guia /ayuda completa (como funciona, cada herramienta, atajos, glosario, problemas), privacidad reescrita, 404 noindex.
+- SEO/GEO: canonical, Open Graph con og-image.png, JSON-LD (WebSite, WebApplication, FAQPage, HowTo, BreadcrumbList, DefinedTermSet), robots.txt y llms.txt generados, sitemap sin 404, webmanifest e iconos PNG.
+
 ## Pendiente conocido
 - La deteccion de voz del ducking es por nivel, no por contenido.
 - Los efectos por CPU son mas lentos: el preview puede bajar de fps en 1080p con varios efectos.

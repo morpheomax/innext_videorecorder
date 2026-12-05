@@ -226,6 +226,7 @@ function BezierEditor({ handles, onChange, onBegin, onEnd }: { handles: BezierHa
             className="ui-btn ui-btn-sm h-6 px-1.5 text-[10px]"
             data-active={Boolean(handles) && preset.handles.every((value, index) => Math.abs(value - current[index]) < 0.01)}
             onClick={() => onChange(preset.handles)}
+            title={`Aplicar la curva "${preset.label}" entre este keyframe y el siguiente`}
           >
             {preset.label}
           </button>

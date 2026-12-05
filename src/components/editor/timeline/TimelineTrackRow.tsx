@@ -213,7 +213,7 @@ export function TimelineTrackRow({
                       <span>Volumen de pista</span>
                       <span className="font-mono">{Math.round(getTrackVolume(track.id) * 100)}%</span>
                     </div>
-                    <input type="range" min="0" max="2" step="0.05" value={getTrackVolume(track.id)} onChange={(event) => updateTrackVolume(track.id, Number(event.target.value))} className="ui-range" aria-label={`Volumen de pista ${track.label}`} />
+                    <input type="range" min="0" max="2" step="0.05" value={getTrackVolume(track.id)} onChange={(event) => updateTrackVolume(track.id, Number(event.target.value))} className="ui-range" aria-label={`Volumen de pista ${track.label}`} title="Volumen de toda la pista; se suma al volumen de cada clip" />
                     <label className="mt-3 flex items-center justify-between gap-2 text-xs text-zinc-300" title="Baja toda la pista (por ejemplo la musica) mientras otras pistas tienen voz o sonido">
                       <span>Ducking automatico</span>
                       <input
@@ -230,7 +230,7 @@ export function TimelineTrackRow({
                           <span>Cuanto baja</span>
                           <span className="font-mono">{getTrackDucking(track.id)} dB</span>
                         </span>
-                        <input type="range" min="-30" max="-3" step="1" value={getTrackDucking(track.id) ?? -12} onChange={(event) => updateTrackDucking(track.id, Number(event.target.value))} className="ui-range" aria-label={`Ducking de ${track.label}`} />
+                        <input type="range" min="-30" max="-3" step="1" value={getTrackDucking(track.id) ?? -12} onChange={(event) => updateTrackDucking(track.id, Number(event.target.value))} className="ui-range" aria-label={`Ducking de ${track.label}`} title="Cuanto baja la pista mientras suenan las otras" />
                       </span>
                     ) : null}
                   </div>
@@ -240,7 +240,7 @@ export function TimelineTrackRow({
                       <span>Paneo</span>
                       <span>{formatPan(getTrackPan(track.id))}</span>
                     </div>
-                    <input type="range" min="-1" max="1" step="0.05" value={getTrackPan(track.id)} onChange={(event) => updateTrackPan(track.id, Number(event.target.value))} className="ui-range" />
+                    <input type="range" min="-1" max="1" step="0.05" value={getTrackPan(track.id)} onChange={(event) => updateTrackPan(track.id, Number(event.target.value))} className="ui-range" title="Ubica el sonido de la pista a la izquierda, al centro o a la derecha" />
                     <div className="mt-1 flex justify-between text-[10px] text-zinc-500">
                       <span>Izq</span>
                       <span>Centro</span>
@@ -457,6 +457,7 @@ export function TimelineTrackRow({
                         onTransitionType(transition.incoming.id, option.value);
                         setTransitionMenuId(null);
                       }}
+                      title={`Cambiar a ${option.label.toLowerCase()}`}
                     >
                       {option.label}
                     </button>

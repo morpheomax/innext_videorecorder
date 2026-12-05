@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DndContext,
   DragOverlay,
@@ -67,6 +67,8 @@ import {
 import { collectSnapTargets, snapRange } from '../../features/editor/model/snap';
 import { DEFAULT_FPS, formatTimecode, frameOf, normalizeFps, parseTimecode, PROJECT_FPS_OPTIONS, snapToFrame, type ProjectFps } from '../../features/editor/model/time';
 import { useEditorProjectStorage } from '../../features/editor/use-editor-project-storage';
+import { EDITOR_SHORTCUTS } from '../../features/shortcuts';
+import { ShortcutsDialog } from '../ui/ShortcutsDialog';
 import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isVisualClip, sortClips } from '../../features/editor/timeline-utils';
 import { hasKeyframes, moveKeyframe, moveKeyframesAt, setKeyframe } from '../../features/editor/model/keyframes';
 import {
@@ -184,10 +186,10 @@ function getFormatDimensions(format: StudioFormat) {
   return { width: 1280, height: 720 };
 }
 
-const EDITOR_FORMAT_OPTIONS: Array<{ value: StudioFormat; label: string }> = [
-  { value: '16:9', label: '16:9' },
-  { value: '9:16', label: '9:16' },
-  { value: '1:1', label: '1:1' },
+const EDITOR_FORMAT_OPTIONS: Array<{ value: StudioFormat; label: string; hint: string }> = [
+  { value: '16:9', label: '16:9', hint: 'Horizontal 16:9 (YouTube, presentaciones)' },
+  { value: '9:16', label: '9:16', hint: 'Vertical 9:16 (Reels, TikTok, Shorts)' },
+  { value: '1:1', label: '1:1', hint: 'Cuadrado 1:1 (publicaciones de feed)' },
 ];
 
 type ExportFormat = 'webm' | 'mp4';
@@ -332,6 +334,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const exportFormat: ExportFormat = exportSettings.container;
   const exportQuality: ExportQuality = exportSettings.quality;
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const closeShortcuts = useCallback(() => setShortcutsOpen(false), []);
   const [exportResult, setExportResult] = useState<{ url: string; fileName: string; sizeBytes: number; seconds: number } | null>(null);
   const exportStartedAtRef = useRef(0);
   const [webCodecsExport] = useState(() => typeof window !== 'undefined' && supportsWebCodecsExport());
@@ -824,6 +828,12 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       }
 
       if (isEditable) {
+        return;
+      }
+
+      if (event.key === '?') {
+        event.preventDefault();
+        setShortcutsOpen(true);
         return;
       }
 
@@ -3767,7 +3777,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
           onToggleSidebar={() => setSidebarExpanded((value) => !value)}
           onToggleInspector={() => setInspectorOpen((value) => !value)}
           onToggleEditorFullscreen={() => void toggleEditorFullscreen()}
+          onOpenShortcuts={() => setShortcutsOpen(true)}
         />
+        <ShortcutsDialog open={shortcutsOpen} title="Atajos del editor" groups={EDITOR_SHORTCUTS} onClose={closeShortcuts} />
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <div className="flex min-h-0 flex-1 overflow-hidden border-b border-white/[0.07]">
@@ -3777,7 +3789,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                   <button
                     key={section.id}
                     type="button"
-                    title={section.label}
+                    title={`${section.label}: ${section.hint}`}
                     aria-label={section.label}
                     aria-pressed={activeSidebarSection === section.id}
                     className={[
@@ -3794,6 +3806,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                 <button
                   type="button"
                   aria-label={sidebarExpanded ? 'Ocultar panel lateral' : 'Mostrar panel lateral'}
+                  title={sidebarExpanded ? 'Ocultar panel lateral' : 'Mostrar panel lateral'}
                   className="mt-auto flex h-9 w-9 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-white/[0.05] hover:text-zinc-200"
                   onClick={() => setSidebarExpanded((value) => !value)}
                 >
@@ -3820,6 +3833,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                     type="button"
                     className="flex w-full flex-col items-center gap-1.5 rounded-lg border border-dashed border-white/15 px-4 py-5 text-center transition-colors hover:border-emerald-400/50 hover:bg-emerald-400/[0.04]"
                     onClick={() => fileInputRef.current?.click()}
+                    title="Agrega videos, audios o imagenes de tu equipo al proyecto. Tambien puedes soltarlos aqui o en la timeline."
                   >
                     <Icon name="download" className="h-5 w-5 rotate-180 text-zinc-400" />
                     <span className="text-[13px] font-medium text-zinc-200">Importar medios</span>
@@ -3905,11 +3919,11 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                   <div className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4">
                     <p className="text-sm font-semibold text-white">Audio del proyecto</p>
                     <p className="mt-1 text-xs text-slate-500">Importa musica, fx o voz y ubicalos en A1, A2 o A3.</p>
-                    <button type="button" className="mt-4 rounded-md border border-white/10 px-3 py-1.5 text-[13px] text-slate-200" onClick={() => fileInputRef.current?.click()}>Importar audio</button>
+                    <button type="button" className="mt-4 rounded-md border border-white/10 px-3 py-1.5 text-[13px] text-slate-200" onClick={() => fileInputRef.current?.click()} title="Agrega musica, locucion o efectos de sonido">Importar audio</button>
                   </div>
                   <div className="grid gap-3">
                     {clips.filter((clip) => clip.kind === 'audio').map((clip) => (
-                      <button key={clip.id} type="button" className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4 text-left text-sm text-slate-300" onClick={() => setSelectedClipId(clip.id)}>
+                      <button key={clip.id} type="button" className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4 text-left text-sm text-slate-300" onClick={() => setSelectedClipId(clip.id)} title="Seleccionar este clip de audio en la timeline">
                         <strong className="block text-white">{clip.name}</strong>
                         <span className="mt-1 block text-xs text-slate-500">{getTrackDefinition(clip.trackId).label} · {Math.round(clip.volume * 100)}%</span>
                       </button>
@@ -3972,8 +3986,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                         <p className="mt-2 text-xs text-slate-500">{new Date(project.updatedAt).toLocaleString()}</p>
                         <p className="mt-1 text-xs text-slate-500">{formatSeconds(project.duration)} · {project.format ?? '16:9'}</p>
                         <div className="mt-4 flex gap-2">
-                          <button type="button" className="rounded-md border border-emerald-300/20 bg-emerald-400/10 px-2.5 py-1.5 text-xs text-emerald-100" onClick={() => void loadProject(project.id)}>Cargar</button>
-                          <button type="button" className="rounded-md border border-orange-300/20 px-2.5 py-1.5 text-xs text-orange-200" onClick={() => void deleteProject(project.id)}>Eliminar</button>
+                          <button type="button" className="rounded-md border border-emerald-300/20 bg-emerald-400/10 px-2.5 py-1.5 text-xs text-emerald-100" onClick={() => void loadProject(project.id)} title="Abre este proyecto y reemplaza la timeline actual">Cargar</button>
+                          <button type="button" className="rounded-md border border-orange-300/20 px-2.5 py-1.5 text-xs text-orange-200" onClick={() => void deleteProject(project.id)} title="Borra este proyecto del navegador">Eliminar</button>
                         </div>
                       </article>
                     ))
@@ -4035,7 +4049,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                   <div className="ml-auto flex items-center gap-2">
                     <div className="ui-segmented" role="radiogroup" aria-label="Formato del proyecto">
                       {EDITOR_FORMAT_OPTIONS.map((option) => (
-                        <button key={option.value} type="button" role="radio" aria-checked={projectFormat === option.value} className="ui-segment" data-active={projectFormat === option.value} onClick={() => setProjectFormat(option.value)}>{option.label}</button>
+                        <button key={option.value} type="button" role="radio" aria-checked={projectFormat === option.value} className="ui-segment" data-active={projectFormat === option.value} onClick={() => setProjectFormat(option.value)} title={option.hint}>{option.label}</button>
                       ))}
                     </div>
                     <div className="ui-divider" />
@@ -4263,7 +4277,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
               <button type="button" title="Agregar marcador en el playhead (M). Shift + ↑/↓ salta entre marcadores." aria-label="Agregar marcador" className="ui-btn ui-btn-ghost ui-btn-sm px-1.5 text-[11px]" onClick={addMarkerAtPlayhead}>◆ M</button>
             </div>
             <label className="flex shrink-0 items-center gap-1.5 text-[11px] text-zinc-500" htmlFor="editor-fps" title="Fotogramas por segundo del proyecto: los clips se alinean a estos fotogramas">
-              <select id="editor-fps" className="ui-select h-7 px-1.5 text-[11px]" value={projectFps} onChange={(event) => setProjectFps(normalizeFps(Number(event.target.value)))}>
+              <select id="editor-fps" title="Fotogramas por segundo del proyecto" className="ui-select h-7 px-1.5 text-[11px]" value={projectFps} onChange={(event) => setProjectFps(normalizeFps(Number(event.target.value)))}>
                 {PROJECT_FPS_OPTIONS.map((fps) => (
                   <option key={fps} value={fps}>{fps} fps</option>
                 ))}
@@ -4271,18 +4285,18 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
             </label>
             <label className="flex shrink-0 items-center gap-2 text-[11px] text-zinc-500" htmlFor="editor-zoom">
               Zoom
-              <input id="editor-zoom" type="range" min="0" max="100" step="0.5" value={sliderFromZoom(zoom)} onChange={(event) => setZoomAroundPlayhead(zoomFromSlider(Number(event.target.value)))} className="ui-range w-24" />
+              <input id="editor-zoom" type="range" min="0" max="100" step="0.5" value={sliderFromZoom(zoom)} onChange={(event) => setZoomAroundPlayhead(zoomFromSlider(Number(event.target.value)))} className="ui-range w-24" title="Zoom de la timeline (Ctrl/Cmd + + / -)" />
             </label>
             <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm px-2 text-[11px]" title="Ajustar la timeline a la ventana" onClick={fitTimelineToWindow}>Ajustar</button>
             <div className="ml-auto flex shrink-0 items-center gap-1">
               <span className="mr-1 text-[11px] text-zinc-500">Pista</span>
-              <button type="button" className="ui-btn ui-btn-sm" onClick={() => addTrack('video')}>+ Video</button>
-              <button type="button" className="ui-btn ui-btn-sm" onClick={() => addTrack('audio')}>+ Audio</button>
-              <button type="button" className="ui-btn ui-btn-sm" onClick={() => addTrack('overlay')}>+ Overlay</button>
+              <button type="button" className="ui-btn ui-btn-sm" onClick={() => addTrack('video')} title="Agrega una pista de video">+ Video</button>
+              <button type="button" className="ui-btn ui-btn-sm" onClick={() => addTrack('audio')} title="Agrega una pista de audio">+ Audio</button>
+              <button type="button" className="ui-btn ui-btn-sm" onClick={() => addTrack('overlay')} title="Agrega una pista superior para textos, logos, imagenes o capas de ajuste">+ Overlay</button>
               <div className="ui-divider mx-1" />
               <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm" onClick={() => setTimelineCollapsed(true)} title="Colapsar timeline">Colapsar</button>
             </div>
-          </div> : <div className="flex h-11 items-center justify-between border-b border-white/[0.07] px-3"><h3 className="text-[13px] font-semibold text-white">Timeline</h3><button type="button" className="ui-btn ui-btn-sm" onClick={() => setTimelineCollapsed(false)}>Expandir</button></div>}
+          </div> : <div className="flex h-11 items-center justify-between border-b border-white/[0.07] px-3"><h3 className="text-[13px] font-semibold text-white">Timeline</h3><button type="button" className="ui-btn ui-btn-sm" onClick={() => setTimelineCollapsed(false)} title="Muestra la timeline completa">Expandir</button></div>}
 
           <div ref={timelineScrollRef} className="ui-scroll h-[calc(100%-2.75rem)] select-none overflow-auto px-3 pb-2">
             <div ref={timelineContentRef} className={['relative', timelineCollapsed ? 'min-h-[48px]' : 'min-h-[420px]'].join(' ')} style={{ width: timelineWidth }}>
@@ -4461,7 +4475,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         <div className="fixed bottom-4 left-4 z-50 max-w-sm rounded-lg border border-white/10 bg-[#181b20]/95 p-4 text-[13px] text-zinc-100 shadow-2xl shadow-black/40 backdrop-blur" role="dialog" aria-labelledby="recovery-title">
           <strong id="recovery-title" className="block">Hay un borrador recuperable</strong>
           <p className="mt-2 text-xs leading-5 text-slate-300">Encontramos una sesion guardada automaticamente en este navegador.</p>
-          <div className="mt-3 flex gap-2"><button type="button" className="ui-btn ui-btn-sm ui-btn-primary" onClick={() => { setRecoveryPromptVisible(false); if (latestDraft) void loadProject(latestDraft.id); }}>Recuperar</button><button type="button" className="ui-btn ui-btn-sm ui-btn-ghost" onClick={() => setRecoveryPromptVisible(false)}>Ahora no</button></div>
+          <div className="mt-3 flex gap-2"><button type="button" className="ui-btn ui-btn-sm ui-btn-primary" onClick={() => { setRecoveryPromptVisible(false); if (latestDraft) void loadProject(latestDraft.id); }} title="Abre la sesion guardada automaticamente">Recuperar</button><button type="button" className="ui-btn ui-btn-sm ui-btn-ghost" onClick={() => setRecoveryPromptVisible(false)} title="Cierra este aviso sin abrir el borrador">Ahora no</button></div>
         </div>
       ) : null}
       {markerPopover ? (() => {

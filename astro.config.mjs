@@ -9,7 +9,14 @@ const site = process.env.PUBLIC_SITE_URL || 'https://video.innext.cl';
 export default defineConfig({
   site,
   output: 'static',
-  integrations: [react(), sitemap()],
+  integrations: [
+    react(),
+    sitemap({
+      filter: (page) => !page.includes('/404'),
+      changefreq: 'monthly',
+      lastmod: new Date(),
+    }),
+  ],
   vite: {
     plugins: [tailwindcss()],
     resolve: {

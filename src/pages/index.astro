@@ -1,82 +1,156 @@
 ---
 import SiteLayout from '../layouts/SiteLayout.astro';
+import SiteHeader from '../components/site/SiteHeader.astro';
+import SiteFooter from '../components/site/SiteFooter.astro';
+import { FAQ } from '../site';
 
-const title = 'Studio Recorder | Grabador de pantalla y camara gratis sin registro';
+const title = 'Studio Recorder: grabador de pantalla y editor de video gratis en el navegador';
 const description =
-  'Estudio web para grabar pantalla, camara, microfono y audio del sistema con estilo streaming. Todo local, sin cuentas y con editor multipista integrado.';
+  'Graba tu pantalla, cámara y micrófono y edita el video en una timeline multipista, todo en tu navegador. Gratis, sin registro, sin marca de agua y sin subir tus archivos.';
+
+const steps = [
+  {
+    title: 'Prepara el set',
+    text: 'Elige la pantalla, ventana o pestaña, activa la cámara y el micrófono, y ubica la cámara donde quieras. La vista previa es exactamente lo que se graba.',
+  },
+  {
+    title: 'Graba',
+    text: 'Pulsa Grabar (o Ctrl/Cmd + R). Puedes pausar, mover la cámara con Alt + 1…8 y la grabación se guarda sola en la biblioteca de tu navegador.',
+  },
+  {
+    title: 'Edita y exporta',
+    text: 'Abre la grabación en el editor: corta, une, agrega textos, música, transiciones y efectos. Exporta en MP4 o WebM hasta 4K.',
+  },
+];
+
+const recorderFeatures = [
+  { icon: 'monitor', title: 'Pantalla + cámara', text: 'Captura la pantalla, una ventana o una pestaña con tu cámara encima: circular, cuadrada o vertical, con borde y espejo.' },
+  { icon: 'mic', title: 'Micrófono y sistema', text: 'Mezcla tu voz con el audio del computador y ajusta cada nivel antes y durante la grabación.' },
+  { icon: 'layout', title: 'Formatos listos', text: '16:9 para YouTube y clases, 9:16 para Reels, TikTok y Shorts, o 1:1 para publicaciones.' },
+];
+
+const editorFeatures = [
+  { icon: 'timeline', title: 'Timeline multipista', text: 'Pistas de video, audio y overlay. Mueve clips a un fotograma exacto, con imán, ripple, cuchilla, rodar y deslizar.' },
+  { icon: 'transition', title: 'Transiciones', text: 'Superpón dos clips y la zona compartida se convierte en una transición: disolvencia, barridos, zoom y más.' },
+  { icon: 'keyframe', title: 'Animación', text: 'Keyframes con curvas bezier, presets de entrada y salida, máscaras, recorte y desenfoque de movimiento.' },
+  { icon: 'fx', title: 'Efectos con GPU', text: 'Croma, LUT .cube, curvas RGB, ruedas de color, nitidez, grano, glitch, sombra, resplandor y capas de ajuste.' },
+  { icon: 'wave', title: 'Audio profesional', text: 'Línea de volumen, normalizar a −14 LUFS, ecualizador, compresor, filtro de ruido y ducking automático.' },
+  { icon: 'text', title: 'Textos y subtítulos', text: 'Plantillas de títulos, efecto máquina de escribir y subtítulos que importas y exportas en SRT o VTT.' },
+];
+
+const useCases = ['Cursos y clases online', 'Tutoriales de software', 'Demos de producto', 'Onboarding y capacitación', 'Respuestas de soporte', 'Videos verticales para redes', 'Presentaciones grabadas', 'Reportes para tu equipo'];
+
+const icons: Record<string, string> = {
+  monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  layout: '<rect x="3" y="5" width="12" height="14" rx="2"/><rect x="17" y="8" width="4" height="8" rx="1"/>',
+  timeline: '<path d="M3 6h18M3 12h18M3 18h18"/><rect x="5" y="4" width="7" height="4" rx="1" fill="currentColor" stroke="none"/><rect x="10" y="10" width="9" height="4" rx="1" fill="currentColor" stroke="none"/><rect x="4" y="16" width="11" height="4" rx="1" fill="currentColor" stroke="none"/>',
+  transition: '<rect x="3" y="6" width="11" height="12" rx="2"/><rect x="10" y="6" width="11" height="12" rx="2"/>',
+  keyframe: '<path d="M12 3.5 20.5 12 12 20.5 3.5 12Z"/>',
+  fx: '<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3"/>',
+  wave: '<path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 11v2M21 12h0"/>',
+  text: '<path d="M5 6h14M12 6v13M9 19h6"/>',
+};
+
+const faqSchema = {
+  '@type': 'FAQPage',
+  mainEntity: FAQ.map((entry) => ({
+    '@type': 'Question',
+    name: entry.question,
+    acceptedAnswer: { '@type': 'Answer', text: entry.answer },
+  })),
+};
+
+const howToSchema = {
+  '@type': 'HowTo',
+  name: 'Cómo grabar la pantalla y la cámara y editar el video con Studio Recorder',
+  totalTime: 'PT5M',
+  tool: [{ '@type': 'HowToTool', name: 'Navegador de escritorio (Chrome o Edge recomendado)' }],
+  step: steps.map((step, index) => ({ '@type': 'HowToStep', position: index + 1, name: step.title, text: step.text })),
+};
 ---
 
-<SiteLayout title={title} description={description}>
-  <header class="border-b border-white/8">
-    <div class="shell flex items-center justify-between gap-4 py-5">
-      <a href="/" class="flex items-center gap-3">
-        <span class="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-400/14 text-xl font-bold text-emerald-300">SR</span>
-        <div>
-          <strong class="block text-sm uppercase tracking-[0.3em] text-emerald-300">Studio Recorder</strong>
-          <span class="muted text-sm">Streaming capture studio para creadores</span>
-        </div>
-      </a>
-
-      <nav class="flex items-center gap-2 text-sm text-slate-300">
-        <a href="/ayuda" class="rounded-full px-4 py-2 hover:bg-white/5">Ayuda</a>
-        <a href="/privacidad" class="rounded-full px-4 py-2 hover:bg-white/5">Privacidad</a>
-        <a href="/studio" class="btn-primary">Abrir Studio</a>
-      </nav>
-    </div>
-  </header>
+<SiteLayout title={title} description={description} schema={[faqSchema, howToSchema]}>
+  <SiteHeader current="inicio" />
 
   <main>
-    <section class="hero-grid border-b border-white/8">
-      <div class="shell grid gap-10 py-16 md:py-24 lg:grid-cols-[1.1fr_0.9fr] lg:items-center">
+    <!-- Hero -->
+    <section class="hero-grid relative overflow-hidden border-b border-white/8">
+      <div class="hero-glow" aria-hidden="true"></div>
+      <div class="shell relative grid gap-12 py-16 md:py-24 lg:grid-cols-[1fr_1.05fr] lg:items-center">
         <div>
-          <p class="text-sm uppercase tracking-[0.4em] text-sky-300">Libre. Privado. Sin registro.</p>
-          <h1 class="mt-5 max-w-4xl text-5xl font-semibold tracking-tight text-white md:text-6xl">
-            Graba tutoriales con look streaming y editalos en el mismo flujo.
-          </h1>
-          <p class="mt-6 max-w-2xl text-lg leading-8 text-slate-300">
-            Studio Recorder convierte tu navegador en un set completo para grabar pantalla, camara, microfono y
-            audio del sistema sin enviar nada a servidores. Ideal para cursos, capsulas cortas, onboarding y soporte.
+          <p class="inline-flex flex-wrap items-center gap-2 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-3 py-1 text-xs font-medium text-emerald-200">
+            <span class="h-1.5 w-1.5 rounded-full bg-emerald-300"></span>
+            Gratis · Sin registro · 100 % en tu navegador
           </p>
-
+          <h1 class="mt-6 text-4xl font-semibold leading-[1.08] tracking-tight text-white sm:text-5xl lg:text-6xl">
+            Graba tu pantalla y cámara, y edita el video <span class="text-gradient">sin salir del navegador</span>.
+          </h1>
+          <p class="mt-6 max-w-xl text-lg leading-8 text-slate-300">
+            Studio Recorder es un set de grabación y un editor multipista en una sola página web. Ideal para clases, tutoriales y demos. Tus videos nunca se suben a un servidor.
+          </p>
           <div class="mt-8 flex flex-wrap gap-3">
-            <a href="/studio" class="btn-primary">Empezar a grabar</a>
-            <a href="/ayuda" class="btn-secondary">Ver el flujo de trabajo</a>
+            <a href="/studio/" class="btn-primary !px-6 !py-3.5 text-base">
+              <svg viewBox="0 0 24 24" class="mr-2 h-4 w-4" aria-hidden="true"><circle cx="12" cy="12" r="6" fill="currentColor" /></svg>
+              Empezar a grabar
+            </a>
+            <a href="#como-funciona" class="btn-secondary !px-6 !py-3.5 text-base">Ver cómo funciona</a>
           </div>
-
-          <div class="mt-10 grid gap-4 sm:grid-cols-3">
-            <article class="glass rounded-[24px] p-4">
-              <p class="text-sm font-semibold text-white">Preview real</p>
-              <p class="mt-2 text-sm text-slate-400">Lo que ves en el canvas es exactamente lo que sale en tu exportacion.</p>
-            </article>
-            <article class="glass rounded-[24px] p-4">
-              <p class="text-sm font-semibold text-white">Set personalizable</p>
-              <p class="mt-2 text-sm text-slate-400">Camara circular, cuadrada o vertical, fondos de presentacion, borde de color y posiciones rapidas.</p>
-            </article>
-            <article class="glass rounded-[24px] p-4">
-              <p class="text-sm font-semibold text-white">Editor integrado</p>
-              <p class="mt-2 text-sm text-slate-400">Timeline multipista local para recortar, mover, mezclar, agregar texto, poner clips en reversa y exportar.</p>
-            </article>
-          </div>
+          <ul class="mt-8 flex flex-wrap gap-x-5 gap-y-2 text-sm text-slate-400">
+            <li class="flex items-center gap-2"><span class="check" aria-hidden="true"></span>Sin marca de agua</li>
+            <li class="flex items-center gap-2"><span class="check" aria-hidden="true"></span>Sin instalar nada</li>
+            <li class="flex items-center gap-2"><span class="check" aria-hidden="true"></span>Exporta MP4 hasta 4K</li>
+          </ul>
         </div>
 
-        <div class="glass rounded-[32px] p-5">
-          <div class="rounded-[28px] border border-white/8 bg-slate-950/70 p-4">
-            <div class="mb-4 flex items-center justify-between text-sm text-slate-300">
-              <span>Pipeline del estudio</span>
-              <span class="rounded-full bg-emerald-400/14 px-3 py-1 text-emerald-300">100% local</span>
+        <!-- Editor mock (pure CSS, decorative) -->
+        <div class="mock relative" aria-hidden="true">
+          <div class="rounded-[22px] border border-white/10 bg-[#0b0c0f] shadow-[0_40px_120px_-30px_rgba(14,165,233,0.35)]">
+            <div class="flex items-center gap-2 border-b border-white/[0.07] px-4 py-2.5">
+              <span class="h-2.5 w-2.5 rounded-full bg-rose-400/80"></span>
+              <span class="h-2.5 w-2.5 rounded-full bg-amber-300/80"></span>
+              <span class="h-2.5 w-2.5 rounded-full bg-emerald-400/80"></span>
+              <span class="ml-3 text-[11px] text-zinc-500">Tutorial de producto · 16:9</span>
+              <span class="ml-auto rounded bg-emerald-400 px-2 py-0.5 text-[10px] font-semibold text-black">Exportar</span>
             </div>
-            <div class="grid gap-3">
-              <div class="rounded-3xl border border-white/8 bg-white/3 px-4 py-4">
-                <strong class="block text-white">1. Captura streaming</strong>
-                <p class="mt-2 text-sm text-slate-400">Pantalla + camara + microfono + audio del sistema cuando el navegador lo permite.</p>
+            <div class="grid grid-cols-[1fr_120px] gap-3 p-3">
+              <div class="relative aspect-video overflow-hidden rounded-lg bg-gradient-to-br from-slate-800 via-slate-900 to-[#0b1220]">
+                <div class="absolute inset-x-[8%] top-[12%] h-[9%] rounded bg-white/15"></div>
+                <div class="absolute left-[8%] top-[28%] h-[40%] w-[52%] rounded-md border border-white/10 bg-sky-400/10">
+                  <div class="m-3 h-2 w-2/3 rounded bg-sky-300/40"></div>
+                  <div class="mx-3 h-2 w-1/2 rounded bg-sky-300/25"></div>
+                  <div class="mx-3 mt-2 h-2 w-3/5 rounded bg-sky-300/25"></div>
+                </div>
+                <div class="absolute bottom-[14%] left-[8%] rounded bg-black/60 px-2 py-1 text-[10px] font-semibold text-white">Paso 1: crea tu cuenta</div>
+                <div class="absolute bottom-[10%] right-[6%] h-[34%] aspect-square rounded-full border-[3px] border-emerald-300 bg-gradient-to-br from-amber-200/70 to-rose-300/60"></div>
+                <div class="absolute left-0 right-0 top-0 flex items-center gap-1.5 p-2">
+                  <span class="h-2 w-2 animate-pulse rounded-full bg-red-500"></span>
+                  <span class="font-mono text-[10px] text-red-200">REC 00:42</span>
+                </div>
               </div>
-              <div class="rounded-3xl border border-white/8 bg-white/3 px-4 py-4">
-                <strong class="block text-white">2. Compositor canvas</strong>
-                <p class="mt-2 text-sm text-slate-400">PiP reubicable con formas, presets 16:9, 9:16 y 1:1, preview igual al resultado.</p>
+              <div class="space-y-2 text-[9px] text-zinc-400">
+                <div class="rounded-md border border-white/[0.07] p-2">
+                  <p class="font-semibold text-zinc-200">Transformar</p>
+                  <div class="mt-1.5 h-1 rounded bg-white/10"><div class="h-1 w-3/5 rounded bg-emerald-400"></div></div>
+                  <div class="mt-1.5 h-1 rounded bg-white/10"><div class="h-1 w-2/5 rounded bg-emerald-400"></div></div>
+                </div>
+                <div class="rounded-md border border-white/[0.07] p-2">
+                  <p class="font-semibold text-zinc-200">Efectos</p>
+                  <p class="mt-1">Curvas RGB</p>
+                  <p>Resplandor</p>
+                </div>
+                <div class="rounded-md border border-white/[0.07] p-2">
+                  <p class="font-semibold text-zinc-200">Audio</p>
+                  <p class="mt-1">−14 LUFS</p>
+                </div>
               </div>
-              <div class="rounded-3xl border border-white/8 bg-white/3 px-4 py-4">
-                <strong class="block text-white">3. Editor multipista</strong>
-                <p class="mt-2 text-sm text-slate-400">Timeline para secuencias, intros, audios, imagenes, textos y export final.</p>
+            </div>
+            <div class="border-t border-white/[0.07] p-3">
+              <div class="relative space-y-1.5">
+                <div class="absolute bottom-0 top-0 z-10 w-px bg-rose-400" style="left: 46%"></div>
+                <div class="flex h-6 gap-1"><span class="w-[18%]"></span><span class="w-[34%] rounded bg-violet-400/60 px-1.5 text-[9px] leading-6 text-white">Título</span></div>
+                <div class="flex h-7 gap-1"><span class="w-[44%] rounded bg-sky-500/60"></span><span class="-ml-3 w-[8%] rounded bg-gradient-to-r from-sky-400/70 to-emerald-400/70"></span><span class="-ml-3 w-[42%] rounded bg-emerald-500/50"></span></div>
+                <div class="flex h-6 gap-1"><span class="wave w-[96%] rounded bg-amber-400/25"></span></div>
               </div>
             </div>
           </div>
@@ -84,36 +158,140 @@ const description =
       </div>
     </section>
 
-    <section class="shell py-16 md:py-20">
-      <div class="mb-10 max-w-3xl">
-        <p class="text-sm uppercase tracking-[0.3em] text-emerald-300">Pensado para trabajo real</p>
-        <h2 class="section-title mt-4">La idea se mantiene: grabar y editar rapido sin pagar software caro.</h2>
-        <p class="mt-4 text-lg text-slate-300">
-          Este estudio nace para quienes necesitan producir tutoriales o capsulas cortas con presencia de camara,
-          pantalla, voz y secuencias ordenadas, pero sin depender de licencias costosas, instalaciones pesadas ni cuentas.
+    <!-- Key facts -->
+    <section class="border-b border-white/8 bg-white/[0.015]" aria-label="En resumen">
+      <dl class="shell grid grid-cols-2 gap-6 py-10 text-center md:grid-cols-4">
+        <div><dt class="text-sm text-slate-400">Costo</dt><dd class="mt-1 text-2xl font-semibold text-white">$0</dd></div>
+        <div><dt class="text-sm text-slate-400">Cuentas necesarias</dt><dd class="mt-1 text-2xl font-semibold text-white">Ninguna</dd></div>
+        <div><dt class="text-sm text-slate-400">Archivos subidos</dt><dd class="mt-1 text-2xl font-semibold text-white">Cero</dd></div>
+        <div><dt class="text-sm text-slate-400">Exportación</dt><dd class="mt-1 text-2xl font-semibold text-white">Hasta 4K 60</dd></div>
+      </dl>
+    </section>
+
+    <!-- How it works -->
+    <section id="como-funciona" class="shell scroll-mt-20 py-20">
+      <div class="max-w-2xl">
+        <p class="eyebrow text-sky-300">Cómo funciona</p>
+        <h2 class="section-title mt-3">De la idea al video terminado en tres pasos</h2>
+        <p class="mt-4 text-lg leading-8 text-slate-300">
+          Todo ocurre en la misma página: grabas, la grabación queda en tu biblioteca y la abres en el editor con un clic. No hay que descargar, convertir ni volver a subir nada.
         </p>
       </div>
+      <ol class="mt-12 grid gap-4 md:grid-cols-3">
+        {steps.map((step, index) => (
+          <li class="glass relative rounded-[24px] p-6">
+            <span class="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-400/15 font-semibold text-emerald-300">{index + 1}</span>
+            <h3 class="mt-5 text-xl font-semibold text-white">{step.title}</h3>
+            <p class="mt-3 text-sm leading-7 text-slate-400">{step.text}</p>
+          </li>
+        ))}
+      </ol>
+    </section>
 
-      <div class="grid gap-4 lg:grid-cols-3">
-        <article class="glass rounded-[28px] p-6">
-          <h3 class="text-xl font-semibold text-white">Grabador tipo streaming</h3>
-          <p class="mt-3 text-sm leading-7 text-slate-400">
-            Construido para sentirte dentro de un set: posicion rapida de la camara, mezcla de audio y formatos listos para YouTube o vertical.
+    <!-- Features -->
+    <section id="funciones" class="scroll-mt-20 border-y border-white/8 bg-[#050d19]/60">
+      <div class="shell py-20">
+        <div class="max-w-2xl">
+          <p class="eyebrow text-emerald-300">Funciones</p>
+          <h2 class="section-title mt-3">Un grabador tipo streaming y un editor de verdad</h2>
+          <p class="mt-4 text-lg leading-8 text-slate-300">Las herramientas que esperas de un programa de escritorio, sin instalarlo y sin pagar licencias.</p>
+        </div>
+
+        <h3 class="mt-12 text-sm font-semibold uppercase tracking-[0.2em] text-slate-400">Grabador</h3>
+        <div class="mt-4 grid gap-4 md:grid-cols-3">
+          {recorderFeatures.map((feature) => (
+            <article class="feature-card">
+              <svg viewBox="0 0 24 24" class="h-6 w-6 text-emerald-300" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" set:html={icons[feature.icon]} />
+              <h4 class="mt-4 text-lg font-semibold text-white">{feature.title}</h4>
+              <p class="mt-2 text-sm leading-7 text-slate-400">{feature.text}</p>
+            </article>
+          ))}
+        </div>
+
+        <h3 class="mt-12 text-sm font-semibold uppercase tracking-[0.2em] text-slate-400">Editor</h3>
+        <div class="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {editorFeatures.map((feature) => (
+            <article class="feature-card">
+              <svg viewBox="0 0 24 24" class="h-6 w-6 text-sky-300" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" set:html={icons[feature.icon]} />
+              <h4 class="mt-4 text-lg font-semibold text-white">{feature.title}</h4>
+              <p class="mt-2 text-sm leading-7 text-slate-400">{feature.text}</p>
+            </article>
+          ))}
+        </div>
+        <p class="mt-8 text-sm text-slate-400">
+          ¿Quieres el detalle de cada herramienta y todos los atajos? <a href="/ayuda/" class="text-sky-300 underline-offset-4 hover:underline">Lee la guía de uso</a>.
+        </p>
+      </div>
+    </section>
+
+    <!-- Use cases -->
+    <section class="shell py-20" aria-labelledby="usos-title">
+      <div class="grid gap-10 lg:grid-cols-[1fr_1.2fr] lg:items-center">
+        <div>
+          <p class="eyebrow text-violet-300">Para quién</p>
+          <h2 id="usos-title" class="section-title mt-3">Para quien explica cosas con video</h2>
+          <p class="mt-4 text-lg leading-8 text-slate-300">
+            Docentes, creadores, equipos de producto y soporte que necesitan grabar con cámara y pantalla y dejar el video listo sin depender de software caro ni de un editor profesional.
           </p>
-        </article>
-        <article class="glass rounded-[28px] p-6">
-          <h3 class="text-xl font-semibold text-white">Flujo privado en navegador</h3>
-          <p class="mt-3 text-sm leading-7 text-slate-400">
-            Tus grabaciones se procesan localmente. No hay backend, no hay cuentas, no hay terceros almacenando el contenido.
-          </p>
-        </article>
-        <article class="glass rounded-[28px] p-6">
-          <h3 class="text-xl font-semibold text-white">Base para editor multipista</h3>
-          <p class="mt-3 text-sm leading-7 text-slate-400">
-            El flujo actual ya integra grabacion, biblioteca local, timeline multipista, export WebM/MP4 y herramientas visuales para editar rapido.
-          </p>
-        </article>
+        </div>
+        <ul class="flex flex-wrap gap-2.5">
+          {useCases.map((useCase) => (
+            <li class="rounded-full border border-white/10 bg-white/[0.03] px-4 py-2 text-sm text-slate-200">{useCase}</li>
+          ))}
+        </ul>
+      </div>
+    </section>
+
+    <!-- Privacy -->
+    <section class="shell pb-20">
+      <div class="privacy-band rounded-[28px] border border-emerald-400/20 p-8 md:p-12">
+        <div class="grid gap-8 md:grid-cols-[auto_1fr] md:items-center">
+          <span class="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-400/15 text-emerald-300">
+            <svg viewBox="0 0 24 24" class="h-7 w-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
+          </span>
+          <div>
+            <h2 class="text-2xl font-semibold text-white md:text-3xl">Tus videos nunca salen de tu equipo</h2>
+            <p class="mt-3 max-w-3xl leading-7 text-slate-300">
+              No hay servidor que reciba tus grabaciones, ni cuentas, ni analítica. La cámara, el micrófono y la pantalla se procesan en tu navegador y los archivos se guardan en su almacenamiento privado.{' '}
+              <a href="/privacidad/" class="text-emerald-300 underline-offset-4 hover:underline">Lee cómo tratamos tus datos</a>.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section id="preguntas" class="scroll-mt-20 border-t border-white/8 bg-[#050d19]/60">
+      <div class="shell grid gap-10 py-20 lg:grid-cols-[0.8fr_1.2fr]">
+        <div>
+          <p class="eyebrow text-amber-300">Preguntas frecuentes</p>
+          <h2 class="section-title mt-3">Lo que más nos preguntan</h2>
+          <p class="mt-4 leading-7 text-slate-400">¿Tienes otra duda? La <a href="/ayuda/" class="text-sky-300 hover:underline">guía de uso</a> explica cada herramienta.</p>
+        </div>
+        <div class="space-y-3">
+          {FAQ.map((entry) => (
+            <details class="faq group rounded-2xl border border-white/8 bg-white/[0.02] px-5 py-4 open:bg-white/[0.04]">
+              <summary class="flex cursor-pointer list-none items-center justify-between gap-4 text-left font-medium text-white [&::-webkit-details-marker]:hidden">
+                <h3 class="text-base">{entry.question}</h3>
+                <span class="text-xl leading-none text-slate-400 transition-transform group-open:rotate-45" aria-hidden="true">+</span>
+              </summary>
+              <p class="mt-3 text-sm leading-7 text-slate-300">{entry.answer}</p>
+            </details>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- Final CTA -->
+    <section class="shell py-20 text-center">
+      <h2 class="section-title mx-auto max-w-2xl">Tu próximo video empieza con un clic</h2>
+      <p class="mx-auto mt-4 max-w-xl text-lg text-slate-300">Abre el estudio, permite la cámara y el micrófono, y pulsa Grabar.</p>
+      <div class="mt-8 flex flex-wrap justify-center gap-3">
+        <a href="/studio/" class="btn-primary !px-6 !py-3.5 text-base">Abrir el estudio</a>
+        <a href="/ayuda/" class="btn-secondary !px-6 !py-3.5 text-base">Leer la guía</a>
       </div>
     </section>
   </main>
+
+  <SiteFooter />
 </SiteLayout>

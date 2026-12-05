@@ -140,12 +140,14 @@ export function TimelineClipItem({
       <button
         type="button"
         aria-label="Recortar inicio"
+        title={tool === 'roll' ? 'Arrastra para mover el corte con el clip anterior' : 'Arrastra para recortar el inicio del clip'}
         className={['absolute left-0 top-0 z-20 h-full w-2 bg-white/0 transition-colors hover:bg-white/40', tool === 'roll' ? 'cursor-col-resize hover:bg-amber-300/70' : 'cursor-ew-resize', tool === 'select' || tool === 'roll' ? '' : 'pointer-events-none'].join(' ')}
         onPointerDown={(event) => onBeginTrimStart(event, clip)}
       />
       <button
         type="button"
         aria-label="Recortar final"
+        title={tool === 'roll' ? 'Arrastra para mover el corte con el clip siguiente' : 'Arrastra para recortar el final del clip'}
         className={['absolute right-0 top-0 z-20 h-full w-2 bg-white/0 transition-colors hover:bg-white/40', tool === 'roll' ? 'cursor-col-resize hover:bg-amber-300/70' : 'cursor-ew-resize', tool === 'select' || tool === 'roll' ? '' : 'pointer-events-none'].join(' ')}
         onPointerDown={(event) => onBeginTrimEnd(event, clip)}
       />
@@ -259,6 +261,7 @@ function VolumeLine({ clip, width, interactive, onPointerDown }: { clip: EditorC
             vectorEffect="non-scaling-stroke"
             className="pointer-events-auto cursor-ns-resize"
             data-testid="volume-line-hit"
+            data-tip="Linea de volumen: arrastra para subir o bajar. Alt + clic agrega un keyframe."
             onPointerDown={(event) => {
               event.stopPropagation();
               onPointerDown(event, null);
@@ -278,6 +281,7 @@ function VolumeLine({ clip, width, interactive, onPointerDown }: { clip: EditorC
               key={index}
               type="button"
               aria-label={`Keyframe de volumen ${Math.round(key.value * 100)}% en ${key.time.toFixed(2)} s`}
+              title={`Volumen ${Math.round(key.value * 100)}% en ${key.time.toFixed(2)} s. Arrastra para moverlo.`}
               className="absolute z-10 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 cursor-move rounded-full border border-black/50 bg-yellow-300 hover:bg-white"
               style={{ left: (key.time / duration) * width, top: `${volumeToY(key.value, 100)}%` }}
               onPointerDown={(event) => {

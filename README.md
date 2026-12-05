@@ -51,6 +51,7 @@ Studio Recorder aims to be a lightweight open source alternative for:
 - Rich text: fonts, weight, alignment, stroke, shadow, wrapping, typewriter reveal, plus title templates
 - Subtitles: type them, or import/export SRT and VTT
 - Projects saved in the browser with autosave drafts, and portable `.srproj` files (project + media) for backup or moving to another computer
+- Every control explains itself in a tooltip; `?` opens the keyboard shortcuts in the studio and the editor
 
 **Export**
 
@@ -161,7 +162,8 @@ src/
     editor/        StudioEditor (orchestrator), ClipInspector, GraphEditor, EffectsStack, ExportDialog, SidebarPanels
       timeline/    clips, track rows, ruler, markers and tool definitions
     studio/        StudioApp (recording studio and library)
-    ui/            shared icons
+    site/          public site header and footer
+    ui/            shared icons, app-wide tooltips, shortcuts dialog
   core/
     audio/         mixer, waveform peaks (worker) and the per-clip audio chain (EQ, compressor, high-pass)
     capture/       screen, camera and microphone
@@ -176,9 +178,11 @@ src/
     editor/        history, playback (playhead store, shuttle), project hooks
       model/       time/timecode, edit ops, snapping, ranges, markers, keyframes, animation presets,
                    effects (LUT/curves/wheels), audio (normalize, ducking), subtitles, presets
-  layouts/
-  pages/
-public/            static files, .htaccess
+    shortcuts.ts   keyboard shortcuts (help page, in-app dialog and llms.txt)
+  layouts/         SiteLayout: meta tags, Open Graph and JSON-LD
+  pages/           home, help guide, privacy, studio, 404, robots.txt and llms.txt endpoints
+  site.ts          site metadata, feature list and FAQ (pages + structured data)
+public/            static files (icons, og-image, webmanifest), .htaccess
 scripts/           build-hosting
 tests/e2e/         Playwright specs
 ```
@@ -186,6 +190,8 @@ tests/e2e/         Playwright specs
 ## Architecture Notes
 
 - Public pages are rendered with Astro; `/studio` loads the React app.
+- SEO/GEO: every page has canonical, Open Graph/Twitter tags and a JSON-LD graph (WebSite, WebApplication, WebPage, plus FAQPage/HowTo on the home page and BreadcrumbList/DefinedTermSet on the guide). `robots.txt`, `llms.txt` and the sitemap are generated from `PUBLIC_SITE_URL`.
+- Tooltips: `components/ui/TooltipLayer.tsx` turns any `title` attribute into a styled tooltip (SVG shapes use `data-tip`). Add a `title` to every new control.
 - All media processing stays in the browser. Media files live in OPFS (IndexedDB fallback), metadata in IndexedDB.
 - `core/engine/composition.ts` resolves the layers of a frame (keyframes, transitions, effects, text) and draws them. The editor preview and the exporter both use it, so the export matches the preview.
 - The exporter decodes frames at exact media times with mediabunny (WebCodecs), mixes audio offline in 10-second segments and streams the file to OPFS.

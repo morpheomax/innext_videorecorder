@@ -33,6 +33,7 @@ function ClipList({ clips, selectedId, onSelect, describe }: { clips: EditorClip
               clip.id === selectedId ? 'border-emerald-400/40 bg-emerald-400/[0.07]' : 'border-white/[0.06] bg-white/[0.02] hover:bg-white/[0.05]',
             ].join(' ')}
             onClick={() => onSelect(clip)}
+            title="Seleccionar y saltar a este clip"
           >
             <span className="block truncate text-[13px] text-zinc-100">{(clip.text ?? clip.name).split('\n')[0]}</span>
             <span className="mt-0.5 block font-mono text-[11px] text-zinc-500">{describe(clip)}</span>
@@ -68,7 +69,7 @@ export function TextPanel({ draft, onDraftChange, onAdd, clips, selectedId, onSe
       <div className="space-y-2">
         <p className="ui-section-title">Texto libre</p>
         <textarea value={draft} onChange={(event) => onDraftChange(event.target.value)} className="ui-input min-h-[64px] w-full resize-y py-2" placeholder="Escribe un titulo" rows={2} />
-        <button type="button" className="ui-btn ui-btn-primary w-full" onClick={() => onAdd()}>
+        <button type="button" className="ui-btn ui-btn-primary w-full" onClick={() => onAdd()} title="Crea un clip de texto con lo que escribiste, en la posicion del playhead">
           Agregar texto en el playhead
         </button>
       </div>
@@ -111,15 +112,15 @@ export function CaptionsPanel({ draft, onDraftChange, onAdd, captions, selected,
         }}
       />
       <div className="grid grid-cols-2 gap-2">
-        <button type="button" className="ui-btn col-span-2" onClick={() => inputRef.current?.click()}>
+        <button type="button" className="ui-btn col-span-2" onClick={() => inputRef.current?.click()} title="Carga un archivo de subtitulos .srt o .vtt y crea un clip por cada linea">
           <Icon name="upload" />
           Importar SRT o VTT
         </button>
-        <button type="button" className="ui-btn" onClick={() => onExport('srt')} disabled={captions.length === 0}>
+        <button type="button" className="ui-btn" onClick={() => onExport('srt')} disabled={captions.length === 0} title="Descarga los subtitulos como .srt (YouTube, reproductores)">
           <Icon name="download" />
           Exportar SRT
         </button>
-        <button type="button" className="ui-btn" onClick={() => onExport('vtt')} disabled={captions.length === 0}>
+        <button type="button" className="ui-btn" onClick={() => onExport('vtt')} disabled={captions.length === 0} title="Descarga los subtitulos como .vtt (video en la web)">
           <Icon name="download" />
           Exportar VTT
         </button>
@@ -128,13 +129,13 @@ export function CaptionsPanel({ draft, onDraftChange, onAdd, captions, selected,
       <div className="space-y-2">
         <p className="ui-section-title">Nuevo subtitulo</p>
         <textarea value={draft} onChange={(event) => onDraftChange(event.target.value)} className="ui-input min-h-[64px] w-full resize-y py-2" placeholder="Escribe el subtitulo" rows={2} />
-        <button type="button" className="ui-btn ui-btn-primary w-full" onClick={onAdd}>
+        <button type="button" className="ui-btn ui-btn-primary w-full" onClick={onAdd} title="Crea un subtitulo con este texto en el playhead">
           Insertar en el playhead
         </button>
       </div>
 
       {selectedCaption ? (
-        <button type="button" className="ui-btn ui-btn-ghost w-full" onClick={() => onApplyStyleToAll(selectedCaption)}>
+        <button type="button" className="ui-btn ui-btn-ghost w-full" onClick={() => onApplyStyleToAll(selectedCaption)} title="Copia fuente, tamano, colores y posicion del subtitulo seleccionado a todos los demas">
           Usar el estilo de este subtitulo en todos
         </button>
       ) : null}
@@ -174,7 +175,7 @@ export function TransitionsPanel({ selected, onApply, onDissolveTrack }: Transit
     <div className="space-y-4">
       <div className="ui-segmented w-full" role="radiogroup" aria-label="Aplicar a">
         {(['transitionIn', 'transitionOut'] as const).map((value) => (
-          <button key={value} type="button" role="radio" aria-checked={side === value} className="ui-segment flex-1" data-active={side === value} onClick={() => setSide(value)}>
+          <button key={value} type="button" role="radio" aria-checked={side === value} className="ui-segment flex-1" data-active={side === value} onClick={() => setSide(value)} title={value === 'transitionIn' ? 'La transicion se aplica al comienzo del clip' : 'La transicion se aplica al final del clip'}>
             {value === 'transitionIn' ? 'Entrada' : 'Salida'}
           </button>
         ))}
@@ -183,7 +184,7 @@ export function TransitionsPanel({ selected, onApply, onDissolveTrack }: Transit
         <p className="ui-label">Duracion</p>
         <div className="ui-segmented w-full" role="radiogroup" aria-label="Duracion">
           {[0.3, 0.6, 1, 1.5].map((value) => (
-            <button key={value} type="button" role="radio" aria-checked={duration === value} className="ui-segment flex-1" data-active={duration === value} onClick={() => setDuration(value)}>
+            <button key={value} type="button" role="radio" aria-checked={duration === value} className="ui-segment flex-1" data-active={duration === value} onClick={() => setDuration(value)} title={`Duracion de la transicion: ${value} segundos`}>
               {value}s
             </button>
           ))}
@@ -199,20 +200,21 @@ export function TransitionsPanel({ selected, onApply, onDissolveTrack }: Transit
               current?.type === option.value ? 'border-emerald-400/50 bg-emerald-400/10 text-white' : 'border-white/[0.07] bg-white/[0.02] text-zinc-300 hover:bg-white/[0.05]',
             ].join(' ')}
             onClick={() => onApply(side, { type: option.value as TransitionType, duration: Math.min(duration, maxDuration) })}
+            title={`Aplicar "${option.label}" a la ${side === 'transitionIn' ? 'entrada' : 'salida'} del clip seleccionado`}
           >
             {option.label}
           </button>
         ))}
       </div>
       <div className="flex gap-2">
-        <button type="button" className="ui-btn ui-btn-ghost flex-1" onClick={() => onApply(side, undefined)} disabled={!current}>
+        <button type="button" className="ui-btn ui-btn-ghost flex-1" onClick={() => onApply(side, undefined)} disabled={!current} title="Quita la transicion y deja un corte simple">
           Quitar {side === 'transitionIn' ? 'entrada' : 'salida'}
         </button>
       </div>
       <div className="ui-card space-y-2 p-3">
         <p className="text-[13px] font-medium text-zinc-100">Disolvencia en toda la pista</p>
         <p className="ui-hint">Convierte cada corte de esta pista en una superposicion con disolvencia. Usa el material sobrante de los clips; si no alcanza, adelanta los clips siguientes.</p>
-        <button type="button" className="ui-btn w-full" onClick={() => onDissolveTrack(selected, duration)}>
+        <button type="button" className="ui-btn w-full" onClick={() => onDissolveTrack(selected, duration)} title="Superpone cada par de clips de esta pista para crear disolvencias">
           Aplicar en todos los cortes
         </button>
       </div>
@@ -227,7 +229,7 @@ const QUICK_EFFECTS: EffectType[] = ['chromaKey', 'lut', 'curves', 'colorWheels'
 export function EffectsPanel({ selected, onUpdate, onToggleReverse, onAddAdjustmentLayer, onAddEffect }: { selected: EditorClip | null; onUpdate: (patch: Partial<EditorClip>) => void; onToggleReverse: () => void; onAddAdjustmentLayer: () => void; onAddEffect: (type: EffectType) => void }) {
   const adjustmentButton = (
     <div className="space-y-1.5">
-      <button type="button" className="ui-btn w-full" onClick={onAddAdjustmentLayer}>
+      <button type="button" className="ui-btn w-full" onClick={onAddAdjustmentLayer} title="Agrega en el playhead un clip que aplica sus efectos a todo lo que hay debajo">
         Agregar capa de ajuste
       </button>
       <p className="ui-hint">Una capa de ajuste aplica sus efectos a todos los clips que estan debajo mientras dura.</p>
@@ -265,6 +267,7 @@ export function EffectsPanel({ selected, onUpdate, onToggleReverse, onAddAdjustm
               type="button"
               className="flex items-center gap-2 rounded-md border border-white/[0.07] bg-white/[0.02] p-2 text-left text-xs text-zinc-200 transition-colors hover:border-emerald-400/40"
               onClick={() => onUpdate({ adjustments: { ...look.adjustments }, filter: look.filter ?? 'none' })}
+              title={`Aplicar el look "${look.label}": ajusta color, contraste y vineta del clip`}
             >
               <span className="h-7 w-7 shrink-0 rounded" style={{ background: look.swatch }} aria-hidden="true" />
               {look.label}
@@ -276,17 +279,17 @@ export function EffectsPanel({ selected, onUpdate, onToggleReverse, onAddAdjustm
         <p className="ui-section-title">Filtros</p>
         <div className="flex flex-wrap gap-1.5">
           {FILTER_PRESETS.map((filter) => (
-            <button key={filter.value} type="button" className="ui-btn ui-btn-sm" data-active={(selected.filter ?? 'none') === filter.value} onClick={() => onUpdate({ filter: filter.value })}>
+            <button key={filter.value} type="button" className="ui-btn ui-btn-sm" data-active={(selected.filter ?? 'none') === filter.value} onClick={() => onUpdate({ filter: filter.value })} title={filter.value === 'none' ? 'Quitar el filtro' : `Filtro ${filter.label}`}>
               {filter.label}
             </button>
           ))}
         </div>
       </div>
-      <button type="button" className="ui-btn ui-btn-ghost w-full" onClick={() => onUpdate({ adjustments: undefined, filter: 'none' })}>
+      <button type="button" className="ui-btn ui-btn-ghost w-full" onClick={() => onUpdate({ adjustments: undefined, filter: 'none' })} title="Quita looks, filtros y ajustes de color del clip">
         Restablecer color
       </button>
       {isMediaClip(selected) ? (
-        <button type="button" className="ui-btn w-full" data-active={Boolean(selected.reversed)} onClick={onToggleReverse}>
+        <button type="button" className="ui-btn w-full" data-active={Boolean(selected.reversed)} onClick={onToggleReverse} title="Reproduce el clip de atras hacia adelante (sin audio)">
           {selected.reversed ? 'Quitar reversa' : 'Reproducir en reversa'}
         </button>
       ) : null}
