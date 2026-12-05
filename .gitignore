@@ -22,3 +22,6 @@ pnpm-debug.log*
 hosting/
 test-results/
 playwright-report/
+
+# Local AI tool workspace (never commit)
+.opencode/
