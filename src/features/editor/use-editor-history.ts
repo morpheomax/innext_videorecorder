@@ -1,10 +1,18 @@
 import { useRef, type Dispatch, type SetStateAction } from 'react';
-import type { EditorClip } from './types';
+import type { EditorClip, EditorTrackDefinition } from './types';
+
+/** One undo step: the clips and the track layout. */
+export interface HistorySnapshot {
+  clips: EditorClip[];
+  tracks: EditorTrackDefinition[];
+}
 
 interface UseEditorHistoryOptions {
   setClips: Dispatch<SetStateAction<EditorClip[]>>;
+  setTracks: Dispatch<SetStateAction<EditorTrackDefinition[]>>;
   /** Latest committed clips (used to detect empty steps and reachable resources). */
   getCurrentClips: () => EditorClip[];
+  getCurrentTracks: () => EditorTrackDefinition[];
   /** Clips left the timeline: release playback nodes only (the clip may come back via undo/redo). */
   onClipsDetached: (clips: EditorClip[]) => void;
   /** No snapshot can restore this object URL anymore: it is safe to revoke. */
@@ -32,17 +40,23 @@ export function sameClipState(a: EditorClip[], b: EditorClip[]) {
   return a.length === b.length && a.every((clip, index) => sameClip(clip, b[index]));
 }
 
+function sameTracks(a: EditorTrackDefinition[], b: EditorTrackDefinition[]) {
+  return a.length === b.length && a.every((track, index) => track.id === b[index].id && track.label === b[index].label && track.kind === b[index].kind);
+}
+
 export function useEditorHistory({
   setClips,
+  setTracks,
   getCurrentClips,
+  getCurrentTracks,
   onClipsDetached,
   onUrlReleased,
   onSelectionRestore,
   notify,
   limit = 40,
 }: UseEditorHistoryOptions) {
-  const undoHistoryRef = useRef<EditorClip[][]>([]);
-  const redoHistoryRef = useRef<EditorClip[][]>([]);
+  const undoHistoryRef = useRef<HistorySnapshot[]>([]);
+  const redoHistoryRef = useRef<HistorySnapshot[]>([]);
   const historyTransactionRef = useRef(false);
   const skipHistoryRef = useRef(false);
 
@@ -50,20 +64,20 @@ export function useEditorHistory({
     const urls = new Set<string>();
     const add = (clips: EditorClip[]) => clips.forEach((clip) => clip.url && urls.add(clip.url));
     add(liveClips);
-    undoHistoryRef.current.forEach(add);
-    redoHistoryRef.current.forEach(add);
+    undoHistoryRef.current.forEach((snapshot) => add(snapshot.clips));
+    redoHistoryRef.current.forEach((snapshot) => add(snapshot.clips));
     return urls;
   }
 
   /** Revokes URLs of dropped snapshots that nothing else references. */
-  function releaseDropped(dropped: EditorClip[][], liveClips: EditorClip[] = getCurrentClips()) {
+  function releaseDropped(dropped: HistorySnapshot[], liveClips: EditorClip[] = getCurrentClips()) {
     if (dropped.length === 0) {
       return;
     }
 
     const reachable = collectReachableUrls(liveClips);
     for (const snapshot of dropped) {
-      for (const clip of snapshot) {
+      for (const clip of snapshot.clips) {
         if (clip.url && !reachable.has(clip.url)) {
           reachable.add(clip.url);
           onUrlReleased(clip.url);
@@ -74,7 +88,7 @@ export function useEditorHistory({
 
   /** True when any history snapshot can still restore this URL. */
   function isUrlInHistory(url: string) {
-    const has = (clips: EditorClip[]) => clips.some((clip) => clip.url === url);
+    const has = (snapshot: HistorySnapshot) => snapshot.clips.some((clip) => clip.url === url);
     return undoHistoryRef.current.some(has) || redoHistoryRef.current.some(has);
   }
 
@@ -87,7 +101,11 @@ export function useEditorHistory({
     pushHistorySnapshot(source);
   }
 
-  function endHistoryTransaction() {
+  /**
+   * Closes the open transaction. Pass the clips just set when the state has not been
+   * committed yet (the ref only updates on render).
+   */
+  function endHistoryTransaction(latestClips?: EditorClip[]) {
     if (!historyTransactionRef.current) {
       return;
     }
@@ -95,7 +113,7 @@ export function useEditorHistory({
     historyTransactionRef.current = false;
     // A click or slider touch that changed nothing must not leave an empty undo step.
     const last = undoHistoryRef.current[undoHistoryRef.current.length - 1];
-    if (last && sameClipState(last, getCurrentClips())) {
+    if (last && sameClipState(last.clips, latestClips ?? getCurrentClips()) && sameTracks(last.tracks, getCurrentTracks())) {
       undoHistoryRef.current.pop();
     }
   }
@@ -105,21 +123,21 @@ export function useEditorHistory({
       return;
     }
 
-    undoHistoryRef.current.push(cloneClipState(source));
+    undoHistoryRef.current.push({ clips: cloneClipState(source), tracks: [...getCurrentTracks()] });
     const droppedRedo = redoHistoryRef.current;
     redoHistoryRef.current = [];
     const droppedUndo = undoHistoryRef.current.length > limit ? [undoHistoryRef.current.shift()!] : [];
     releaseDropped([...droppedRedo, ...droppedUndo]);
   }
 
-  function restore(target: EditorClip[], pushTo: EditorClip[][]) {
-    setClips((current) => {
-      pushTo.push(cloneClipState(current));
-      const targetIds = new Set(target.map((clip) => clip.id));
-      onClipsDetached(current.filter((clip) => !targetIds.has(clip.id)));
-      return cloneClipState(target);
-    });
-    onSelectionRestore(target);
+  function restore(target: HistorySnapshot, pushTo: HistorySnapshot[]) {
+    const current = getCurrentClips();
+    pushTo.push({ clips: cloneClipState(current), tracks: [...getCurrentTracks()] });
+    const targetIds = new Set(target.clips.map((clip) => clip.id));
+    onClipsDetached(current.filter((clip) => !targetIds.has(clip.id)));
+    setClips(cloneClipState(target.clips));
+    setTracks([...target.tracks]);
+    onSelectionRestore(target.clips);
   }
 
   function undoLastChange() {

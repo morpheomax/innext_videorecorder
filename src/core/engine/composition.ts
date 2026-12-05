@@ -87,13 +87,18 @@ export function isClipActive(clip: EditorClip, time: number) {
   return time >= clip.startTime && time < clipEnd(clip);
 }
 
-function fadeMultiplier(clip: EditorClip, localTime: number) {
+interface FadeSkip {
+  fadeIn?: boolean;
+  fadeOut?: boolean;
+}
+
+function fadeMultiplier(clip: EditorClip, localTime: number, skip: FadeSkip = {}) {
   const duration = clipDuration(clip);
   let value = 1;
-  if (clip.fadeIn && clip.fadeIn > 0) {
+  if (!skip.fadeIn && clip.fadeIn && clip.fadeIn > 0) {
     value = Math.min(value, clamp(localTime / clip.fadeIn, 0, 1));
   }
-  if (clip.fadeOut && clip.fadeOut > 0) {
+  if (!skip.fadeOut && clip.fadeOut && clip.fadeOut > 0) {
     value = Math.min(value, clamp((duration - localTime) / clip.fadeOut, 0, 1));
   }
   return value;
@@ -117,6 +122,88 @@ export function findDissolveSource(clips: EditorClip[], clip: EditorClip) {
         Math.abs(clipEnd(candidate) - clip.startTime) <= CUT_TOLERANCE,
     ) ?? null
   );
+}
+
+const OVERLAP_EPS = 1e-6;
+
+/**
+ * Clip on the same track that overlaps the start of `clip`. The overlap is a transition:
+ * `clip` comes in, the returned clip goes out.
+ */
+export function findOverlapPartner(clips: EditorClip[], clip: EditorClip) {
+  return (
+    clips.find(
+      (candidate) =>
+        candidate.id !== clip.id &&
+        candidate.trackId === clip.trackId &&
+        candidate.startTime < clip.startTime - OVERLAP_EPS &&
+        clipEnd(candidate) > clip.startTime + OVERLAP_EPS,
+    ) ?? null
+  );
+}
+
+/** Clip whose start overlaps the end of `clip` (the clip `clip` transitions into). */
+function findOverlapIncoming(clips: EditorClip[], clip: EditorClip) {
+  return (
+    clips.find(
+      (candidate) =>
+        candidate.id !== clip.id &&
+        candidate.trackId === clip.trackId &&
+        candidate.startTime > clip.startTime + OVERLAP_EPS &&
+        candidate.startTime < clipEnd(clip) - OVERLAP_EPS,
+    ) ?? null
+  );
+}
+
+/** Progress 0..1 of the overlap transition into `incoming` at timeline `time`. */
+function overlapProgress(outgoing: EditorClip, incoming: EditorClip, time: number) {
+  const length = Math.min(clipEnd(outgoing), clipEnd(incoming)) - incoming.startTime;
+  return length > 0 ? clamp((time - incoming.startTime) / length, 0, 1) : 1;
+}
+
+/** How the outgoing clip of an overlap transition looks at progress `p`. */
+function applyOutgoing(layer: RenderLayer, type: TransitionType, progress: number) {
+  const p = ease('ease-in-out', progress);
+  switch (type) {
+    case 'fade':
+      // Dip to black: out during the first half.
+      layer.alpha *= clamp(1 - progress * 2, 0, 1);
+      break;
+    case 'slide-left':
+      layer.x -= p;
+      break;
+    case 'slide-right':
+      layer.x += p;
+      break;
+    case 'slide-up':
+      layer.y -= p;
+      break;
+    case 'slide-down':
+      layer.y += p;
+      break;
+    case 'zoom-out':
+      layer.scale *= 1 - 0.4 * p;
+      break;
+    case 'zoom-in':
+      layer.scale *= 1 + 0.4 * p;
+      break;
+    case 'blur':
+      layer.blur += p * 30;
+      break;
+    default:
+      // dissolve and wipes: the outgoing clip stays put under the incoming one.
+      break;
+  }
+}
+
+/** How the incoming clip of an overlap transition looks at progress `p`. */
+function applyIncoming(layer: RenderLayer, type: TransitionType, progress: number) {
+  if (type === 'fade') {
+    // Dip to black: in during the second half.
+    layer.alpha *= clamp(progress * 2 - 1, 0, 1);
+    return;
+  }
+  applyTransition(layer, type, progress, true);
 }
 
 function applyTransition(layer: RenderLayer, type: TransitionType, progress: number, entering: boolean) {
@@ -160,12 +247,14 @@ function applyTransition(layer: RenderLayer, type: TransitionType, progress: num
   }
 }
 
-function baseLayer(clip: EditorClip, localTime: number, tail = false): RenderLayer {
+function baseLayer(clip: EditorClip, localTime: number, tail = false, skip: FadeSkip = {}): RenderLayer {
+  const clamped = Math.min(localTime, clipDuration(clip));
   return {
     clip,
     localTime,
     mediaTime: mediaTimeAt(clip, localTime),
-    alpha: valueAt(clip, 'opacity', Math.min(localTime, clipDuration(clip))) * fadeMultiplier(clip, Math.min(localTime, clipDuration(clip))),
+    // Dissolve tails keep full opacity (their own fade-out would turn the dissolve into a dip).
+    alpha: valueAt(clip, 'opacity', clamped) * (tail ? 1 : fadeMultiplier(clip, clamped, skip)),
     x: valueAt(clip, 'x', localTime),
     y: valueAt(clip, 'y', localTime),
     scale: valueAt(clip, 'scale', localTime),
@@ -189,51 +278,85 @@ export function resolveVisualLayers(clips: EditorClip[], time: number, trackOrde
     }
 
     const localTime = time - clip.startTime;
-    const layer = baseLayer(clip, localTime);
     const order = trackOrder(clip.trackId);
+    // Overlap transitions replace the clip's own fades and transitions on that side.
+    const outgoing = findOverlapPartner(clips, clip);
+    const incoming = findOverlapIncoming(clips, clip);
+    const inOverlap = outgoing !== null && time < clipEnd(outgoing);
+    const outOverlap = incoming !== null && time >= incoming.startTime;
+    const layer = baseLayer(clip, localTime, false, { fadeIn: outgoing !== null, fadeOut: incoming !== null });
 
-    const inLength = transitionLength(clip.transitionIn, clip);
-    if (clip.transitionIn && inLength > 0 && localTime < inLength) {
-      applyTransition(layer, clip.transitionIn.type, localTime / inLength, true);
+    if (inOverlap && outgoing) {
+      applyIncoming(layer, clip.transitionIn?.type ?? 'dissolve', overlapProgress(outgoing, clip, time));
+    } else if (!outgoing) {
+      const inLength = transitionLength(clip.transitionIn, clip);
+      if (clip.transitionIn && inLength > 0 && localTime < inLength) {
+        applyTransition(layer, clip.transitionIn.type, localTime / inLength, true);
 
-      if (clip.transitionIn.type === 'dissolve') {
-        const previous = findDissolveSource(clips, clip);
-        if (previous) {
-          const tail = baseLayer(previous, time - previous.startTime, true);
-          layers.push({ ...tail, order });
+        // Legacy dissolve between butted clips: the previous clip is held under this one.
+        if (clip.transitionIn.type === 'dissolve') {
+          const previous = findDissolveSource(clips, clip);
+          if (previous) {
+            const tail = baseLayer(previous, time - previous.startTime, true);
+            layers.push({ ...tail, order });
+          }
         }
       }
     }
 
-    const outLength = transitionLength(clip.transitionOut, clip);
-    const remaining = clipDuration(clip) - localTime;
-    if (clip.transitionOut && outLength > 0 && remaining < outLength) {
-      applyTransition(layer, clip.transitionOut.type, remaining / outLength, false);
+    if (outOverlap && incoming) {
+      applyOutgoing(layer, incoming.transitionIn?.type ?? 'dissolve', overlapProgress(clip, incoming, time));
+    } else if (!incoming) {
+      const outLength = transitionLength(clip.transitionOut, clip);
+      const remaining = clipDuration(clip) - localTime;
+      if (clip.transitionOut && outLength > 0 && remaining < outLength) {
+        applyTransition(layer, clip.transitionOut.type, remaining / outLength, false);
+      }
     }
 
     layers.push({ ...layer, order });
   }
 
-  // Higher rows (lower index) on top; keep dissolve tails under their incoming clip.
-  return layers.sort((a, b) => b.order - a.order || Number(b.tail) - Number(a.tail)).map(({ order: _order, ...layer }) => layer);
+  // Higher rows (lower index) on top; within a track, dissolve tails first and later clips on top.
+  return layers
+    .sort((a, b) => b.order - a.order || Number(b.tail) - Number(a.tail) || a.clip.startTime - b.clip.startTime)
+    .map(({ order: _order, ...layer }) => layer);
 }
 
-/** Audio gain multiplier of a clip at timeline time (volume keyframes, fades, audio-carrying transitions). */
-export function clipAudioGain(clip: EditorClip, time: number) {
+/**
+ * Audio gain multiplier of a clip at timeline time (volume keyframes, fades, transitions).
+ * Pass the timeline clips to get equal-power crossfades on overlap transitions.
+ */
+export function clipAudioGain(clip: EditorClip, time: number, clips?: EditorClip[]) {
   if (!isClipActive(clip, time) || clip.muted || clip.reversed) {
     return 0;
   }
   const localTime = time - clip.startTime;
-  let gain = valueAt(clip, 'volume', localTime) * fadeMultiplier(clip, localTime);
+  const outgoing = clips ? findOverlapPartner(clips, clip) : null;
+  const incoming = clips ? findOverlapIncoming(clips, clip) : null;
+  let gain = valueAt(clip, 'volume', localTime) * fadeMultiplier(clip, localTime, { fadeIn: outgoing !== null, fadeOut: incoming !== null });
 
-  const inLength = transitionLength(clip.transitionIn, clip);
-  if (clip.transitionIn && inLength > 0 && localTime < inLength) {
-    gain *= ease('ease-in-out', localTime / inLength);
+  if (outgoing) {
+    if (time < clipEnd(outgoing)) {
+      gain *= Math.sin((overlapProgress(outgoing, clip, time) * Math.PI) / 2);
+    }
+  } else {
+    const inLength = transitionLength(clip.transitionIn, clip);
+    if (clip.transitionIn && inLength > 0 && localTime < inLength) {
+      gain *= ease('ease-in-out', localTime / inLength);
+    }
   }
-  const outLength = transitionLength(clip.transitionOut, clip);
-  const remaining = clipDuration(clip) - localTime;
-  if (clip.transitionOut && outLength > 0 && remaining < outLength) {
-    gain *= ease('ease-in-out', remaining / outLength);
+
+  if (incoming) {
+    if (time >= incoming.startTime) {
+      gain *= Math.cos((overlapProgress(clip, incoming, time) * Math.PI) / 2);
+    }
+  } else {
+    const outLength = transitionLength(clip.transitionOut, clip);
+    const remaining = clipDuration(clip) - localTime;
+    if (clip.transitionOut && outLength > 0 && remaining < outLength) {
+      gain *= ease('ease-in-out', remaining / outLength);
+    }
   }
   return Math.max(0, gain);
 }

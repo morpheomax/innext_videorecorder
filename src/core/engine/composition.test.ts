@@ -61,4 +61,36 @@ describe('composition', () => {
     expect(clipFilterCss(clip({ adjustments: { brightness: 0.2, blur: 4 } }), 0.5)).toBe('brightness(1.200) blur(2.00px)');
     expect(clipFilterCss(clip({}), 1)).toBe('none');
   });
+
+  it('turns an overlap on the same track into a transition', () => {
+    const clips = [clip({ id: 'a', trimEnd: 4, fadeOut: 1 }), clip({ id: 'b', startTime: 3, trimStart: 0, trimEnd: 4 })];
+    const layers = resolveVisualLayers(clips, 3.5, order);
+    expect(layers.map((layer) => layer.clip.id)).toEqual(['a', 'b']);
+    // The outgoing clip stays opaque (its fade-out is replaced by the transition).
+    expect(layers[0].alpha).toBe(1);
+    expect(layers[1].alpha).toBeCloseTo(0.5);
+    // Both clips keep playing: no frozen frame.
+    expect(layers[0].mediaTime).toBeCloseTo(3.5);
+    expect(layers[1].mediaTime).toBeCloseTo(0.5);
+  });
+
+  it('dips to black on fade overlaps and pushes on slides', () => {
+    const fade = [clip({ id: 'a', trimEnd: 4 }), clip({ id: 'b', startTime: 3, trimEnd: 4, transitionIn: { type: 'fade', duration: 1 } })];
+    const early = resolveVisualLayers(fade, 3.25, order);
+    expect(early[0].alpha).toBeCloseTo(0.5);
+    expect(early[1].alpha).toBe(0);
+    const slide = [clip({ id: 'a', trimEnd: 4 }), clip({ id: 'b', startTime: 3, trimEnd: 4, transitionIn: { type: 'slide-left', duration: 1 } })];
+    const mid = resolveVisualLayers(slide, 3.5, order);
+    expect(mid[0].x).toBeLessThan(0.5);
+    expect(mid[1].x).toBeGreaterThan(0.5);
+  });
+
+  it('crossfades audio with equal power on overlaps', () => {
+    const clips = [clip({ id: 'a', trimEnd: 4 }), clip({ id: 'b', startTime: 3, trimEnd: 4 })];
+    const out = clipAudioGain(clips[0], 3.5, clips);
+    const inn = clipAudioGain(clips[1], 3.5, clips);
+    expect(out).toBeCloseTo(Math.SQRT1_2);
+    expect(inn).toBeCloseTo(Math.SQRT1_2);
+    expect(out ** 2 + inn ** 2).toBeCloseTo(1);
+  });
 });

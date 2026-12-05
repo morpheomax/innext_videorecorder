@@ -1,8 +1,9 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { FILTER_PRESETS, TRANSITION_TYPES } from '../../core/engine/composition';
 import { clearKeyframes, hasKeyframes, keyframeAt, keyframeTimes, removeKeyframe, setKeyframe, setKeyframeEasing, valueAt } from '../../features/editor/model/keyframes';
-import { MIN_CLIP_DURATION } from '../../features/editor/timeline-ops';
-import { clamp, clipDuration, clipSpeed, isMediaClip, isVisualClip, MAX_SPEED, MIN_SPEED } from '../../features/editor/timeline-utils';
+import { MIN_CLIP_LENGTH as MIN_CLIP_DURATION } from '../../features/editor/model/edit-ops';
+import { formatTimecode, parseTimecode } from '../../features/editor/model/time';
+import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isVisualClip, MAX_SPEED, MIN_SPEED } from '../../features/editor/timeline-utils';
 import type { ClipAdjustments, ClipTransition, EditorClip, EditorTrackDefinition, KeyframeEasing, KeyframeProperty, TextStyle, TransitionType } from '../../features/editor/types';
 import { Icon } from '../ui/Icon';
 import { ToolbarIcon } from './EditorIcons';
@@ -20,8 +21,60 @@ export interface ClipInspectorProps {
   onCopy: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
-  onNudge: (amount: number) => void;
+  /** Moves the clip by whole frames. */
+  onNudge: (frames: number) => void;
+  /** Sets a clip edge to a timeline time (respects media and neighbors). */
+  onTrimEdge: (edge: 'start' | 'end', time: number) => void;
   onToggleReverse: () => void;
+  /** Applies an entry/exit transition (next to a cut it becomes an overlap with the neighbor). */
+  onTransition: (side: 'transitionIn' | 'transitionOut', value: ClipTransition | undefined) => void;
+  /** Project frame rate. */
+  fps: number;
+  /** Transition with the previous clip (overlap), if any. */
+  overlapIn?: { type: TransitionType; duration: number } | null;
+  overlapOut?: { type: TransitionType; duration: number } | null;
+}
+
+/** Text field that shows a timecode and accepts timecode, seconds or frames. */
+function TimecodeField({ label, value, fps, onCommit, disabled }: { label: string; value: number; fps: number; onCommit: (seconds: number) => void; disabled?: boolean }) {
+  const [draft, setDraft] = useState(formatTimecode(value, fps));
+  useEffect(() => setDraft(formatTimecode(value, fps)), [value, fps]);
+
+  const commit = () => {
+    const parsed = parseTimecode(draft, fps);
+    if (parsed === null) {
+      setDraft(formatTimecode(value, fps));
+      return;
+    }
+    if (Math.abs(parsed - value) > 1e-6) {
+      onCommit(parsed);
+    }
+  };
+
+  return (
+    <label className="block min-w-0">
+      <span className="ui-label mb-1 block">{label}</span>
+      <input
+        type="text"
+        value={draft}
+        disabled={disabled}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            commit();
+            (event.target as HTMLInputElement).blur();
+          }
+          if (event.key === 'Escape') {
+            setDraft(formatTimecode(value, fps));
+            (event.target as HTMLInputElement).blur();
+          }
+        }}
+        className="ui-input h-7 w-full px-2 font-mono text-[11px] tabular-nums"
+        title="hh:mm:ss:ff, segundos (12.5) o fotogramas (45f)"
+      />
+    </label>
+  );
 }
 
 const FONT_OPTIONS = [
@@ -157,7 +210,7 @@ function TransitionEditor({ label, value, maxDuration, onChange }: { label: stri
   );
 }
 
-export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit, onEndEdit, onSeek, onSplit, onCopy, onDuplicate, onDelete, onNudge, onToggleReverse }: ClipInspectorProps) {
+export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit, onEndEdit, onSeek, onSplit, onCopy, onDuplicate, onDelete, onNudge, onToggleReverse, onTrimEdge, onTransition, fps, overlapIn, overlapOut }: ClipInspectorProps) {
   const duration = clipDuration(clip);
   const localTime = clamp(currentTime - clip.startTime, 0, duration);
   const playheadInside = currentTime >= clip.startTime && currentTime <= clip.startTime + duration;
@@ -214,8 +267,13 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
           {clip.name}
         </strong>
         <p className="mt-0.5 text-xs text-zinc-500">
-          {tracks.find((track) => track.id === clip.trackId)?.label ?? clip.trackId} · {duration.toFixed(2)} s{speed !== 1 ? ` · ${speed}x` : ''}
+          {tracks.find((track) => track.id === clip.trackId)?.label ?? clip.trackId} · {formatTimecode(duration, fps)}{speed !== 1 ? ` · ${speed}x` : ''}
         </p>
+        <div className="mt-3 grid grid-cols-3 gap-1.5">
+          <TimecodeField label="Inicio" value={clip.startTime} fps={fps} onCommit={(value) => onUpdate({ startTime: value })} />
+          <TimecodeField label="Duracion" value={duration} fps={fps} onCommit={(value) => onTrimEdge('end', clip.startTime + value)} />
+          <TimecodeField label="Fin" value={clipEnd(clip)} fps={fps} onCommit={(value) => onTrimEdge('end', value)} />
+        </div>
         <div className="mt-3 flex flex-wrap gap-1">
           <button type="button" title="Cortar en el playhead (S)" aria-label="Cortar en el playhead" className="ui-btn ui-btn-sm ui-icon-btn" onClick={onSplit}>
             <ToolbarIcon name="cut" />
@@ -226,11 +284,17 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
           <button type="button" title="Duplicar" aria-label="Duplicar clip" className="ui-btn ui-btn-sm ui-icon-btn" onClick={onDuplicate}>
             <ToolbarIcon name="duplicate" />
           </button>
-          <button type="button" title="Mover -0.25 s" aria-label="Mover a la izquierda" className="ui-btn ui-btn-sm ui-icon-btn" onClick={() => onNudge(-0.25)}>
+          <button type="button" title="Mover 1 segundo antes" aria-label="Mover 1 segundo antes" className="ui-btn ui-btn-sm px-1.5 font-mono text-[10px]" onClick={() => onNudge(-fps)}>
+            -1s
+          </button>
+          <button type="button" title="Mover 1 fotograma antes (Alt + ←)" aria-label="Mover 1 fotograma antes" className="ui-btn ui-btn-sm ui-icon-btn" onClick={() => onNudge(-1)}>
             <ToolbarIcon name="rewind-small" />
           </button>
-          <button type="button" title="Mover +0.25 s" aria-label="Mover a la derecha" className="ui-btn ui-btn-sm ui-icon-btn" onClick={() => onNudge(0.25)}>
+          <button type="button" title="Mover 1 fotograma despues (Alt + →)" aria-label="Mover 1 fotograma despues" className="ui-btn ui-btn-sm ui-icon-btn" onClick={() => onNudge(1)}>
             <ToolbarIcon name="forward-small" />
+          </button>
+          <button type="button" title="Mover 1 segundo despues" aria-label="Mover 1 segundo despues" className="ui-btn ui-btn-sm px-1.5 font-mono text-[10px]" onClick={() => onNudge(fps)}>
+            +1s
           </button>
           <button type="button" title="Eliminar (Supr)" aria-label="Eliminar clip" className="ui-btn ui-btn-sm ui-icon-btn ml-auto text-rose-300" onClick={onDelete}>
             <Icon name="trash" />
@@ -473,9 +537,9 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
 
       {visual ? (
         <Section title="Transiciones" defaultOpen={false}>
-          <TransitionEditor label="Entrada" value={clip.transitionIn} maxDuration={Math.max(0.1, duration / 2)} onChange={(value) => onUpdate({ transitionIn: value })} />
-          <TransitionEditor label="Salida" value={clip.transitionOut} maxDuration={Math.max(0.1, duration / 2)} onChange={(value) => onUpdate({ transitionOut: value })} />
-          <p className="ui-hint">La disolvencia cruzada mezcla este clip con el anterior de la misma pista cuando estan pegados.</p>
+          <TransitionEditor label={overlapIn ? 'Con el clip anterior' : 'Entrada'} value={overlapIn ?? clip.transitionIn} maxDuration={Math.max(0.1, duration / 2)} onChange={(value) => onTransition('transitionIn', value)} />
+          <TransitionEditor label={overlapOut ? 'Con el clip siguiente' : 'Salida'} value={overlapOut ?? clip.transitionOut} maxDuration={Math.max(0.1, duration / 2)} onChange={(value) => onTransition('transitionOut', value)} />
+          <p className="ui-hint">Superpon dos clips en la misma pista para mezclarlos: la zona superpuesta es la transicion. Junto a un corte, elegir una transicion crea esa superposicion.</p>
           {slider({ label: 'Fundido de entrada', value: clip.fadeIn ?? 0, min: 0, max: Math.max(0, duration - MIN_CLIP_DURATION), step: 0.01, format: (value) => `${value.toFixed(2)} s`, onChange: (value) => live({ fadeIn: value }) })}
           {slider({ label: 'Fundido de salida', value: clip.fadeOut ?? 0, min: 0, max: Math.max(0, duration - MIN_CLIP_DURATION), step: 0.01, format: (value) => `${value.toFixed(2)} s`, onChange: (value) => live({ fadeOut: value }) })}
         </Section>

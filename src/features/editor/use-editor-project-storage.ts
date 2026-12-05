@@ -17,6 +17,7 @@ interface UseEditorProjectStorageOptions {
   setCurrentProjectId: Dispatch<SetStateAction<string | null>>;
   setClips: Dispatch<SetStateAction<EditorClip[]>>;
   setProjectFormat: Dispatch<SetStateAction<StudioFormat>>;
+  setProjectFps: (fps: number | undefined) => void;
   setTracks: Dispatch<SetStateAction<EditorTrackDefinition[]>>;
   setTrackVolumes: Dispatch<SetStateAction<Record<string, number>>>;
   setTrackPans: Dispatch<SetStateAction<Record<string, number>>>;
@@ -50,6 +51,7 @@ export function useEditorProjectStorage({
   setCurrentProjectId,
   setClips,
   setProjectFormat,
+  setProjectFps,
   setTracks,
   setTrackVolumes,
   setTrackPans,
@@ -131,6 +133,7 @@ export function useEditorProjectStorage({
       const missingMedia = nextClips.filter((clip) => clip.kind !== 'text' && !clip.blob).length;
 
       setProjectFormat(snapshot.project.format ?? '16:9');
+      setProjectFps(snapshot.project.fps);
       // A draft restores into the project it belongs to (or an unsaved session).
       setCurrentProjectId(isDraftProject(snapshot.project) ? (snapshot.project.draftOf ?? null) : snapshot.project.id);
       setProjectName(snapshot.project.name);

@@ -28,6 +28,8 @@ export interface ProjectRecord {
   updatedAt: string;
   duration: number;
   format?: StudioFormat;
+  /** Project frame rate (24, 25, 30, 60). */
+  fps?: number;
   tracks?: EditorTrackDefinition[];
   trackVolumes?: Record<string, number>;
   trackPans?: Record<string, number>;

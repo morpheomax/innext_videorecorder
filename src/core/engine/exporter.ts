@@ -238,9 +238,9 @@ async function mixAudioSegment(job: ExportJob, pool: InputPool, sinks: Map<Blob,
 
     // Gain envelope (fades, transitions, volume keyframes) sampled every 20 ms.
     const step = 0.02;
-    gain.gain.setValueAtTime(clipAudioGain(clip, from) * mix.gain, from - start);
+    gain.gain.setValueAtTime(clipAudioGain(clip, from, job.clips) * mix.gain, from - start);
     for (let time = from + step; time < to; time += step) {
-      gain.gain.linearRampToValueAtTime(clipAudioGain(clip, time) * mix.gain, time - start);
+      gain.gain.linearRampToValueAtTime(clipAudioGain(clip, time, job.clips) * mix.gain, time - start);
     }
     gain.gain.setValueAtTime(0, to - start);
 

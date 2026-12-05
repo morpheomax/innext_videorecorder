@@ -4,8 +4,6 @@ import {
   DragOverlay,
   PointerSensor,
   pointerWithin,
-  useDraggable,
-  useDroppable,
   useSensor,
   useSensors,
   type CollisionDetection,
@@ -13,11 +11,12 @@ import {
   type DragMoveEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
-import { CSS } from '@dnd-kit/utilities';
-import { SidebarSectionIcon, ToolbarIcon, getTimelineClipDecoration, type SidebarSection } from './EditorIcons';
+import { SidebarSectionIcon, ToolbarIcon, type SidebarSection } from './EditorIcons';
 import { EditorTopBar } from './EditorTopBar';
 import { ExportDialog, type ExportSettings } from './ExportDialog';
 import { ClipInspector } from './ClipInspector';
+import { TimelineTrackRow } from './timeline/TimelineTrackRow';
+import { TIMELINE_LABEL_WIDTH, type DropIndicator } from './timeline/timeline-types';
 import { CaptionsPanel, EffectsPanel, TextPanel, TransitionsPanel } from './SidebarPanels';
 import { parseSubtitles, toSrt, toVtt } from '../../features/editor/model/subtitles';
 import { CAPTION_STYLE } from '../../features/editor/model/presets';
@@ -32,26 +31,34 @@ import { describeStorageError, mediaStore } from '../../core/storage/media-store
 import { draftIdFor, isDraftProject } from '../../features/editor/project-drafts';
 import { Icon } from '../ui/Icon';
 import { EDITOR_TRACKS } from '../../features/editor/tracks';
-import type { EditorAsset, EditorClip, EditorTrackDefinition, EditorTrackId, KeyframeProperty } from '../../features/editor/types';
+import type { ClipTransition, EditorAsset, EditorClip, EditorTrackDefinition, EditorTrackId, KeyframeProperty, TransitionType } from '../../features/editor/types';
 import { useEditorSelection } from '../../features/editor/use-editor-selection';
 import { useEditorProjects } from '../../features/editor/use-editor-projects';
 import { useEditorHistory } from '../../features/editor/use-editor-history';
 import { useEditorPlayback } from '../../features/editor/use-editor-playback';
+import { insertClipsWithoutOverlap, splitClipAt } from '../../features/editor/timeline-ops';
 import {
-  constrainMoveWithinTrack,
-  constrainTrimEndWithinTrack,
-  constrainTrimStartWithinTrack,
-  getNeighborClips,
-  insertClipWithRipple,
-  insertClipsWithoutOverlap,
-  MIN_CLIP_DURATION,
-  moveClipWithRipple as moveClipWithRippleOp,
-  snapClipStart,
-  splitClipAt,
-} from '../../features/editor/timeline-ops';
+  createTransitionAtCut,
+  insertClipPushing,
+  MIN_CLIP_LENGTH,
+  isValidTrackLayout,
+  listCuts,
+  moveClipsBy,
+  overlapAfter,
+  overlapBefore,
+  placeClip,
+  placeClipFree,
+  removeTransition,
+  rippleDelete,
+  trimClipEdge,
+  type PlaceMode,
+  type PlaceResult,
+} from '../../features/editor/model/edit-ops';
+import { collectSnapTargets, snapRange } from '../../features/editor/model/snap';
+import { DEFAULT_FPS, formatTimecode, frameOf, normalizeFps, parseTimecode, PROJECT_FPS_OPTIONS, snapToFrame, type ProjectFps } from '../../features/editor/model/time';
 import { useEditorProjectStorage } from '../../features/editor/use-editor-project-storage';
 import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isVisualClip, sortClips } from '../../features/editor/timeline-utils';
-import { hasKeyframes, keyframeTimes, setKeyframe, shiftKeyframes } from '../../features/editor/model/keyframes';
+import { hasKeyframes, setKeyframe } from '../../features/editor/model/keyframes';
 import {
   clipAudioGain,
   drawFrame,
@@ -70,25 +77,13 @@ interface StudioEditorProps {
   onBackToStudio: () => void;
 }
 
-type DragMode =
-  | { type: 'trim-start'; clipId: string; startX: number; startTrim: number; startTime: number }
-  | { type: 'trim-end'; clipId: string; startX: number; startTrim: number };
+/** Edge trim in progress; `baseClips` is the timeline when the drag started. */
+type DragMode = { type: 'trim-start' | 'trim-end'; clipId: string; startX: number; baseClips: EditorClip[] };
 
 type ActiveTimelineDrag =
   | { type: 'clip'; clipId: string }
   | { type: 'track'; trackId: EditorTrackId }
   | null;
-
-type DropIndicator = {
-  trackId: EditorTrackId;
-  startTime: number;
-  endTime: number;
-  duration: number;
-  deltaSeconds: number;
-  snapped: boolean;
-  valid: boolean;
-  reason?: string;
-};
 
 type ClipDragMetrics = {
   clipId: string;
@@ -122,8 +117,19 @@ function poolKeyFor(clip: EditorClip) {
 }
 
 const DEFAULT_ZOOM = 84;
-const SNAP_PIXELS = 14;
-const TIMELINE_LABEL_WIDTH = 168;
+const MIN_ZOOM = 20;
+/** At 600 px/s one frame at 30 fps is 20 px wide. */
+const MAX_ZOOM = 600;
+const SNAP_PIXELS = 10;
+
+/** Slider position (0..100) <-> zoom in px/s, logarithmic so both ends are usable. */
+function zoomFromSlider(value: number) {
+  return Math.round(MIN_ZOOM * (MAX_ZOOM / MIN_ZOOM) ** (value / 100));
+}
+
+function sliderFromZoom(zoom: number) {
+  return (Math.log(zoom / MIN_ZOOM) / Math.log(MAX_ZOOM / MIN_ZOOM)) * 100;
+}
 
 function getFormatDimensions(format: StudioFormat) {
   if (format === '9:16') {
@@ -160,20 +166,6 @@ function formatSeconds(seconds: number) {
   return `${hrs}:${mins}:${secs}`;
 }
 
-function formatPreciseTime(seconds: number) {
-  const total = Math.max(0, seconds);
-  const mins = Math.floor(total / 60)
-    .toString()
-    .padStart(2, '0');
-  const secs = Math.floor(total % 60)
-    .toString()
-    .padStart(2, '0');
-  const millis = Math.round((total % 1) * 1000)
-    .toString()
-    .padStart(3, '0');
-  return `${mins}:${secs}.${millis}`;
-}
-
 function formatTimelineTime(seconds: number, totalDuration: number) {
   const total = Math.max(0, seconds);
 
@@ -196,515 +188,8 @@ function formatTimelineTime(seconds: number, totalDuration: number) {
   return `${Math.floor(total)}s`;
 }
 
-function parsePreciseTimeInput(value: string) {
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-
-  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
-    return Number(trimmed);
-  }
-
-  const parts = trimmed.split(':');
-  if (parts.length === 2) {
-    const minutes = Number(parts[0]);
-    const seconds = Number(parts[1]);
-    if (Number.isFinite(minutes) && Number.isFinite(seconds)) {
-      return minutes * 60 + seconds;
-    }
-  }
-
-  if (parts.length === 3) {
-    const hours = Number(parts[0]);
-    const minutes = Number(parts[1]);
-    const seconds = Number(parts[2]);
-    if (Number.isFinite(hours) && Number.isFinite(minutes) && Number.isFinite(seconds)) {
-      return hours * 3600 + minutes * 60 + seconds;
-    }
-  }
-
-  return null;
-}
-
 function createClipId() {
   return `clip-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-}
-
-function TimelineTrackDragHandle({ trackId, label }: { trackId: EditorTrackId; label: string }) {
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
-    id: `track:${trackId}`,
-    data: { type: 'track', trackId },
-  });
-
-  return (
-    <button
-      ref={setNodeRef}
-      type="button"
-      title={`Mover canal ${label}`}
-      aria-label={`Mover canal ${label}`}
-      {...attributes}
-      {...listeners}
-      className="flex h-5 w-4 shrink-0 cursor-grab items-center justify-center rounded text-zinc-600 transition-colors hover:text-zinc-300 active:cursor-grabbing"
-      style={{ transform: CSS.Translate.toString(transform), opacity: isDragging ? 0.55 : 1, touchAction: 'none' }}
-    >
-      <svg viewBox="0 0 8 14" className="h-3.5 w-2" fill="currentColor" aria-hidden="true"><circle cx="2" cy="2" r="1.1" /><circle cx="6" cy="2" r="1.1" /><circle cx="2" cy="7" r="1.1" /><circle cx="6" cy="7" r="1.1" /><circle cx="2" cy="12" r="1.1" /><circle cx="6" cy="12" r="1.1" /></svg>
-    </button>
-  );
-}
-
-interface TimelineClipItemProps {
-  clip: EditorClip;
-  isSelected: boolean;
-  isTrackLocked: boolean;
-  isTrackCollapsed: boolean;
-  width: number;
-  left: number;
-  decoration: Array<number>;
-  waveform?: number[];
-  activeClipDragId: string | null;
-  onSelect: (clipId: string, additive: boolean, range: boolean) => void;
-  onBeginTrimStart: (event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip) => void;
-  onBeginTrimEnd: (event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip) => void;
-}
-
-function TimelineClipItem({
-  clip,
-  isSelected,
-  isTrackLocked,
-  isTrackCollapsed,
-  width,
-  left,
-  decoration,
-  waveform,
-  activeClipDragId,
-  onSelect,
-  onBeginTrimStart,
-  onBeginTrimEnd,
-}: TimelineClipItemProps) {
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
-    id: `clip:${clip.id}`,
-    data: { type: 'clip', clipId: clip.id },
-    disabled: isTrackLocked,
-  });
-
-  return (
-    <div
-      ref={setNodeRef}
-      {...attributes}
-      {...listeners}
-      className={[
-        'absolute inset-y-1 z-10 select-none overflow-hidden rounded-md border px-2 transition-colors',
-        isTrackLocked ? 'cursor-not-allowed' : 'cursor-grab active:cursor-grabbing',
-        isTrackCollapsed ? 'py-0.5' : 'py-1',
-        isSelected
-          ? 'z-20 border-white/80 ring-1 ring-white/40'
-          : 'border-black/30 hover:border-white/30',
-        clip.kind === 'audio'
-          ? 'bg-teal-700/70 text-teal-50'
-          : clip.kind === 'text'
-            ? 'bg-fuchsia-800/70 text-fuchsia-50'
-            : clip.kind === 'image'
-              ? 'bg-amber-800/60 text-amber-50'
-              : 'bg-sky-800/70 text-sky-50',
-      ].join(' ')}
-      style={{
-        left,
-        width,
-        transform: CSS.Translate.toString(transform),
-        opacity: isDragging ? 0.28 : activeClipDragId === clip.id ? 0.5 : 1,
-        touchAction: 'none',
-      }}
-      onClick={(event) => onSelect(clip.id, event.metaKey || event.ctrlKey, event.shiftKey)}
-    >
-      <button
-        type="button"
-        aria-label="Recortar inicio"
-        className="absolute left-0 top-0 z-20 h-full w-2 cursor-ew-resize bg-white/0 transition-colors hover:bg-white/40"
-        onPointerDown={(event) => onBeginTrimStart(event, clip)}
-      />
-      <button
-        type="button"
-        aria-label="Recortar final"
-        className="absolute right-0 top-0 z-20 h-full w-2 cursor-ew-resize bg-white/0 transition-colors hover:bg-white/40"
-        onPointerDown={(event) => onBeginTrimEnd(event, clip)}
-      />
-      {!isTrackCollapsed ? <div className="pointer-events-none absolute inset-x-2 bottom-1 top-5 overflow-hidden">
-        {clip.kind === 'audio' || clip.kind === 'video' ? (
-          <div className="flex h-full items-end gap-px opacity-60">
-            {(waveform ?? decoration).map((value, index) => (
-              <span
-                key={index}
-                className="w-[3px] shrink-0 rounded-sm bg-white/70"
-                style={{ height: typeof value === 'number' && value <= 1 ? `${Math.max(8, value * 100)}%` : value }}
-              />
-            ))}
-          </div>
-        ) : clip.kind === 'text' ? (
-          <div className="space-y-2 pt-6 opacity-60">
-            {decoration.map((opacity, index) => (
-              <span key={index} className="block h-1.5 rounded-full bg-white" style={{ width: `${72 - index * 6}%`, opacity }} />
-            ))}
-          </div>
-        ) : (
-          <div className="grid h-full grid-cols-7 gap-1 opacity-45">
-            {decoration.map((opacity, index) => (
-              <span key={index} className="rounded-lg bg-white/80" style={{ opacity }} />
-            ))}
-          </div>
-        )}
-      </div> : null}
-      {clip.transitionIn ? (
-        <span
-          className="pointer-events-none absolute inset-y-0 left-0 z-0 bg-gradient-to-r from-white/35 to-transparent"
-          style={{ width: Math.min(width / 2, (Math.min(clip.transitionIn.duration, clipDuration(clip) / 2) / Math.max(clipDuration(clip), 0.001)) * width) }}
-          aria-hidden="true"
-        />
-      ) : null}
-      {clip.transitionOut ? (
-        <span
-          className="pointer-events-none absolute inset-y-0 right-0 z-0 bg-gradient-to-l from-white/35 to-transparent"
-          style={{ width: Math.min(width / 2, (Math.min(clip.transitionOut.duration, clipDuration(clip) / 2) / Math.max(clipDuration(clip), 0.001)) * width) }}
-          aria-hidden="true"
-        />
-      ) : null}
-      {keyframeTimes(clip).map((time) => (
-        <span
-          key={time}
-          className="pointer-events-none absolute bottom-0.5 z-10 h-2 w-2 -translate-x-1/2 rotate-45 rounded-[1px] border border-black/40 bg-amber-300"
-          style={{ left: (time / Math.max(clipDuration(clip), 0.001)) * width }}
-          aria-hidden="true"
-        />
-      ))}
-      <div className="relative z-10 flex items-baseline gap-2">
-        <span className="truncate text-[11px] font-medium">
-          {clip.reversed ? '↺ ' : ''}
-          {clip.caption ? 'CC · ' : ''}
-          {clip.name}
-        </span>
-        {!isTrackCollapsed ? (
-          <span className="shrink-0 font-mono text-[10px] opacity-70">
-            {clipDuration(clip).toFixed(1)}s{clipSpeed(clip) !== 1 ? ` · ${clipSpeed(clip)}x` : ''}
-          </span>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-interface TimelineTrackRowProps {
-  track: EditorTrackDefinition;
-  laneClips: EditorClip[];
-  isTrackCollapsed: boolean;
-  isTrackReorderTarget: boolean;
-  isLaneDropTarget: boolean;
-  laneRefSetter: (element: HTMLDivElement | null) => void;
-  selectedClipIds: Set<string>;
-  activeClipDragId: string | null;
-  clipWaveforms: Map<string, number[]>;
-  openTrackControl: { trackId: EditorTrackId; type: 'volume' | 'pan' } | null;
-  zoom: number;
-  getTrackVolume: (trackId: EditorTrackId) => number;
-  getTrackPan: (trackId: EditorTrackId) => number;
-  formatPan: (value: number) => string;
-  toggleTrackCollapsed: (trackId: EditorTrackId) => void;
-  removeTrack: (trackId: EditorTrackId) => void;
-  setOpenTrackControl: React.Dispatch<React.SetStateAction<{ trackId: EditorTrackId; type: 'volume' | 'pan' } | null>>;
-  updateTrackVolume: (trackId: EditorTrackId, value: number) => void;
-  updateTrackPan: (trackId: EditorTrackId, value: number) => void;
-  toggleTrackMuted: (trackId: EditorTrackId) => void;
-  toggleTrackSolo: (trackId: EditorTrackId) => void;
-  toggleTrackLocked: (trackId: EditorTrackId) => void;
-  isTrackMuted: (trackId: EditorTrackId) => boolean;
-  isTrackSolo: (trackId: EditorTrackId) => boolean;
-  isTrackLocked: (trackId: EditorTrackId) => boolean;
-  seekTo: (time: number) => void;
-  setSelectedClipId: (clipId: string, additive?: boolean, range?: boolean) => void;
-  onBeginTrimStart: (event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip) => void;
-  onBeginTrimEnd: (event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip) => void;
-  dropIndicator: DropIndicator | null;
-  clearDropIndicator: () => void;
-  draggedLibraryClipIdRef: { current: string | null };
-  /** Media pool entry or timeline clip being dragged from the library. */
-  resolveLibraryClip: (id: string) => EditorClip | null;
-  getCompatibleTrackIds: (kind: EditorClip['kind']) => EditorTrackId[];
-  updateLibraryDropIndicator: (sourceClipId: string, trackId: EditorTrackId, clientX: number, laneElement: HTMLDivElement) => void;
-  insertLibraryClipIntoTrack: (sourceClipId: string, trackId: EditorTrackId, proposedStartTime: number) => void;
-}
-
-function TimelineTrackRow({
-  track,
-  laneClips,
-  isTrackCollapsed,
-  isTrackReorderTarget,
-  isLaneDropTarget,
-  laneRefSetter,
-  selectedClipIds,
-  activeClipDragId,
-  clipWaveforms,
-  openTrackControl,
-  zoom,
-  getTrackVolume,
-  getTrackPan,
-  formatPan,
-  toggleTrackCollapsed,
-  removeTrack,
-  setOpenTrackControl,
-  updateTrackVolume,
-  updateTrackPan,
-  toggleTrackMuted,
-  toggleTrackSolo,
-  toggleTrackLocked,
-  isTrackMuted,
-  isTrackSolo,
-  isTrackLocked: getIsTrackLocked,
-  seekTo,
-  setSelectedClipId,
-  onBeginTrimStart,
-  onBeginTrimEnd,
-  dropIndicator,
-  clearDropIndicator,
-  draggedLibraryClipIdRef,
-  resolveLibraryClip,
-  getCompatibleTrackIds,
-  updateLibraryDropIndicator,
-  insertLibraryClipIntoTrack,
-}: TimelineTrackRowProps) {
-  const { setNodeRef: setTrackDropRef, isOver: isTrackOver } = useDroppable({
-    id: `track-drop:${track.id}`,
-    data: { type: 'track-drop', trackId: track.id },
-  });
-  const { setNodeRef: setLaneDropRef } = useDroppable({
-    id: `lane:${track.id}`,
-    data: { type: 'lane', trackId: track.id },
-  });
-  const showTrackReorderIndicator = isTrackOver || isTrackReorderTarget;
-
-  return (
-    <div
-      ref={setTrackDropRef}
-      className={[
-        'relative grid items-stretch gap-0 transition',
-        openTrackControl?.trackId === track.id ? 'z-[80]' : 'z-0',
-        showTrackReorderIndicator ? 'bg-sky-400/5 ring-1 ring-sky-300/35' : '',
-      ].join(' ')}
-      style={{ gridTemplateColumns: `${TIMELINE_LABEL_WIDTH}px 1fr` }}
-    >
-      {showTrackReorderIndicator ? (
-        <>
-          <div className="pointer-events-none absolute inset-x-0 -top-1 z-[90] h-0.5 rounded-full bg-sky-300 shadow-[0_0_12px_rgba(125,211,252,0.85)]" />
-          <div className="pointer-events-none absolute inset-y-1 left-1 z-[90] w-1 rounded-full bg-sky-300/65 shadow-[0_0_14px_rgba(125,211,252,0.55)]" />
-        </>
-      ) : null}
-      <div
-        className={[
-          'sticky left-0 z-[70] flex flex-col justify-center gap-1 overflow-visible border-y border-l border-white/[0.07] bg-[#121418] py-1 pl-1.5 pr-2 text-zinc-200',
-          'before:absolute before:inset-y-0 before:left-0 before:w-[3px]',
-          track.kind === 'audio' ? 'before:bg-teal-500/80' : track.kind === 'overlay' ? 'before:bg-fuchsia-500/80' : 'before:bg-sky-500/80',
-        ].join(' ')}
-      >
-        <div className="flex items-center gap-1">
-          <TimelineTrackDragHandle trackId={track.id} label={track.label} />
-          <strong className="min-w-0 flex-1 truncate text-xs font-semibold text-zinc-100" title={`${track.label} · ${laneClips.length} clip(s)`}>{track.label}</strong>
-          <button type="button" className="flex h-5 w-5 items-center justify-center rounded text-[11px] text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200" onClick={() => toggleTrackCollapsed(track.id)} title={isTrackCollapsed ? 'Expandir pista' : 'Colapsar pista'} aria-label={isTrackCollapsed ? 'Expandir pista' : 'Colapsar pista'}>
-            {isTrackCollapsed ? '▸' : '▾'}
-          </button>
-          <button type="button" className="flex h-5 w-5 items-center justify-center rounded text-zinc-500 hover:bg-red-500/15 hover:text-red-300 disabled:pointer-events-none disabled:opacity-25" onClick={() => removeTrack(track.id)} disabled={laneClips.length > 0} title="Quitar pista vacia" aria-label="Quitar pista vacia">
-            <svg viewBox="0 0 24 24" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
-          </button>
-        </div>
-        {!isTrackCollapsed ? (
-          <div className="relative flex items-center gap-1 pl-5 text-[10px]">
-            {track.kind !== 'overlay' ? (
-              <>
-                <button type="button" aria-pressed={isTrackMuted(track.id)} className={[ 'h-5 w-5 rounded font-semibold transition-colors', isTrackMuted(track.id) ? 'bg-red-500/80 text-white' : 'bg-white/[0.06] text-zinc-400 hover:text-zinc-100' ].join(' ')} onClick={() => toggleTrackMuted(track.id)} title={isTrackMuted(track.id) ? 'Activar pista' : 'Silenciar pista'}>M</button>
-                <button type="button" aria-pressed={isTrackSolo(track.id)} className={[ 'h-5 w-5 rounded font-semibold transition-colors', isTrackSolo(track.id) ? 'bg-amber-400 text-zinc-950' : 'bg-white/[0.06] text-zinc-400 hover:text-zinc-100' ].join(' ')} onClick={() => toggleTrackSolo(track.id)} title={isTrackSolo(track.id) ? 'Desactivar solo' : 'Solo pista'}>S</button>
-              </>
-            ) : null}
-            <button type="button" aria-pressed={getIsTrackLocked(track.id)} className={[ 'flex h-5 w-5 items-center justify-center rounded transition-colors', getIsTrackLocked(track.id) ? 'bg-orange-400/80 text-zinc-950' : 'bg-white/[0.06] text-zinc-400 hover:text-zinc-100' ].join(' ')} onClick={() => toggleTrackLocked(track.id)} title={getIsTrackLocked(track.id) ? 'Desbloquear pista' : 'Bloquear pista'} aria-label={getIsTrackLocked(track.id) ? 'Desbloquear pista' : 'Bloquear pista'}>
-              <svg viewBox="0 0 24 24" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2" /><path d={getIsTrackLocked(track.id) ? 'M8 11V8a4 4 0 0 1 8 0v3' : 'M8 11V8a4 4 0 0 1 7.5-2'} /></svg>
-            </button>
-            {track.kind !== 'overlay' ? (
-              <>
-            <button
-              type="button"
-              className="h-5 rounded bg-white/[0.06] px-1.5 font-mono tabular-nums text-zinc-300 hover:text-white"
-              title={`Volumen ${Math.round(getTrackVolume(track.id) * 100)}%`}
-              onClick={() => setOpenTrackControl((current) => current?.trackId === track.id && current.type === 'volume' ? null : { trackId: track.id, type: 'volume' })}
-            >
-              {Math.round(getTrackVolume(track.id) * 100)}%
-            </button>
-            <button
-              type="button"
-              className="h-5 rounded bg-white/[0.06] px-1.5 font-mono text-zinc-300 hover:text-white"
-              title={`Paneo ${formatPan(getTrackPan(track.id))}`}
-              onClick={() => setOpenTrackControl((current) => current?.trackId === track.id && current.type === 'pan' ? null : { trackId: track.id, type: 'pan' })}
-            >
-              {formatPan(getTrackPan(track.id)) === 'Centro' ? 'C' : formatPan(getTrackPan(track.id))}
-            </button>
-            {openTrackControl?.trackId === track.id ? (
-              <div className="absolute left-0 top-7 z-[120] w-52 rounded-lg border border-white/10 bg-[#181b20] p-3 shadow-2xl shadow-black/50">
-                {openTrackControl.type === 'volume' ? (
-                  <label className="block">
-                    <div className="mb-2 flex items-center justify-between text-xs text-zinc-300">
-                      <span>Volumen de pista</span>
-                      <span className="font-mono">{Math.round(getTrackVolume(track.id) * 100)}%</span>
-                    </div>
-                    <input type="range" min="0" max="2" step="0.05" value={getTrackVolume(track.id)} onChange={(event) => updateTrackVolume(track.id, Number(event.target.value))} className="ui-range" />
-                  </label>
-                ) : (
-                  <label className="block">
-                    <div className="mb-2 flex items-center justify-between text-xs text-zinc-300">
-                      <span>Paneo</span>
-                      <span>{formatPan(getTrackPan(track.id))}</span>
-                    </div>
-                    <input type="range" min="-1" max="1" step="0.05" value={getTrackPan(track.id)} onChange={(event) => updateTrackPan(track.id, Number(event.target.value))} className="ui-range" />
-                    <div className="mt-1 flex justify-between text-[10px] text-zinc-500">
-                      <span>Izq</span>
-                      <span>Centro</span>
-                      <span>Der</span>
-                    </div>
-                  </label>
-                )}
-              </div>
-            ) : null}
-              </>
-            ) : null}
-          </div>
-        ) : null}
-
-      </div>
-
-      <div
-        ref={(element) => {
-          setLaneDropRef(element);
-          laneRefSetter(element);
-        }}
-        className={[
-          'relative overflow-hidden border-y border-r border-white/[0.07] bg-white/[0.015]',
-          isTrackCollapsed ? 'h-8' : 'h-16',
-          isLaneDropTarget ? 'ring-1 ring-emerald-300/35' : '',
-        ].join(' ')}
-        onDoubleClick={(event) => {
-          const rect = (event.currentTarget as HTMLDivElement).getBoundingClientRect();
-          seekTo((event.clientX - rect.left) / zoom);
-        }}
-        onPointerDown={(event) => {
-          if (event.target !== event.currentTarget) {
-            return;
-          }
-
-          const rect = event.currentTarget.getBoundingClientRect();
-          seekTo((event.clientX - rect.left) / zoom);
-        }}
-        onDragOver={(event) => {
-          const draggedClipId = draggedLibraryClipIdRef.current;
-          const draggedClip = draggedClipId ? resolveLibraryClip(draggedClipId) : null;
-          if (!draggedClip) {
-            clearDropIndicator();
-            return;
-          }
-
-           if (!getCompatibleTrackIds(draggedClip.kind).includes(track.id)) {
-             clearDropIndicator();
-             return;
-           }
-
-           if (getIsTrackLocked(track.id)) {
-             clearDropIndicator();
-             return;
-           }
-
-          event.preventDefault();
-          event.dataTransfer.dropEffect = 'copy';
-          updateLibraryDropIndicator(draggedClip.id, track.id, event.clientX, event.currentTarget);
-        }}
-        onDragLeave={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-            clearDropIndicator();
-          }
-        }}
-        onDrop={(event) => {
-          const draggedClipId = draggedLibraryClipIdRef.current ?? event.dataTransfer.getData('text/plain');
-          if (!draggedClipId) {
-            clearDropIndicator();
-            return;
-          }
-
-          const draggedClip = resolveLibraryClip(draggedClipId);
-           if (!draggedClip || !getCompatibleTrackIds(draggedClip.kind).includes(track.id)) {
-            draggedLibraryClipIdRef.current = null;
-            clearDropIndicator();
-             return;
-           }
-
-           if (getIsTrackLocked(track.id)) {
-             draggedLibraryClipIdRef.current = null;
-             clearDropIndicator();
-             return;
-           }
-
-          event.preventDefault();
-          const rect = event.currentTarget.getBoundingClientRect();
-          const indicatorStart = dropIndicator?.trackId === track.id ? dropIndicator.startTime : null;
-          const startTime = indicatorStart ?? Math.max(0, (event.clientX - rect.left) / zoom);
-          insertLibraryClipIntoTrack(draggedClipId, track.id, startTime);
-          draggedLibraryClipIdRef.current = null;
-          clearDropIndicator();
-        }}
-      >
-        {dropIndicator?.trackId === track.id ? (
-          <>
-            <div className={[ 'pointer-events-none absolute inset-0 border', dropIndicator.valid ? 'border-emerald-300/35 bg-emerald-400/6' : 'border-rose-300/35 bg-rose-400/6' ].join(' ')} />
-            <div
-              className={[
-                'pointer-events-none absolute inset-y-1 z-20 rounded-md border px-2 py-1 shadow-2xl',
-                dropIndicator.valid ? 'border-emerald-300/65 bg-emerald-400/18 text-emerald-50' : 'border-rose-300/65 bg-rose-400/18 text-rose-50',
-              ].join(' ')}
-              style={{ left: dropIndicator.startTime * zoom, width: Math.max(dropIndicator.duration * zoom, 28) }}
-            >
-              {!isTrackCollapsed ? (
-                <>
-                  <span className="block truncate text-xs font-semibold">Soltar aqui</span>
-                  <span className="mt-1 block text-[10px] opacity-85">{formatPreciseTime(dropIndicator.startTime)} - {formatPreciseTime(dropIndicator.endTime)}</span>
-                </>
-              ) : null}
-            </div>
-            <div className={[ 'pointer-events-none absolute inset-y-0 z-30 w-px', dropIndicator.valid ? 'bg-emerald-300' : 'bg-rose-300' ].join(' ')} style={{ left: dropIndicator.startTime * zoom }}>
-              <span className={[ 'absolute -left-11 top-2 rounded-md border px-2 py-1 text-[10px] font-medium shadow-lg', dropIndicator.valid ? 'border-emerald-300/40 bg-emerald-400/20 text-emerald-50' : 'border-rose-300/40 bg-rose-400/20 text-rose-50' ].join(' ')}>
-                {dropIndicator.valid ? formatPreciseTime(dropIndicator.startTime) : dropIndicator.reason ?? 'No cabe'}
-                <span className="ml-1 text-[9px] text-emerald-100/90">
-                  {dropIndicator.deltaSeconds >= 0 ? '+' : ''}{dropIndicator.deltaSeconds.toFixed(2)}s
-                </span>
-              </span>
-            </div>
-            {dropIndicator.snapped ? (
-              <div className="pointer-events-none absolute right-2 top-2 rounded-full border border-emerald-300/35 bg-emerald-400/15 px-2 py-1 text-[10px] font-medium text-emerald-50 shadow-lg">
-                Snap
-              </div>
-            ) : null}
-          </>
-        ) : null}
-        {laneClips.map((clip) => (
-          <TimelineClipItem
-            key={clip.id}
-            clip={clip}
-             isSelected={selectedClipIds.has(clip.id)}
-             isTrackLocked={getIsTrackLocked(track.id)}
-            isTrackCollapsed={isTrackCollapsed}
-            width={Math.max(clipDuration(clip) * zoom, 28)}
-            left={clip.startTime * zoom}
-            decoration={getTimelineClipDecoration(clip)}
-            waveform={clipWaveforms.get(clip.id)}
-            activeClipDragId={activeClipDragId}
-             onSelect={setSelectedClipId}
-            onBeginTrimStart={onBeginTrimStart}
-            onBeginTrimEnd={onBeginTrimEnd}
-          />
-        ))}
-      </div>
-    </div>
-  );
 }
 
 export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio }: StudioEditorProps) {
@@ -805,6 +290,11 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const pointerMoveHandlerRef = useRef<(event: PointerEvent) => void>(() => undefined);
   clipsRef.current = clips;
   const [zoom, setZoom] = useState(DEFAULT_ZOOM);
+  const [projectFps, setProjectFps] = useState<ProjectFps>(DEFAULT_FPS);
+  const formatTime = (seconds: number) => formatTimecode(seconds, projectFps);
+  const [editMode, setEditMode] = useState<PlaceMode>(() =>
+    typeof window !== 'undefined' && window.localStorage.getItem('studio-recorder-edit-mode') === 'ripple' ? 'ripple' : 'free',
+  );
   const [projectName, setProjectName] = useState(initialAsset?.name.replace(/\.[^.]+$/, '') ?? 'Proyecto sin titulo');
   const [activeSidebarSection, setActiveSidebarSection] = useState<SidebarSection>('media');
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
@@ -831,7 +321,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const renderPreviewRef = useRef<() => void>(() => undefined);
   const [toast, setToast] = useState<string | null>(null);
   const [recoveryPromptVisible, setRecoveryPromptVisible] = useState(false);
-  const [timelineTimeInput, setTimelineTimeInput] = useState('00:00.000');
+  const [timelineTimeInput, setTimelineTimeInput] = useState('00:00:00:00');
   const [isTimelineScrubbing, setIsTimelineScrubbing] = useState(false);
   const [timelineHoverTime, setTimelineHoverTime] = useState<number | null>(null);
   const [snapGuideTime, setSnapGuideTime] = useState<number | null>(null);
@@ -850,6 +340,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const [timelineCollapsed, setTimelineCollapsed] = useState(false);
   const [assetPeaks, setAssetPeaks] = useState<Map<string, Float32Array | null>>(new Map());
   const [tracks, setTracks] = useState<EditorTrackDefinition[]>(() => [...EDITOR_TRACKS]);
+  const tracksRef = useRef(tracks);
+  tracksRef.current = tracks;
   const [collapsedTrackIds, setCollapsedTrackIds] = useState<Set<EditorTrackId>>(() => new Set());
   const [trackVolumes, setTrackVolumes] = useState<Record<string, number>>({});
   const [trackPans, setTrackPans] = useState<Record<string, number>>({});
@@ -934,7 +426,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     skipHistoryRef,
   } = useEditorHistory({
     setClips,
+    setTracks,
     getCurrentClips: () => clipsRef.current,
+    getCurrentTracks: () => tracksRef.current,
     onClipsDetached: releaseClipNodes,
     onUrlReleased: (url) => URL.revokeObjectURL(url),
     onSelectionRestore: (historyClips) => setSelectedClipId((current) => (historyClips.some((clip) => clip.id === current) ? current : historyClips[0]?.id ?? null)),
@@ -1027,6 +521,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     setCurrentProjectId,
     setClips,
     setProjectFormat,
+    setProjectFps: (fps) => setProjectFps(normalizeFps(fps)),
     setTracks,
     setTrackVolumes,
     setTrackPans,
@@ -1055,11 +550,13 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     if (totalDuration >= 3600) return 300;
     if (totalDuration >= 900) return 60;
     if (totalDuration >= 300) return 30;
-    if (zoom >= 160) return 0.1;
+    if (zoom * (1 / projectFps) >= 8) return 1 / projectFps;
+    if (zoom >= 300) return 0.1;
+    if (zoom >= 160) return 0.2;
     if (zoom >= 100) return 0.25;
     if (zoom >= 64) return 0.5;
     return 1;
-  }, [totalDuration, zoom]);
+  }, [totalDuration, zoom, projectFps]);
   const rulerMajorStep = useMemo(() => {
     if (totalDuration >= 3600) return 600;
     if (totalDuration >= 900) return 120;
@@ -1068,8 +565,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   }, [totalDuration]);
 
   useEffect(() => {
-    setTimelineTimeInput(formatPreciseTime(currentTime));
-  }, [currentTime]);
+    setTimelineTimeInput(formatTimecode(currentTime, projectFps));
+  }, [currentTime, projectFps]);
 
   // Peaks are decoded once per asset (worker + session cache); clips slice their trimmed range.
   useEffect(() => {
@@ -1200,7 +697,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         autoSaveTimerRef.current = null;
       }
     };
-  }, [clips, tracks, projectName, projectFormat, trackVolumes, trackPans, mutedTrackIds, soloTrackIds, lockedTrackIds, collapsedTrackIds, snapEnabled]);
+  }, [clips, tracks, projectName, projectFormat, projectFps, trackVolumes, trackPans, mutedTrackIds, soloTrackIds, lockedTrackIds, collapsedTrackIds, snapEnabled]);
 
   useEffect(() => {
     const onFullscreenChange = () => {
@@ -1258,13 +755,13 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
       if (!isEditable && (event.metaKey || event.ctrlKey) && (event.key === '+' || event.key === '=')) {
         event.preventDefault();
-        setZoomAroundPlayhead(Math.min(180, zoom + 10));
+        setZoomAroundPlayhead(Math.min(MAX_ZOOM, Math.round(zoom * 1.25)));
         return;
       }
 
       if (!isEditable && (event.metaKey || event.ctrlKey) && event.key === '-') {
         event.preventDefault();
-        setZoomAroundPlayhead(Math.max(40, zoom - 10));
+        setZoomAroundPlayhead(Math.max(MIN_ZOOM, Math.round(zoom / 1.25)));
         return;
       }
 
@@ -1280,7 +777,37 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
       if ((event.key === 'Delete' || event.key === 'Backspace') && selectedClipId) {
         event.preventDefault();
-        deleteSelectedClips();
+        deleteSelectedClips(event.shiftKey);
+        return;
+      }
+
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        const direction = event.key === 'ArrowLeft' ? -1 : 1;
+        const frames = direction * (event.shiftKey ? 10 : 1);
+        if (event.altKey && (selectedClipId || selectedClipIds.size > 0)) {
+          nudgeClips(frames);
+        } else {
+          stepFrames(frames);
+        }
+        return;
+      }
+
+      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        event.preventDefault();
+        jumpToEditPoint(event.key === 'ArrowUp' ? -1 : 1);
+        return;
+      }
+
+      if (event.key === 'End') {
+        event.preventDefault();
+        seekTo(totalDuration);
+        return;
+      }
+
+      if (event.key.toLowerCase() === 'n' && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault();
+        toggleSnap();
         return;
       }
 
@@ -1388,71 +915,20 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         return;
       }
 
-      const deltaSeconds = (event.clientX - dragRef.current.startX) / zoom;
-      setClips((current) =>
-        current.map((clip) => {
-          if (clip.id !== dragRef.current?.clipId) {
-            return clip;
-          }
-
-          // Trims are in media seconds; the timeline moves media / speed.
-          const speed = clipSpeed(clip);
-          if (dragRef.current.type === 'trim-start') {
-            const nextTrimStart = Math.min(
-              Math.max(0, dragRef.current.startTrim + deltaSeconds * speed),
-              clip.trimEnd - MIN_CLIP_DURATION * speed,
-            );
-            const proposedStartTime = Math.max(0, dragRef.current.startTime + (nextTrimStart - dragRef.current.startTrim) / speed);
-            const snapResult = getSnapResult(
-              current,
-              clip.id,
-              clip.trackId,
-              proposedStartTime,
-              (clip.trimEnd - nextTrimStart) / speed,
-            );
-            setSnapGuideTime(snapResult.guideTime);
-            const constrained = constrainTrimStartWithinTrack(
-              current,
-              clip,
-              snapResult.startTime,
-              nextTrimStart + (snapResult.startTime - proposedStartTime) * speed,
-            );
-            return {
-              ...clip,
-              trimStart: constrained.trimStart,
-              startTime: constrained.startTime,
-              keyframes: shiftKeyframes(clip.keyframes, constrained.startTime - clip.startTime),
-            };
-          }
-
-          // Images and text have no source length: they can be extended freely.
-          const maxTrimEnd = isMediaClip(clip) ? clip.duration : Number.POSITIVE_INFINITY;
-          const nextTrimEnd = Math.max(
-            clip.trimStart + MIN_CLIP_DURATION,
-            Math.min(maxTrimEnd, dragRef.current.startTrim + deltaSeconds * speed),
-          );
-          const snapThreshold = SNAP_PIXELS / zoom;
-          const proposedEnd = clip.startTime + (nextTrimEnd - clip.trimStart) / speed;
-          const snapTargets = [
-            currentTime,
-            ...getNeighborClips(current, clip.id, clip.trackId).flatMap((candidate) => [candidate.startTime, clipEnd(candidate)]),
-          ];
-          let snappedTrimEnd = nextTrimEnd;
-          let nextGuideTime: number | null = null;
-
-          snapTargets.forEach((target) => {
-            if (Math.abs(proposedEnd - target) <= snapThreshold) {
-              snappedTrimEnd = clip.trimStart + (target - clip.startTime) * speed;
-              nextGuideTime = target;
-            }
-          });
-
-          setSnapGuideTime(nextGuideTime);
-
-          const trimEnd = constrainTrimEndWithinTrack(current, clip, snappedTrimEnd);
-          return { ...clip, trimEnd, duration: isMediaClip(clip) ? clip.duration : Math.max(clip.duration, trimEnd) };
-        }),
-      );
+      const drag = dragRef.current;
+      const base = drag.baseClips;
+      const clip = base.find((entry) => entry.id === drag.clipId);
+      if (!clip) {
+        return;
+      }
+      const edge = drag.type === 'trim-start' ? 'start' : 'end';
+      const deltaSeconds = (event.clientX - drag.startX) / zoom;
+      const proposed = (edge === 'start' ? clip.startTime : clipEnd(clip)) + deltaSeconds;
+      const snap = snapEnabled
+        ? snapRange(proposed, 0, collectSnapTargets(base, { excludeIds: new Set([clip.id]), playhead: currentTime }), SNAP_PIXELS / zoom)
+        : { value: proposed, guide: null };
+      setSnapGuideTime(snap.guide);
+      setClips(trimClipEdge(base, clip.id, edge, snap.value, projectFps));
   };
 
   useEffect(() => {
@@ -1539,12 +1015,14 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       clone.name = source.name;
     }
 
+    const placement = computeClipPlacement(clipsRef.current, clone, trackId, clone.startTime);
+    if (!placement.clips) {
+      ensureToast(placement.reason);
+      return;
+    }
     endHistoryTransaction();
-    pushHistorySnapshot(clips);
-    setClips((current) => {
-      clone.startTime = getSnappedTime(current, clone.id, trackId, clone.startTime, clipDuration(clone));
-      return insertClipWithRipple(current, clone).sort(sortClips);
-    });
+    pushHistorySnapshot(clipsRef.current);
+    setClips(placement.clips);
     setSelectedClipId(clone.id);
     ensureToast(`Clip agregado a ${getTrackDefinition(trackId).label}.`);
   }
@@ -1579,6 +1057,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       return;
     }
 
+    endHistoryTransaction();
+    pushHistorySnapshot(clips);
     setTracks((current) => {
       const activeIndex = current.findIndex((track) => track.id === activeTrackId);
       const overIndex = current.findIndex((track) => track.id === overTrackId);
@@ -1594,33 +1074,34 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     ensureToast('Orden de canales actualizado.');
   }
 
-  function applyDraggedClipMove(clipId: string, trackId: EditorTrackId, startTime: number) {
-    setClips((current) => {
-      const activeClip = current.find((clip) => clip.id === clipId);
-      const group = activeClip
-        ? current
-          .filter((clip) => selectedClipIds.has(clip.id) && clip.trackId === activeClip.trackId && !isTrackLocked(clip.trackId))
-          .sort(sortClips)
-        : [];
+  /** Computes the timeline after dropping `clipId` (and the rest of the selection). Null when rejected. */
+  function applyDraggedClipMove(clipId: string, trackId: EditorTrackId, rawStart: number): EditorClip[] | null {
+    const source = clipsRef.current;
+    const active = source.find((clip) => clip.id === clipId);
+    if (!active) {
+      return null;
+    }
+    const group = source.filter((clip) => selectedClipIds.has(clip.id) && !isTrackLocked(clip.trackId));
 
-      if (group.length > 1) {
-        const groupStart = Math.min(...group.map((clip) => clip.startTime));
-        const groupIds = new Set(group.map((clip) => clip.id));
-        let next = current.filter((clip) => !groupIds.has(clip.id));
-
-        group.forEach((clip) => {
-          next = insertClipWithRipple(next, {
-            ...clip,
-            trackId,
-            startTime: Math.max(0, startTime + clip.startTime - groupStart),
-          });
-        });
-
-        return next.sort(sortClips);
+    if (group.length > 1 && group.some((clip) => clip.id === clipId)) {
+      // Several clips move together by the same offset and stay on their tracks.
+      const ids = new Set(group.map((clip) => clip.id));
+      const snap = snapEnabled
+        ? snapRange(Math.max(0, rawStart), clipDuration(active), collectSnapTargets(source, { excludeIds: ids, playhead: currentTime }), SNAP_PIXELS / zoom)
+        : { value: Math.max(0, rawStart), guide: null };
+      const next = moveClipsBy(source, ids, snap.value - active.startTime, projectFps);
+      if (!next) {
+        ensureToast('No hay espacio para mover la seleccion sin tapar otros clips.');
       }
+      return next;
+    }
 
-      return moveClipWithRipple(current, clipId, trackId, startTime).sort(sortClips);
-    });
+    const placement = computeClipPlacement(source, active, trackId, rawStart);
+    if (!placement.clips) {
+      ensureToast(placement.reason);
+      return null;
+    }
+    return placement.clips;
   }
 
   function beginTrimStart(event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip) {
@@ -1630,7 +1111,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       return;
     }
     beginHistoryTransaction(clips);
-    dragRef.current = { type: 'trim-start', clipId: clip.id, startX: event.clientX, startTrim: clip.trimStart, startTime: clip.startTime };
+    dragRef.current = { type: 'trim-start', clipId: clip.id, startX: event.clientX, baseClips: clips };
   }
 
   function beginTrimEnd(event: React.PointerEvent<HTMLButtonElement>, clip: EditorClip) {
@@ -1640,7 +1121,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       return;
     }
     beginHistoryTransaction(clips);
-    dragRef.current = { type: 'trim-end', clipId: clip.id, startX: event.clientX, startTrim: clip.trimEnd };
+    dragRef.current = { type: 'trim-end', clipId: clip.id, startX: event.clientX, baseClips: clips };
   }
 
   function handleTimelineDragStart(event: DragStartEvent) {
@@ -1704,24 +1185,18 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         return;
       }
 
-      if (isTrackLocked(overTrackId)) {
-        setDropIndicator(null);
-        setSnapGuideTime(null);
-        return;
-      }
-
       const duration = clipDuration(clip);
       const rawStart = getDragStartTimeFromEvent(event, clip, overTrackId);
-      const placement = getRippleDropPlacement(clips, clip, overTrackId, rawStart);
-      setSnapGuideTime(placement.guideTime);
+      const placement = computeClipPlacement(clips, clip, overTrackId, rawStart);
+      setSnapGuideTime(placement.guide);
       setDropIndicator({
         trackId: overTrackId,
         startTime: placement.startTime,
         endTime: placement.startTime + duration,
         duration,
         deltaSeconds: placement.startTime - clip.startTime,
-        snapped: placement.snapped,
-        valid: placement.valid,
+        snapped: placement.guide !== null,
+        valid: placement.clips !== null,
         reason: placement.reason,
       });
       return;
@@ -1750,13 +1225,15 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         ? String(event.over.data.current.trackId)
         : dropIndicator?.trackId ?? null;
 
-      if (clip && overTrackId && !isTrackLocked(overTrackId)) {
-        const rawStart = getDragStartTimeFromEvent(event, clip, overTrackId);
-        const startTime = dropIndicator?.trackId === overTrackId ? dropIndicator.startTime : getRippleDropPlacement(clips, clip, overTrackId, rawStart).startTime;
-        applyDraggedClipMove(clip.id, overTrackId, startTime);
+      let next: EditorClip[] | null = null;
+      if (clip && overTrackId) {
+        next = applyDraggedClipMove(clip.id, overTrackId, getDragStartTimeFromEvent(event, clip, overTrackId));
+        if (next) {
+          setClips(next);
+        }
       }
 
-      endHistoryTransaction();
+      endHistoryTransaction(next ?? undefined);
       clearTimelineDragState();
       clipDragMetricsRef.current = null;
       return;
@@ -1881,24 +1358,52 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     return hit?.clip ?? null;
   }
 
-  function getSnapResult(source: EditorClip[], clipId: string, trackId: EditorTrackId, proposedStart: number, duration: number) {
-    if (!snapEnabled) {
-      return { startTime: Math.max(0, proposedStart), guideTime: null };
-    }
-
-    return snapClipStart(source, { clipId, trackId, proposedStart, duration, threshold: SNAP_PIXELS / zoom, extraTargets: [0, currentTime] });
+  interface ClipPlacement {
+    /** Resulting timeline, or null when the drop is not allowed. */
+    clips: EditorClip[] | null;
+    startTime: number;
+    guide: number | null;
+    reason: string;
   }
 
-  function getRippleDropPlacement(source: EditorClip[], clip: EditorClip, trackId: EditorTrackId, proposedStart: number) {
+  /**
+   * Where a clip lands when dropped at `rawStart` on `trackId`: snapping, frame alignment,
+   * edit mode (free / ripple) and the track rules. Works for timeline and library clips.
+   */
+  function computeClipPlacement(source: EditorClip[], clip: EditorClip, trackId: EditorTrackId, rawStart: number): ClipPlacement {
+    const wanted = Math.max(0, rawStart);
+    if (!getCompatibleTrackIds(clip.kind).includes(trackId)) {
+      return { clips: null, startTime: wanted, guide: null, reason: 'Este tipo de clip no va en esta pista' };
+    }
+    if (isTrackLocked(trackId)) {
+      return { clips: null, startTime: wanted, guide: null, reason: 'Pista bloqueada' };
+    }
+
     const duration = clipDuration(clip);
-    const snapResult = getSnapResult(source, clip.id, trackId, Math.max(0, proposedStart), duration);
-    return {
-      startTime: snapResult.startTime,
-      guideTime: snapResult.guideTime,
-      snapped: snapResult.guideTime !== null,
-      valid: true,
-      reason: 'Insercion automatica',
-    };
+    const snap = snapEnabled
+      ? snapRange(wanted, duration, collectSnapTargets(source, { excludeIds: new Set([clip.id]), playhead: currentTime }), SNAP_PIXELS / zoom)
+      : { value: wanted, guide: null };
+    const onTimeline = source.some((entry) => entry.id === clip.id);
+    let result: PlaceResult;
+    if (onTimeline) {
+      result = placeClip(source, clip.id, trackId, snap.value, editMode, projectFps);
+    } else if (editMode === 'ripple') {
+      const inserted = insertClipPushing(source, { ...clip, trackId, startTime: snap.value }, projectFps);
+      result = { clips: inserted, startTime: inserted.find((entry) => entry.id === clip.id)?.startTime ?? snap.value, adjusted: false };
+    } else {
+      result = placeClipFree([...source, clip], clip.id, trackId, snap.value, projectFps);
+    }
+
+    const placed = result.clips.find((entry) => entry.id === clip.id);
+    const makesTransition = placed ? Boolean(overlapBefore(result.clips, placed) || overlapAfter(result.clips, placed)) : false;
+    const reason = result.adjusted
+      ? 'Ajustado al espacio libre'
+      : makesTransition
+        ? 'Crea transicion'
+        : editMode === 'ripple'
+          ? 'Insertar y empujar'
+          : 'Posicion libre';
+    return { clips: result.clips, startTime: result.startTime, guide: result.adjusted ? null : snap.guide, reason };
   }
 
   function resolveInsertTrackId(kind: EditorClip['kind'], preferred?: EditorTrackId) {
@@ -1907,10 +1412,6 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       return preferred;
     }
     return getDefaultTrackId(kind);
-  }
-
-  function moveClipWithRipple(source: EditorClip[], clipId: string, trackId: EditorTrackId, proposedStart: number) {
-    return moveClipWithRippleOp(source, clipId, trackId, proposedStart, (remaining, start, duration) => getSnapResult(remaining, clipId, trackId, start, duration).startTime);
   }
 
   function getDragStartTimeFromEvent(event: DragMoveEvent | DragEndEvent, clip: EditorClip, trackId: EditorTrackId) {
@@ -1934,23 +1435,19 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
     const rect = laneElement.getBoundingClientRect();
     const proposedStart = Math.max(0, (clientX - rect.left) / zoom);
-    const placement = getRippleDropPlacement(clips, sourceClip, trackId, proposedStart);
+    const placement = computeClipPlacement(clips, sourceClip, trackId, proposedStart);
     const duration = clipDuration(sourceClip);
-    setSnapGuideTime(placement.guideTime);
+    setSnapGuideTime(placement.guide);
     setDropIndicator({
       trackId,
       startTime: placement.startTime,
       endTime: placement.startTime + duration,
       duration,
-      deltaSeconds: placement.startTime - sourceClip.startTime,
-      snapped: placement.snapped,
-      valid: placement.valid,
+      deltaSeconds: 0,
+      snapped: placement.guide !== null,
+      valid: placement.clips !== null,
       reason: placement.reason,
     });
-  }
-
-  function getSnappedTime(source: EditorClip[], clipId: string, trackId: EditorTrackId, proposedStart: number, duration: number) {
-    return getSnapResult(source, clipId, trackId, proposedStart, duration).startTime;
   }
 
   function getAudioContext() {
@@ -2049,7 +1546,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       const active = isClipActive(clip, currentTime);
       const tailTime = tailTimes.get(clip.id);
       const trackAudible = !mutedTrackIds.has(clip.trackId) && (!hasSoloTracks || soloTrackIds.has(clip.trackId));
-      node.gain.gain.value = trackAudible ? clipAudioGain(clip, currentTime) * getTrackVolume(clip.trackId) : 0;
+      node.gain.gain.value = trackAudible ? clipAudioGain(clip, currentTime, clips) * getTrackVolume(clip.trackId) : 0;
       node.panner.pan.value = getTrackPan(clip.trackId);
 
       if (!active && tailTime === undefined) {
@@ -2515,7 +2012,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     const imported = cues.map<EditorClip>((cue, index) => {
       // Overlapping cues would stack on one track: cut each at the next cue.
       const end = Math.min(cue.end, cues[index + 1]?.start ?? cue.end);
-      const length = Math.max(MIN_CLIP_DURATION, end - cue.start);
+      const length = Math.max(MIN_CLIP_LENGTH, end - cue.start);
       return {
         ...(CAPTION_STYLE as EditorClip),
         id: createClipId() + index,
@@ -2572,19 +2069,84 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     ensureToast('Estilo aplicado a todos los subtitulos.');
   }
 
-  function applyDissolveToTrack(source: EditorClip, duration: number) {
-    const trackClips = clips.filter((clip) => clip.trackId === source.trackId).sort(sortClips);
-    const targets = new Set(trackClips.filter((clip, index) => index > 0 && Math.abs(clipEnd(trackClips[index - 1]) - clip.startTime) <= 0.05).map((clip) => clip.id));
-    if (targets.size === 0) {
-      ensureToast('No hay clips pegados en esta pista. Junta los clips para disolver entre ellos.');
+  /** Turns every cut of the track into a transition (overlap) of `duration` seconds. */
+  function applyDissolveToTrack(source: EditorClip, duration: number, type: TransitionType = 'dissolve') {
+    if (isTrackLocked(source.trackId)) {
+      ensureToast('La pista esta bloqueada.');
+      return;
+    }
+    const pairs = listCuts(clips, source.trackId).map((cut) => [cut.left.id, cut.right.id] as const);
+    if (pairs.length === 0) {
+      ensureToast('No hay cortes en esta pista. Junta dos clips (o superponlos) para crear una transicion.');
+      return;
+    }
+    let next = clips;
+    let count = 0;
+    for (const [leftId, rightId] of pairs) {
+      const result = createTransitionAtCut(next, leftId, rightId, duration, type, projectFps);
+      if (result) {
+        next = result;
+        count += 1;
+      }
+    }
+    if (count === 0) {
+      ensureToast('Los clips son demasiado cortos para una transicion de esa duracion.');
       return;
     }
     endHistoryTransaction();
     pushHistorySnapshot(clips);
-    setClips((current) =>
-      current.map((clip) => (targets.has(clip.id) ? { ...clip, transitionIn: { type: 'dissolve', duration: Math.min(duration, clipDuration(clip) / 2) } } : clip)),
-    );
-    ensureToast(`Disolvencia aplicada en ${targets.size} cortes.`);
+    setClips(next);
+    ensureToast(`Transicion aplicada en ${count} corte${count === 1 ? '' : 's'}.`);
+  }
+
+  /**
+   * Transition from the panel or the inspector. Next to a cut it becomes an overlap with the
+   * neighbor clip; on a free edge it animates the clip in or out (e.g. from black).
+   */
+  function applyClipTransition(clip: EditorClip, side: 'transitionIn' | 'transitionOut', value: ClipTransition | undefined) {
+    if (isTrackLocked(clip.trackId)) {
+      ensureToast('La pista esta bloqueada.');
+      return;
+    }
+    const current = clipsRef.current;
+    const live = current.find((entry) => entry.id === clip.id) ?? clip;
+
+    if (side === 'transitionIn') {
+      const outgoing = overlapBefore(current, live);
+      if (outgoing) {
+        if (!value) {
+          endHistoryTransaction();
+          pushHistorySnapshot(current);
+          setClips(removeTransition(current, live.id, projectFps));
+          return;
+        }
+        updateClip(live.id, { transitionIn: { type: value.type, duration: clipEnd(outgoing) - live.startTime } });
+        return;
+      }
+      const cut = value ? listCuts(current, live.trackId).find((entry) => entry.right.id === live.id) : null;
+      if (cut && value && isVisualClip(cut.left) && isVisualClip(live)) {
+        const next = createTransitionAtCut(current, cut.left.id, live.id, value.duration, value.type, projectFps);
+        if (next) {
+          endHistoryTransaction();
+          pushHistorySnapshot(current);
+          setClips(next);
+          ensureToast('Transicion creada: los clips ahora se superponen.');
+          return;
+        }
+      }
+    } else {
+      const incoming = overlapAfter(current, live);
+      if (incoming) {
+        applyClipTransition(incoming, 'transitionIn', value);
+        return;
+      }
+      const cut = value ? listCuts(current, live.trackId).find((entry) => entry.left.id === live.id) : null;
+      if (cut && value && isVisualClip(cut.right) && isVisualClip(live)) {
+        applyClipTransition(cut.right, 'transitionIn', value);
+        return;
+      }
+    }
+    updateClip(live.id, { [side]: value });
   }
 
   function addCaptionClip() {
@@ -2636,61 +2198,64 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     ensureToast(!target.reversed ? 'Clip en reversa. El audio se silencia para evitar desincronizacion.' : 'Reversa desactivada.');
   }
 
+  /** Media trims from the inspector: kept inside the source and the minimum length. */
+  function clampClipTrims(clip: EditorClip): EditorClip {
+    const speed = clipSpeed(clip);
+    const maxEnd = isMediaClip(clip) ? clip.duration : Number.POSITIVE_INFINITY;
+    const trimStart = clamp(clip.trimStart, 0, Math.max(0, maxEnd - MIN_CLIP_LENGTH * speed));
+    const trimEnd = clamp(clip.trimEnd, trimStart + MIN_CLIP_LENGTH * speed, maxEnd);
+    return { ...clip, trimStart, trimEnd, duration: isMediaClip(clip) ? clip.duration : Math.max(clip.duration, trimEnd) };
+  }
+
   function updateClip(clipId: string, patch: Partial<EditorClip>, options?: { commitHistory?: boolean }) {
     setClips((current) => {
       const target = current.find((clip) => clip.id === clipId);
-      if (target && isTrackLocked(target.trackId) && (patch.trackId !== undefined || patch.startTime !== undefined || patch.trimStart !== undefined || patch.trimEnd !== undefined)) {
+      if (!target) {
+        return current;
+      }
+      const moves = patch.trackId !== undefined || patch.startTime !== undefined || patch.trimStart !== undefined || patch.trimEnd !== undefined || patch.speed !== undefined;
+      if (moves && (isTrackLocked(target.trackId) || (patch.trackId !== undefined && isTrackLocked(patch.trackId)))) {
         ensureToast('La pista esta bloqueada. Desbloqueala para editar el clip.');
         return current;
+      }
+      if (patch.trackId !== undefined && !getCompatibleTrackIds(target.kind).includes(patch.trackId)) {
+        ensureToast('Ese clip no puede ir en esa pista.');
+        return current;
+      }
+
+      let nextClip: EditorClip = { ...target, ...patch };
+      if (patch.trimStart !== undefined || patch.trimEnd !== undefined) {
+        nextClip = clampClipTrims(nextClip);
+      }
+
+      let next: EditorClip[];
+      if (patch.trackId !== undefined || patch.startTime !== undefined) {
+        const staged = current.map((clip) => (clip.id === clipId ? { ...nextClip, trackId: target.trackId, startTime: target.startTime } : clip));
+        next = placeClipFree(staged, clipId, nextClip.trackId, nextClip.startTime, projectFps).clips;
+      } else {
+        next = current.map((clip) => (clip.id === clipId ? nextClip : clip));
+        if (patch.speed !== undefined) {
+          // A slower clip gets longer: push the later clips of its track (ripple).
+          const delta = clipEnd(nextClip) - clipEnd(target);
+          if (delta > 0) {
+            next = next.map((clip) =>
+              clip.id !== clipId && clip.trackId === target.trackId && clip.startTime > target.startTime + 1e-6
+                ? { ...clip, startTime: snapToFrame(clip.startTime + delta, projectFps) }
+                : clip,
+            );
+          }
+        }
+        if (!isValidTrackLayout(next.filter((clip) => clip.trackId === nextClip.trackId))) {
+          ensureToast('No cabe: se superpondria demasiado con otro clip de la pista.');
+          return current;
+        }
       }
 
       if (options?.commitHistory !== false) {
         endHistoryTransaction();
         pushHistorySnapshot(current);
       }
-      return current
-        .map((clip) => {
-          if (clip.id !== clipId) {
-            return clip;
-          }
-
-          const nextClip = { ...clip, ...patch };
-
-          if (patch.trackId !== undefined || patch.startTime !== undefined) {
-            nextClip.startTime = constrainMoveWithinTrack(
-              current,
-              clipId,
-              nextClip.trackId,
-              nextClip.startTime,
-              clipDuration(nextClip),
-            );
-          }
-
-          if (patch.trimStart !== undefined) {
-            const constrained = constrainTrimStartWithinTrack(current, clip, nextClip.startTime, nextClip.trimStart);
-            nextClip.startTime = constrained.startTime;
-            nextClip.trimStart = constrained.trimStart;
-          }
-
-          if (patch.trimEnd !== undefined) {
-            nextClip.trimEnd = constrainTrimEndWithinTrack(current, nextClip, nextClip.trimEnd);
-            if (!isMediaClip(nextClip)) {
-              nextClip.duration = Math.max(nextClip.duration, nextClip.trimEnd);
-            }
-          }
-
-          return nextClip;
-        })
-        .map((clip, _index, updated) => {
-          // A slower clip gets longer: push the clips after it on the same track (ripple).
-          if (patch.speed === undefined || !target || clip.id === clipId || clip.trackId !== target.trackId || clip.startTime < clipEnd(target) - 0.001) {
-            return clip;
-          }
-          const changed = updated.find((candidate) => candidate.id === clipId);
-          const delta = changed ? clipEnd(changed) - clipEnd(target) : 0;
-          return delta > 0 ? { ...clip, startTime: clip.startTime + delta } : clip;
-        })
-        .sort(sortClips);
+      return next.sort(sortClips);
     });
   }
 
@@ -2712,7 +2277,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     setSelectedClipId((current) => (current === clipId ? null : current));
   }
 
-  function deleteSelectedClips() {
+  function deleteSelectedClips(ripple = false) {
     const ids = selectedClipIds.size > 0 ? selectedClipIds : selectedClipId ? new Set([selectedClipId]) : new Set<string>();
     const deletableIds = new Set([...ids].filter((id) => {
       const clip = clips.find((entry) => entry.id === id);
@@ -2729,11 +2294,12 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       pushHistorySnapshot(current);
       const removed = current.filter((clip) => deletableIds.has(clip.id));
       revokeClipResources(removed, current.filter((clip) => !deletableIds.has(clip.id)));
-      return current.filter((clip) => !deletableIds.has(clip.id));
+      return ripple ? rippleDelete(current, deletableIds, projectFps) : current.filter((clip) => !deletableIds.has(clip.id));
     });
     setSelectedClipIds((current) => new Set([...current].filter((id) => !deletableIds.has(id))));
     setSelectedClipId((current) => (current && deletableIds.has(current) ? null : current));
-    ensureToast(`${deletableIds.size} clip${deletableIds.size === 1 ? '' : 's'} eliminado${deletableIds.size === 1 ? '' : 's'}.`);
+    const plural = deletableIds.size === 1 ? '' : 's';
+    ensureToast(`${deletableIds.size} clip${plural} eliminado${plural}${ripple ? ' y hueco cerrado' : ''}.`);
   }
 
   function splitClip(clipId: string) {
@@ -2742,7 +2308,12 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       return;
     }
 
-    const pieces = splitClipAt(source, currentTime, createClipId());
+    if (isTrackLocked(source.trackId)) {
+      ensureToast('La pista esta bloqueada. Desbloqueala para cortar.');
+      return;
+    }
+
+    const pieces = splitClipAt(source, snapToFrame(currentTime, projectFps), createClipId());
     if (!pieces) {
       ensureToast('Mueve el cabezal dentro del clip para poder cortarlo.');
       return;
@@ -2757,13 +2328,63 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     ensureToast('Clip dividido en el cabezal actual.');
   }
 
-  function nudgeClip(clipId: string, amount: number) {
-    const target = clips.find((clip) => clip.id === clipId);
-    if (!target) {
+  /** Moves the selected clips (or `clipId`) by a number of frames. */
+  function nudgeClips(frames: number, clipId?: string) {
+    const ids = clipId ? new Set([clipId]) : selectedClipIds.size > 0 ? new Set(selectedClipIds) : selectedClipId ? new Set([selectedClipId]) : new Set<string>();
+    const movable = new Set([...ids].filter((id) => {
+      const clip = clips.find((entry) => entry.id === id);
+      return clip && !isTrackLocked(clip.trackId);
+    }));
+    if (movable.size === 0) {
       return;
     }
+    const next = moveClipsBy(clips, movable, frames / projectFps, projectFps);
+    if (!next) {
+      ensureToast('No hay espacio: el clip chocaria con otro.');
+      return;
+    }
+    endHistoryTransaction();
+    pushHistorySnapshot(clips);
+    setClips(next);
+  }
 
-    updateClip(clipId, { startTime: Math.max(0, target.startTime + amount) });
+  /** Inspector timecode fields: sets an edge like a trim drag would. */
+  function trimSelectedEdge(clipId: string, edge: 'start' | 'end', time: number) {
+    const clip = clips.find((entry) => entry.id === clipId);
+    if (!clip || isTrackLocked(clip.trackId)) {
+      return;
+    }
+    const next = trimClipEdge(clips, clipId, edge, time, projectFps);
+    if (next === clips) {
+      ensureToast('Ese largo no es posible: limite del medio o de la pista.');
+      return;
+    }
+    endHistoryTransaction();
+    pushHistorySnapshot(clips);
+    setClips(next);
+  }
+
+  /** Clip edges across all tracks, for jumping between edit points. */
+  function editPoints() {
+    const points = new Set<number>([0]);
+    clips.forEach((clip) => {
+      points.add(snapToFrame(clip.startTime, projectFps));
+      points.add(snapToFrame(clipEnd(clip), projectFps));
+    });
+    return [...points].sort((a, b) => a - b);
+  }
+
+  function jumpToEditPoint(direction: 1 | -1) {
+    const points = editPoints();
+    const here = snapToFrame(currentTime, projectFps);
+    const target = direction > 0 ? points.find((point) => point > here + 1e-6) : [...points].reverse().find((point) => point < here - 1e-6);
+    if (target !== undefined) {
+      seekTo(target);
+    }
+  }
+
+  function stepFrames(frames: number) {
+    seekTo(Math.max(0, (frameOf(currentTime, projectFps) + frames) / projectFps));
   }
 
   function duplicateClip(clipId: string) {
@@ -2843,15 +2464,11 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     ensureToast('Clip pegado en el playhead.');
   }
 
-  function jumpPlayhead(amount: number) {
-    seekTo(currentTime + amount);
-  }
-
   function commitTimelineTimeInput() {
-    const parsed = parsePreciseTimeInput(timelineTimeInput);
-    if (parsed === null || Number.isNaN(parsed)) {
-      setTimelineTimeInput(formatPreciseTime(currentTime));
-      ensureToast('Usa un tiempo valido como 12.5 o 01:12.250.');
+    const parsed = parseTimecode(timelineTimeInput, projectFps);
+    if (parsed === null) {
+      setTimelineTimeInput(formatTimecode(currentTime, projectFps));
+      ensureToast('Usa un tiempo valido: 00:00:12:15, 12.5, 1:02 o 45f.');
       return;
     }
 
@@ -2936,6 +2553,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     const id = `${prefix}-${Date.now()}`;
     const label = kind === 'audio' ? `A${count} Audio` : kind === 'overlay' ? `T${count} Texto` : `V${count} Video`;
 
+    endHistoryTransaction();
+    pushHistorySnapshot(clips);
     setTracks((current) => [...current, { id, label, kind }]);
     ensureToast(`Canal agregado: ${label}.`);
   }
@@ -2956,6 +2575,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       return;
     }
 
+    endHistoryTransaction();
+    pushHistorySnapshot(clips);
     setTracks((current) => current.filter((entry) => entry.id !== trackId));
     setCollapsedTrackIds((current) => {
       const next = new Set(current);
@@ -3031,6 +2652,22 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     return value < 0 ? `Izq ${Math.round(Math.abs(value) * 100)}%` : `Der ${Math.round(value * 100)}%`;
   }
 
+  function changeEditMode(mode: PlaceMode) {
+    setEditMode(mode);
+    window.localStorage.setItem('studio-recorder-edit-mode', mode);
+    ensureToast(mode === 'free' ? 'Modo libre: los clips quedan donde los sueltas.' : 'Modo ripple: insertar empuja y mover no deja huecos.');
+  }
+
+  function fitTimelineToWindow() {
+    const scroller = timelineScrollRef.current;
+    if (!scroller || totalDuration <= 0) {
+      return;
+    }
+    const available = scroller.clientWidth - TIMELINE_LABEL_WIDTH - 48;
+    setZoom(clamp(available / totalDuration, MIN_ZOOM, MAX_ZOOM));
+    scroller.scrollLeft = 0;
+  }
+
   function toggleSnap() {
     setSnapEnabled((current) => {
       const next = !current;
@@ -3089,6 +2726,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       updatedAt: new Date().toISOString(),
       duration: totalDuration,
       format: projectFormat,
+      fps: projectFps,
       tracks,
       trackVolumes,
       trackPans,
@@ -3588,7 +3226,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
               {activeSidebarSection === 'transitions' ? (
                 <TransitionsPanel
                   selected={selectedClip}
-                  onApply={(side, value) => selectedClip && updateClip(selectedClip.id, { [side]: value })}
+                  onApply={(side, value) => selectedClip && applyClipTransition(selectedClip, side, value)}
                   onDissolveTrack={applyDissolveToTrack}
                 />
               ) : null}
@@ -3608,10 +3246,10 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                 <div className="mb-3 flex flex-wrap items-center gap-2">
                   <div className="flex items-center gap-0.5">
                     <button type="button" title="Ir al inicio (Home)" aria-label="Ir al inicio" className="ui-btn ui-btn-ghost ui-icon-btn" onClick={() => seekTo(0)}><ToolbarIcon name="rewind" /></button>
-                    <button type="button" title="Retroceder 0.1s" aria-label="Retroceder 0.1 segundos" className="ui-btn ui-btn-ghost ui-icon-btn" onClick={() => jumpPlayhead(-0.1)}><ToolbarIcon name="rewind-small" /></button>
+                    <button type="button" title="Fotograma anterior (←)" aria-label="Fotograma anterior" className="ui-btn ui-btn-ghost ui-icon-btn" onClick={() => stepFrames(-1)}><ToolbarIcon name="rewind-small" /></button>
                     <button type="button" title={isPlaying ? 'Pausar (Espacio)' : 'Reproducir (Espacio)'} aria-label={isPlaying ? 'Pausar' : 'Reproducir'} className="ui-btn ui-icon-btn ui-btn-primary mx-0.5" onClick={togglePlayback}><ToolbarIcon name={isPlaying ? 'pause' : 'play'} /></button>
-                    <button type="button" title="Avanzar 0.1s" aria-label="Avanzar 0.1 segundos" className="ui-btn ui-btn-ghost ui-icon-btn" onClick={() => jumpPlayhead(0.1)}><ToolbarIcon name="forward-small" /></button>
-                    <span className="ml-2 font-mono text-xs tabular-nums text-zinc-300">{formatPreciseTime(currentTime)}<span className="text-zinc-600"> / {formatSeconds(totalDuration)}</span></span>
+                    <button type="button" title="Fotograma siguiente (→)" aria-label="Fotograma siguiente" className="ui-btn ui-btn-ghost ui-icon-btn" onClick={() => stepFrames(1)}><ToolbarIcon name="forward-small" /></button>
+                    <span className="ml-2 font-mono text-xs tabular-nums text-zinc-300">{formatTime(currentTime)}<span className="text-zinc-600"> / {formatTime(totalDuration)}</span></span>
                   </div>
 
                   <div className="ml-auto flex items-center gap-2">
@@ -3731,8 +3369,19 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                           onCopy={() => copyClip(selectedClip.id)}
                           onDuplicate={duplicateSelectedClips}
                           onDelete={() => deleteClip(selectedClip.id)}
-                          onNudge={(amount) => nudgeClip(selectedClip.id, amount)}
+                          onNudge={(frames) => nudgeClips(frames, selectedClip.id)}
+                          onTrimEdge={(edge, time) => trimSelectedEdge(selectedClip.id, edge, time)}
+                          onTransition={(side, value) => applyClipTransition(selectedClip, side, value)}
                           onToggleReverse={() => toggleClipReverse(selectedClip)}
+                          fps={projectFps}
+                          overlapIn={(() => {
+                            const outgoing = overlapBefore(clips, selectedClip);
+                            return outgoing ? { type: selectedClip.transitionIn?.type ?? 'dissolve', duration: clipEnd(outgoing) - selectedClip.startTime } : null;
+                          })()}
+                          overlapOut={(() => {
+                            const incoming = overlapAfter(clips, selectedClip);
+                            return incoming ? { type: incoming.transitionIn?.type ?? 'dissolve', duration: clipEnd(selectedClip) - incoming.startTime } : null;
+                          })()}
                         />
                       </div>
                     ) : (
@@ -3779,8 +3428,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                   commitTimelineTimeInput();
                 }
               }}
-              title="Escribe un tiempo y pulsa Enter"
-              className="ui-input h-7 w-24 shrink-0 font-mono text-xs"
+              title="Ir a: 00:00:12:15, 12.5 s, 1:02 o 45f. Enter para saltar."
+              className="ui-input h-7 w-28 shrink-0 font-mono text-xs"
             />
             {selectedClipIds.size > 1 ? <span className="ui-badge shrink-0 bg-emerald-400/10 text-emerald-200">{selectedClipIds.size} seleccionados</span> : null}
             <div className="ui-divider" />
@@ -3798,11 +3447,24 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
               <button type="button" title="Mover a pista inferior" aria-label="Mover a pista inferior" className="ui-btn ui-btn-ghost ui-btn-sm ui-icon-btn" onClick={() => selectedClip && moveClipToAdjacentTrack(selectedClip.id, 1)} disabled={!selectedClip}><ToolbarIcon name="down" /></button>
             </div>
             <div className="ui-divider" />
-            <button type="button" title={snapEnabled ? 'Snap activado' : 'Snap desactivado'} aria-label="Alternar snap" aria-pressed={snapEnabled} className="ui-btn ui-btn-ghost ui-btn-sm ui-icon-btn" data-active={snapEnabled} onClick={toggleSnap}><ToolbarIcon name="snap" /></button>
+            <div className="ui-segmented shrink-0" role="radiogroup" aria-label="Modo de edicion">
+              <button type="button" role="radio" aria-checked={editMode === 'free'} className="ui-segment px-2 text-[11px]" data-active={editMode === 'free'} onClick={() => changeEditMode('free')} title="Libre: el clip queda donde lo sueltas. Superponer en la misma pista crea una transicion.">Libre</button>
+              <button type="button" role="radio" aria-checked={editMode === 'ripple'} className="ui-segment px-2 text-[11px]" data-active={editMode === 'ripple'} onClick={() => changeEditMode('ripple')} title="Ripple: insertar empuja a los demas y mover no deja huecos.">Ripple</button>
+            </div>
+            <button type="button" title={snapEnabled ? 'Iman activado (N)' : 'Iman desactivado (N)'} aria-label="Alternar iman" aria-pressed={snapEnabled} className="ui-btn ui-btn-ghost ui-btn-sm ui-icon-btn" data-active={snapEnabled} onClick={toggleSnap}><ToolbarIcon name="snap" /></button>
+            <button type="button" title="Borrar y cerrar hueco (Shift + Supr)" aria-label="Borrar y cerrar hueco" className="ui-btn ui-btn-ghost ui-btn-sm px-2 text-[11px]" onClick={() => deleteSelectedClips(true)} disabled={!selectedClip}>Ripple ⌫</button>
+            <label className="flex shrink-0 items-center gap-1.5 text-[11px] text-zinc-500" htmlFor="editor-fps" title="Fotogramas por segundo del proyecto: los clips se alinean a estos fotogramas">
+              <select id="editor-fps" className="ui-select h-7 px-1.5 text-[11px]" value={projectFps} onChange={(event) => setProjectFps(normalizeFps(Number(event.target.value)))}>
+                {PROJECT_FPS_OPTIONS.map((fps) => (
+                  <option key={fps} value={fps}>{fps} fps</option>
+                ))}
+              </select>
+            </label>
             <label className="flex shrink-0 items-center gap-2 text-[11px] text-zinc-500" htmlFor="editor-zoom">
               Zoom
-              <input id="editor-zoom" type="range" min="40" max="180" value={zoom} onChange={(event) => setZoomAroundPlayhead(Number(event.target.value))} className="ui-range w-24" />
+              <input id="editor-zoom" type="range" min="0" max="100" step="0.5" value={sliderFromZoom(zoom)} onChange={(event) => setZoomAroundPlayhead(zoomFromSlider(Number(event.target.value)))} className="ui-range w-24" />
             </label>
+            <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm px-2 text-[11px]" title="Ajustar la timeline a la ventana" onClick={fitTimelineToWindow}>Ajustar</button>
             <div className="ml-auto flex shrink-0 items-center gap-1">
               <span className="mr-1 text-[11px] text-zinc-500">Pista</span>
               <button type="button" className="ui-btn ui-btn-sm" onClick={() => addTrack('video')}>+ Video</button>
@@ -3871,7 +3533,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                     }}
                   />
                   <span className={[ 'absolute -left-10 -top-7 rounded-lg border px-2 py-1 text-[10px] font-medium shadow-lg backdrop-blur', isTimelineScrubbing ? 'border-rose-300/40 bg-rose-400/20 text-rose-50' : 'border-white/10 bg-slate-950/90 text-slate-200' ].join(' ')}>
-                    {formatPreciseTime(currentTime)}
+                    {formatTime(currentTime)}
                   </span>
                 </div>
                 {timelineHoverTime !== null ? (
@@ -3880,7 +3542,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                     style={{ left: TIMELINE_LABEL_WIDTH + timelineHoverTime * zoom }}
                   >
                     <span className="absolute -left-10 -top-7 rounded-lg border border-sky-300/30 bg-sky-400/15 px-2 py-1 text-[10px] font-medium text-sky-50 shadow-lg backdrop-blur">
-                      {formatPreciseTime(timelineHoverTime)}
+                      {formatTime(timelineHoverTime)}
                     </span>
                   </div>
                 ) : null}
@@ -3947,6 +3609,19 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                         getCompatibleTrackIds={getCompatibleTrackIds}
                         updateLibraryDropIndicator={updateLibraryDropIndicator}
                         insertLibraryClipIntoTrack={insertLibraryClipIntoTrack}
+                        fps={projectFps}
+                        onTransitionType={(incomingId, type) => {
+                          const incoming = clips.find((clip) => clip.id === incomingId);
+                          if (incoming) {
+                            applyClipTransition(incoming, 'transitionIn', { type, duration: 0 });
+                          }
+                        }}
+                        onTransitionRemove={(incomingId) => {
+                          const incoming = clips.find((clip) => clip.id === incomingId);
+                          if (incoming) {
+                            applyClipTransition(incoming, 'transitionIn', undefined);
+                          }
+                        }}
                       />
                     );
                   })}
@@ -3965,7 +3640,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                         <span className="mt-1 block text-[11px] text-slate-300">{activeClip.kind} · {clipDuration(activeClip).toFixed(1)}s</span>
                         {dropIndicator ? (
                           <span className="mt-1 block text-[11px] text-emerald-100">
-                            {formatPreciseTime(dropIndicator.startTime)} · {dropIndicator.deltaSeconds >= 0 ? '+' : ''}{dropIndicator.deltaSeconds.toFixed(2)}s
+                            {formatTime(dropIndicator.startTime)} · {dropIndicator.deltaSeconds >= 0 ? '+' : ''}{dropIndicator.deltaSeconds.toFixed(2)}s
                           </span>
                         ) : null}
                       </div>

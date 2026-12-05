@@ -163,7 +163,7 @@ export function TransitionsPanel({ selected, onApply, onDissolveTrack }: Transit
   const [side, setSide] = useState<'transitionIn' | 'transitionOut'>('transitionIn');
 
   if (!selected || !isVisualClip(selected)) {
-    return <EmptyHint>Selecciona un clip de video, imagen o texto para aplicarle una transicion de entrada o salida.</EmptyHint>;
+    return <EmptyHint>Selecciona un clip de video, imagen o texto. Junto a un corte, la transicion superpone los dos clips; en un borde libre anima la entrada o salida. Tambien puedes arrastrar un clip sobre otro en la misma pista.</EmptyHint>;
   }
 
   const current = selected[side];
@@ -210,7 +210,7 @@ export function TransitionsPanel({ selected, onApply, onDissolveTrack }: Transit
       </div>
       <div className="ui-card space-y-2 p-3">
         <p className="text-[13px] font-medium text-zinc-100">Disolvencia en toda la pista</p>
-        <p className="ui-hint">Aplica una disolvencia cruzada en cada corte entre clips pegados de esta pista.</p>
+        <p className="ui-hint">Convierte cada corte de esta pista en una superposicion con disolvencia. Usa el material sobrante de los clips; si no alcanza, adelanta los clips siguientes.</p>
         <button type="button" className="ui-btn w-full" onClick={() => onDissolveTrack(selected, duration)}>
           Aplicar en todos los cortes
         </button>
