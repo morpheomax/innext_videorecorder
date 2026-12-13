@@ -1,6 +1,6 @@
 # Estado de Sesion — Studio Recorder
 
-Fecha: 2026-12-05
+Fecha: 2026-12-13
 
 ## Fase actual
 - Roadmap por fases 0-5 completado en la rama `improvements/phase-0-1`.
@@ -105,3 +105,10 @@ Fecha: 2026-12-05
 ## Cierre de jornada
 - Estado actualizado en `docs/PROJECT_MEMORY_GRAPH.md`.
 - Proxima sesion: comenzar por el bloque `Tomorrow Resume` del grafo.
+
+## Dispositivos, IA y analitica (2026-12-13)
+- Dispositivos: `normalizeDevices` (capture-manager) oculta los placeholders sin permiso (antes salia "Camara 1" falsa y escondia el aviso de permisos), quita los alias "Predeterminado/Comunicaciones" de Chrome, marca camaras/microfonos virtuales (OBS, Teams, Zoom, BlackHole...) y los ordena al final, y lista las salidas de audio. El estudio detecta desconexiones (`devicechange` y track `ended`): libera el dispositivo y avisa, y si se desconecta el micro grabando la grabacion sigue. Estado de permisos en espanol y reactivo (`permissions.query` onchange).
+- IA: `src/features/agent/` (schema, tools, bridge, prompt). 27 herramientas con JSON Schema sobre las mismas operaciones del modelo; cada edicion es un paso de deshacer (`flushSync`). Publicadas en `window.studioRecorder` (call/run/getState/tools) y en WebMCP `navigator.modelContext` si existe. Panel Proyectos > "Editar con IA" para chats: copia instrucciones + proyecto y ejecuta el JSON de respuesta. `get_frame` devuelve JPEG del fotograma; `find_silences` usa los peaks.
+- Analitica: GTM-PDV9CBT7 + GA4 G-LGBM8WMVJ6 (en `src/site.ts`), solo en el host de produccion y solo tras aceptar el aviso (Consent Mode v2 basico, publicidad siempre denegada). Preferencias en el pie y en /privacidad#analitica. Forzar en local: `localStorage.setItem('sr-analytics-force','1')`.
+- Pruebas: 152 unitarias, 17 e2e (nuevas: API de IA + panel de script + export, desconexion de camara, consentimiento de analitica).
+- Pendiente/limites: la salida de audio del editor aun no es seleccionable (se listan las salidas); WebMCP es experimental.

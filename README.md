@@ -68,6 +68,24 @@ Studio Recorder is designed around local-first processing.
 - Recordings stay in your browser
 - Projects are stored locally in IndexedDB
 - You can delete all local data from the app
+- Visitor analytics (Google Tag Manager `GTM-PDV9CBT7` + GA4 `G-LGBM8WMVJ6`, configured in `src/site.ts`) load only after the visitor accepts the consent notice (Consent Mode v2, ad storage always denied), and only on the production host. Force it elsewhere with `localStorage.setItem('sr-analytics-force', '1')`.
+
+## Editing with AI agents
+
+While the editor is open, the page exposes `window.studioRecorder` (code in `src/features/agent/`):
+
+```js
+studioRecorder.tools;                         // name, description and JSON Schema of each tool
+await studioRecorder.call('get_project');     // tracks, clips (ids, times), markers, media pool
+await studioRecorder.call('add_text', { text: 'Hola', start: 0, template: 'title' });
+await studioRecorder.call('get_frame', { time: 2 }); // { image: 'data:image/jpeg;base64,...' }
+await studioRecorder.run([{ tool: 'remove_range', args: { start: 12, end: 15 } }]);
+```
+
+- Each edit is one undo step and uses the same model operations as the UI (locked tracks, source limits and overlap rules apply).
+- Tools: read (`get_project`, `list_capabilities`, `get_frame`, `find_silences`), edit (`add_media`, `add_text`, `add_captions`, `split_clip`, `trim_clip`, `move_clip`, `delete_clips`, `remove_range`, `update_clip`, `set_keyframe`, `apply_animation`, `add_effect`, `remove_effect`, `set_transition`, `add_marker`, `add_track`, `normalize_audio`, `set_project`), transport (`seek`, `playback`, `undo`, `redo`) and output (`save_project`, `export_video`).
+- With WebMCP (`navigator.modelContext`, experimental) the same tools are registered as `studio_*`.
+- Chat assistants: *Proyectos › Editar con IA* copies instructions plus the project summary and runs the JSON script the assistant answers with.
 
 See `docs/SECURITY.md` for the current privacy and security notes.
 

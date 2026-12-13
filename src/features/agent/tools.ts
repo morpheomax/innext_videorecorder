@@ -1,0 +1,1003 @@
+/**
+ * Editing tools for AI agents (LLMs). Each tool has a name, a description written for a model,
+ * a JSON Schema for its arguments and a handler. Timeline edits are computed with the same pure
+ * operations the editor UI uses and applied through `AgentEnv.commit` as one undo step, so
+ * anything an agent does can be undone with Ctrl/Cmd + Z and looks exactly like a manual edit.
+ *
+ * Published three ways (see bridge.ts): `window.studioRecorder` (for agents that drive the page
+ * with a browser tool), WebMCP `navigator.modelContext` (browser-native agent tools) and the
+ * "Script de edicion" dialog (paste a JSON list of calls written by any chat assistant).
+ */
+import type { StudioFormat } from '../../core/compositor/stream-compositor';
+import { TRANSITION_TYPES } from '../../core/engine/composition';
+import { ANIMATION_PRESETS, applyAnimationPreset } from '../editor/model/animation-presets';
+import { AUDIO_PEAKS_PER_SECOND } from '../editor/model/audio';
+import { createTransitionAtCut, isValidTrackLayout, listCuts, overlapBefore, placeClipFree, removeTransition, rippleDelete, trimClipEdge } from '../editor/model/edit-ops';
+import { BLEND_MODES, createEffect, EFFECT_DEFINITIONS, setEffectKeyframe } from '../editor/model/effects';
+import { KEYFRAME_PROPERTIES, setKeyframe } from '../editor/model/keyframes';
+import { LOUDNESS_TARGETS } from '../editor/model/loudness';
+import { addMarker, MARKER_COLORS, type TimelineMarker } from '../editor/model/markers';
+import { CAPTION_STYLE, TEXT_TEMPLATES } from '../editor/model/presets';
+import { extractRange, liftRange } from '../editor/model/range';
+import { formatTimecode, parseTimecode, PROJECT_FPS_OPTIONS, snapToFrame } from '../editor/model/time';
+import { splitClipAt } from '../editor/timeline-ops';
+import { clipDuration, clipEnd, clipSpeed, isMediaClip, isVisualClip, sortClips } from '../editor/timeline-utils';
+import type { EditorClip, EditorTrackDefinition, EffectType, KeyframeEasing, KeyframeProperty, TransitionType } from '../editor/types';
+import { ArgumentError, validateArgs, type JsonSchema } from './schema';
+
+export const AGENT_API_VERSION = '1.0';
+
+export interface AgentMedia {
+  id: string;
+  name: string;
+  kind: 'video' | 'audio' | 'image';
+  duration: number;
+}
+
+/** Everything a tool may read. Times are in seconds on the timeline. */
+export interface AgentState {
+  name: string;
+  format: StudioFormat;
+  fps: number;
+  playhead: number;
+  duration: number;
+  isPlaying: boolean;
+  clips: EditorClip[];
+  tracks: EditorTrackDefinition[];
+  lockedTrackIds: string[];
+  markers: TimelineMarker[];
+  inPoint: number | null;
+  outPoint: number | null;
+  media: AgentMedia[];
+  selectedClipIds: string[];
+}
+
+export interface AgentChanges {
+  clips?: EditorClip[];
+  markers?: TimelineMarker[];
+  inPoint?: number | null;
+  outPoint?: number | null;
+  /** Clips to select after the change (shows them in the inspector). */
+  select?: string[];
+}
+
+export interface ExportOptions {
+  format: 'mp4' | 'webm';
+  resolution: 720 | 1080 | 2160;
+  fps: 24 | 30 | 60;
+  start?: number;
+  end?: number;
+}
+
+/** What the editor provides to the tools. */
+export interface AgentEnv {
+  getState(): AgentState;
+  /** Applies the changes as one undo step. */
+  commit(changes: AgentChanges): void;
+  makeId(prefix: string): string;
+  /** A full-length clip for a media pool entry, with its own object URL; null if unknown. */
+  mediaTemplate(mediaId: string): EditorClip | null;
+  seek(time: number): void;
+  play(): void;
+  pause(): void;
+  undo(): boolean;
+  redo(): boolean;
+  normalize(clipId: string, target: string): Promise<string>;
+  exportVideo(options: ExportOptions): Promise<{ fileName: string; sizeBytes: number; seconds: number }>;
+  saveProject(name?: string): Promise<string>;
+  setProject(patch: { name?: string; format?: StudioFormat; fps?: number }): void;
+  /** JPEG data URL of the composed frame at a timeline time. */
+  captureFrame(time: number, maxWidth: number): Promise<string>;
+  /** Peak levels (0..1, 50 per second of source media) of a clip's media, or null. */
+  getPeaks(clipId: string): Promise<Float32Array | null>;
+  addTrack(kind: 'video' | 'audio' | 'overlay'): string;
+}
+
+export interface AgentResult {
+  ok: boolean;
+  message: string;
+  data?: unknown;
+  /** JPEG data URL (get_frame). */
+  image?: string;
+}
+
+export interface AgentTool {
+  name: string;
+  title: string;
+  description: string;
+  inputSchema: Extract<JsonSchema, { type: 'object' }>;
+  /** Does not change the project. */
+  readOnly?: boolean;
+  run(args: Record<string, unknown>, env: AgentEnv): AgentResult | Promise<AgentResult>;
+}
+
+export class ToolError extends Error {}
+
+// ----- helpers -----
+
+const round = (value: number) => Math.round(value * 1000) / 1000;
+const time = (description: string): JsonSchema => ({ type: ['number', 'string'], description: `${description} Seconds (12.5) or timecode ("00:00:12:15").` });
+
+function seconds(value: unknown, fps: number, name: string): number {
+  if (typeof value === 'number') {
+    if (value < 0) {
+      throw new ToolError(`${name} cannot be negative.`);
+    }
+    return value;
+  }
+  const parsed = parseTimecode(String(value), fps);
+  if (parsed === null || parsed < 0) {
+    throw new ToolError(`${name} "${String(value)}" is not a valid time. Use seconds (12.5) or hh:mm:ss:ff.`);
+  }
+  return parsed;
+}
+
+function findClip(state: AgentState, clipId: unknown) {
+  const clip = state.clips.find((entry) => entry.id === clipId);
+  if (!clip) {
+    throw new ToolError(`No clip with id "${String(clipId)}". Call get_project to see the clip ids.`);
+  }
+  return clip;
+}
+
+function trackKindFor(kind: EditorClip['kind']) {
+  return kind === 'audio' ? 'audio' : kind === 'text' || kind === 'adjustment' ? 'overlay' : 'video';
+}
+
+function compatibleTracks(state: AgentState, kind: EditorClip['kind']) {
+  return state.tracks.filter((track) => track.kind === trackKindFor(kind));
+}
+
+function assertUnlocked(state: AgentState, trackId: string) {
+  if (state.lockedTrackIds.includes(trackId)) {
+    throw new ToolError(`Track ${trackId} is locked. Unlock it in the editor first.`);
+  }
+}
+
+function resolveTrack(state: AgentState, kind: EditorClip['kind'], requested: unknown, start: number, length: number) {
+  const tracks = compatibleTracks(state, kind);
+  if (tracks.length === 0) {
+    throw new ToolError(`There is no ${trackKindFor(kind)} track. Call add_track first.`);
+  }
+  if (requested !== undefined) {
+    const track = tracks.find((entry) => entry.id === requested);
+    if (!track) {
+      throw new ToolError(`A ${kind} clip cannot go on track "${String(requested)}". Valid tracks: ${tracks.map((entry) => entry.id).join(', ')}.`);
+    }
+    assertUnlocked(state, track.id);
+    return track.id;
+  }
+  const free = (trackId: string) => !state.clips.some((clip) => clip.trackId === trackId && clip.startTime < start + length - 1e-6 && clipEnd(clip) > start + 1e-6);
+  const preferred = kind === 'audio' ? 'audio-1' : kind === 'video' || kind === 'image' ? 'video-1' : undefined;
+  const ordered = [...tracks].sort((a, b) => Number(b.id === preferred) - Number(a.id === preferred));
+  const open = ordered.filter((track) => !state.lockedTrackIds.includes(track.id));
+  const choice = open.find((track) => free(track.id)) ?? open[0];
+  if (!choice) {
+    throw new ToolError(`Every ${trackKindFor(kind)} track is locked.`);
+  }
+  return choice.id;
+}
+
+/** Places a new clip and reports where it landed. */
+function placeNew(state: AgentState, clip: EditorClip) {
+  const result = placeClipFree([...state.clips, clip], clip.id, clip.trackId, clip.startTime, state.fps);
+  const placed = result.clips.find((entry) => entry.id === clip.id);
+  if (!placed) {
+    throw new ToolError('The clip could not be placed.');
+  }
+  return { clips: result.clips, placed, adjusted: result.adjusted };
+}
+
+function describeClip(clip: EditorClip, fps: number) {
+  const animated = Object.entries(clip.keyframes ?? {})
+    .filter(([, keys]) => keys && keys.length > 0)
+    .map(([property]) => property);
+  return {
+    id: clip.id,
+    kind: clip.kind,
+    name: clip.name,
+    track: clip.trackId,
+    start: round(clip.startTime),
+    end: round(clipEnd(clip)),
+    duration: round(clipDuration(clip)),
+    timecode: `${formatTimecode(clip.startTime, fps)} - ${formatTimecode(clipEnd(clip), fps)}`,
+    ...(isMediaClip(clip) ? { sourceIn: round(clip.trimStart), sourceOut: round(clip.trimEnd), sourceDuration: round(clip.duration) } : {}),
+    ...(clip.text ? { text: clip.text } : {}),
+    ...(clip.caption ? { caption: true } : {}),
+    ...(clipSpeed(clip) !== 1 ? { speed: clipSpeed(clip) } : {}),
+    ...(clip.reversed ? { reversed: true } : {}),
+    ...(clip.kind !== 'text' && clip.kind !== 'image' && clip.kind !== 'adjustment' ? { volume: clip.volume, muted: clip.muted } : {}),
+    ...(isVisualClip(clip) ? { x: clip.x ?? 0.5, y: clip.y ?? 0.5, scale: clip.scale ?? 1, opacity: clip.opacity ?? 1, rotation: clip.rotation ?? 0 } : {}),
+    ...(clip.effects?.length ? { effects: clip.effects.map((effect) => ({ id: effect.id, type: effect.type, enabled: effect.enabled })) } : {}),
+    ...(clip.transitionIn ? { transitionIn: clip.transitionIn } : {}),
+    ...(clip.transitionOut ? { transitionOut: clip.transitionOut } : {}),
+    ...(clip.fadeIn ? { fadeIn: clip.fadeIn } : {}),
+    ...(clip.fadeOut ? { fadeOut: clip.fadeOut } : {}),
+    ...(clip.filter && clip.filter !== 'none' ? { filter: clip.filter } : {}),
+    ...(clip.blendMode ? { blendMode: clip.blendMode } : {}),
+    ...(animated.length > 0 ? { animated } : {}),
+  };
+}
+
+/** Compact project description an LLM can reason about. */
+export function describeProject(state: AgentState) {
+  return {
+    apiVersion: AGENT_API_VERSION,
+    name: state.name,
+    format: state.format,
+    fps: state.fps,
+    duration: round(state.duration),
+    playhead: round(state.playhead),
+    isPlaying: state.isPlaying,
+    tracks: state.tracks.map((track) => ({
+      id: track.id,
+      label: track.label,
+      kind: track.kind,
+      ...(state.lockedTrackIds.includes(track.id) ? { locked: true } : {}),
+      clips: state.clips.filter((clip) => clip.trackId === track.id).length,
+    })),
+    clips: [...state.clips].sort(sortClips).map((clip) => describeClip(clip, state.fps)),
+    markers: state.markers.map((marker) => ({ id: marker.id, time: round(marker.time), label: marker.label, color: marker.color })),
+    range: state.inPoint !== null || state.outPoint !== null ? { in: state.inPoint, out: state.outPoint } : null,
+    media: state.media,
+    selectedClipIds: state.selectedClipIds,
+    notes: 'Tracks are listed top to bottom: upper tracks draw over lower ones. Times are seconds on the timeline. x/y are 0..1 of the frame (0.5 = center).',
+  };
+}
+
+/** Silent stretches of a clip (timeline seconds) from its peak levels. */
+export function findSilentRanges(clip: EditorClip, peaks: Float32Array, thresholdDb: number, minDuration: number, peaksPerSecond = AUDIO_PEAKS_PER_SECOND) {
+  const threshold = 10 ** (thresholdDb / 20);
+  const speed = clipSpeed(clip);
+  const step = 1 / peaksPerSecond;
+  const ranges: Array<{ start: number; end: number }> = [];
+  let runStart: number | null = null;
+  const length = clipDuration(clip);
+  for (let local = 0; local <= length + 1e-9; local += step / speed) {
+    const media = clip.reversed ? clip.trimEnd - local * speed : clip.trimStart + local * speed;
+    const index = Math.floor(media * peaksPerSecond);
+    const level = index >= 0 && index < peaks.length ? peaks[index] : 0;
+    const silent = level < threshold && local < length;
+    if (silent && runStart === null) {
+      runStart = local;
+    } else if (!silent && runStart !== null) {
+      if (local - runStart >= minDuration) {
+        ranges.push({ start: round(clip.startTime + runStart), end: round(clip.startTime + local) });
+      }
+      runStart = null;
+    }
+  }
+  if (runStart !== null && length - runStart >= minDuration) {
+    ranges.push({ start: round(clip.startTime + runStart), end: round(clipEnd(clip)) });
+  }
+  return ranges;
+}
+
+/** Clip fields an agent may set with update_clip. */
+const CLIP_FIELDS: Record<string, JsonSchema> = {
+  name: { type: 'string' },
+  text: { type: 'string', description: 'Text clips only. Use \\n for line breaks.' },
+  fontSize: { type: 'number', minimum: 8, maximum: 300, description: 'Pixels at 1080p.' },
+  color: { type: 'string', description: 'Text color, CSS hex like #ffffff.' },
+  background: { type: 'string', description: 'Text box color (CSS color) or "transparent".' },
+  x: { type: 'number', minimum: -0.5, maximum: 1.5, description: 'Horizontal center, 0..1 of the frame width.' },
+  y: { type: 'number', minimum: -0.5, maximum: 1.5, description: 'Vertical center, 0..1 of the frame height.' },
+  scale: { type: 'number', minimum: 0.05, maximum: 4 },
+  rotation: { type: 'number', minimum: -360, maximum: 360, description: 'Degrees.' },
+  opacity: { type: 'number', minimum: 0, maximum: 1 },
+  volume: { type: 'number', minimum: 0, maximum: 2, description: '1 = original level.' },
+  muted: { type: 'boolean' },
+  speed: { type: 'number', minimum: 0.25, maximum: 4, description: 'Media clips only. 2 = twice as fast (half as long).' },
+  reversed: { type: 'boolean', description: 'Media clips only. Plays backwards (audio is muted).' },
+  fadeIn: { type: 'number', minimum: 0, maximum: 30, description: 'Seconds of fade from transparent/silent.' },
+  fadeOut: { type: 'number', minimum: 0, maximum: 30, description: 'Seconds of fade to transparent/silent.' },
+  filter: { type: 'string', enum: ['none', 'warm', 'cool', 'mono', 'dramatic'] },
+  blendMode: { type: 'string', enum: BLEND_MODES.map((mode) => mode.value) },
+  fit: { type: 'string', enum: ['cover', 'contain'], description: 'cover fills the frame (crops), contain shows it all.' },
+  caption: { type: 'boolean', description: 'Text clips: mark as subtitle (exported to SRT/VTT).' },
+};
+
+const ADJUSTMENT_FIELDS: Record<string, JsonSchema> = {
+  brightness: { type: 'number', minimum: -1, maximum: 1 },
+  contrast: { type: 'number', minimum: -1, maximum: 1 },
+  saturation: { type: 'number', minimum: -1, maximum: 1 },
+  temperature: { type: 'number', minimum: -1, maximum: 1, description: 'Negative = cooler (blue), positive = warmer (orange).' },
+  hue: { type: 'number', minimum: -180, maximum: 180 },
+  blur: { type: 'number', minimum: 0, maximum: 40 },
+  vignette: { type: 'number', minimum: 0, maximum: 1 },
+};
+
+const AUDIO_FIELDS: Record<string, JsonSchema> = {
+  gainDb: { type: 'number', minimum: -24, maximum: 24 },
+  eqLow: { type: 'number', minimum: -12, maximum: 12, description: 'dB at 200 Hz.' },
+  eqMid: { type: 'number', minimum: -12, maximum: 12, description: 'dB at 1.5 kHz.' },
+  eqHigh: { type: 'number', minimum: -12, maximum: 12, description: 'dB at 5 kHz.' },
+  highpass: { type: 'number', minimum: 0, maximum: 400, description: 'Hz, removes rumble below it (0 = off).' },
+  compressor: { type: 'boolean' },
+  compThreshold: { type: 'number', minimum: -60, maximum: 0 },
+  compRatio: { type: 'number', minimum: 1, maximum: 20 },
+  duck: { type: 'boolean', description: 'Lower this clip while other tracks have sound (background music).' },
+  duckAmount: { type: 'number', minimum: -30, maximum: -3 },
+};
+
+const EFFECT_TYPES = EFFECT_DEFINITIONS.filter((definition) => !definition.custom || definition.custom === 'curves' || definition.custom === 'wheels').map((definition) => definition.type);
+const EASINGS: KeyframeEasing[] = ['linear', 'ease-in', 'ease-out', 'ease-in-out', 'hold'];
+
+// ----- tools -----
+
+export const AGENT_TOOLS: AgentTool[] = [
+  {
+    name: 'get_project',
+    title: 'Leer el proyecto',
+    description:
+      'Returns the whole project: format, fps, duration, playhead, tracks (top to bottom), every clip with id, track, start/end, source in/out, text, transform, effects and transitions, markers, the in/out range and the media pool. Call it first and after edits to get clip ids.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    readOnly: true,
+    run: (_args, env) => ({ ok: true, message: 'Project state.', data: describeProject(env.getState()) }),
+  },
+  {
+    name: 'list_capabilities',
+    title: 'Ver opciones disponibles',
+    description: 'Lists the values other tools accept: effect types with their parameters, transitions, text templates, animation presets, keyframe properties, blend modes, loudness targets and marker colors.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    readOnly: true,
+    run: () => ({
+      ok: true,
+      message: 'Available options.',
+      data: {
+        effects: EFFECT_DEFINITIONS.filter((definition) => EFFECT_TYPES.includes(definition.type)).map((definition) => ({
+          type: definition.type,
+          label: definition.label,
+          hint: definition.hint,
+          params: definition.params.filter((param) => param.type === 'range').map((param) => ({ key: param.key, label: param.label, min: param.min, max: param.max, default: param.default })),
+        })),
+        transitions: TRANSITION_TYPES.map((entry) => entry.value),
+        textTemplates: TEXT_TEMPLATES.map((template) => ({ id: template.id, label: template.label, hint: template.hint })),
+        animationPresets: ANIMATION_PRESETS.map((preset) => ({ id: preset.id, label: preset.label, kind: preset.kind, ...(preset.only ? { only: preset.only } : {}) })),
+        keyframeProperties: KEYFRAME_PROPERTIES.map((property) => ({ id: property.id, min: property.min, max: property.max })),
+        blendModes: BLEND_MODES.map((mode) => mode.value),
+        loudnessTargets: LOUDNESS_TARGETS.map((target) => target.value),
+        markerColors: MARKER_COLORS,
+        fps: PROJECT_FPS_OPTIONS,
+        formats: ['16:9', '9:16', '1:1'],
+      },
+    }),
+  },
+  {
+    name: 'get_frame',
+    title: 'Ver un fotograma',
+    description: 'Renders the composed video frame at a timeline time and returns it as a JPEG image, so you can see what the viewer sees (text placement, colors, framing).',
+    inputSchema: { type: 'object', properties: { time: time('Timeline time. Defaults to the playhead.'), maxWidth: { type: 'integer', minimum: 160, maximum: 1920, description: 'Default 960.' } }, additionalProperties: false },
+    readOnly: true,
+    run: async (args, env) => {
+      const state = env.getState();
+      const at = args.time === undefined ? state.playhead : seconds(args.time, state.fps, 'time');
+      const image = await env.captureFrame(Math.min(at, Math.max(0, state.duration)), Number(args.maxWidth ?? 960));
+      return { ok: true, message: `Frame at ${formatTimecode(at, state.fps)}.`, image };
+    },
+  },
+  {
+    name: 'find_silences',
+    title: 'Detectar silencios',
+    description: 'Finds silent stretches in clips with audio (timeline seconds), e.g. to remove pauses with remove_range. Uses the audio level only (it does not understand speech).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        clipId: { type: 'string', description: 'One clip; default: every video/audio clip.' },
+        thresholdDb: { type: 'number', minimum: -80, maximum: -10, description: 'Level below which audio counts as silence. Default -40.' },
+        minDuration: { type: 'number', minimum: 0.1, maximum: 30, description: 'Shortest silence to report, seconds. Default 0.7.' },
+      },
+      additionalProperties: false,
+    },
+    readOnly: true,
+    run: async (args, env) => {
+      const state = env.getState();
+      const targets = args.clipId ? [findClip(state, args.clipId)] : state.clips.filter((clip) => isMediaClip(clip) && clip.kind !== 'image');
+      const found: Array<{ clipId: string; start: number; end: number }> = [];
+      for (const clip of targets) {
+        const peaks = await env.getPeaks(clip.id);
+        if (peaks) {
+          findSilentRanges(clip, peaks, Number(args.thresholdDb ?? -40), Number(args.minDuration ?? 0.7)).forEach((range) => found.push({ clipId: clip.id, ...range }));
+        }
+      }
+      return { ok: true, message: found.length ? `${found.length} silent range(s).` : 'No silences found.', data: { silences: found } };
+    },
+  },
+  {
+    name: 'add_media',
+    title: 'Agregar un medio a la timeline',
+    description: 'Puts a media pool item (see get_project.media) on the timeline. Without trackId it uses a free compatible track; without start it goes at the playhead. Overlapping the end of another clip on the same track creates a transition.',
+    inputSchema: {
+      type: 'object',
+      properties: { mediaId: { type: 'string' }, start: time('Timeline start.'), trackId: { type: 'string' }, sourceIn: { type: 'number', minimum: 0, description: 'Seconds into the media to start from.' }, sourceOut: { type: 'number', minimum: 0, description: 'Seconds into the media to end at.' } },
+      required: ['mediaId'],
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const template = env.mediaTemplate(String(args.mediaId));
+      if (!template) {
+        throw new ToolError(`No media with id "${String(args.mediaId)}". See get_project.media.`);
+      }
+      const trimStart = args.sourceIn === undefined ? template.trimStart : Math.min(Number(args.sourceIn), template.duration - 0.1);
+      const trimEnd = args.sourceOut === undefined ? template.trimEnd : Math.min(Number(args.sourceOut), template.duration);
+      if (trimEnd - trimStart < 0.05) {
+        throw new ToolError('sourceOut must be after sourceIn.');
+      }
+      const start = args.start === undefined ? state.playhead : seconds(args.start, state.fps, 'start');
+      const draft: EditorClip = { ...template, id: env.makeId('clip'), startTime: snapToFrame(start, state.fps), trimStart, trimEnd };
+      draft.trackId = resolveTrack(state, draft.kind, args.trackId, draft.startTime, clipDuration(draft));
+      const { clips, placed, adjusted } = placeNew(state, draft);
+      env.commit({ clips, select: [placed.id] });
+      return { ok: true, message: `Added "${placed.name}" on ${placed.trackId} at ${formatTimecode(placed.startTime, state.fps)}${adjusted ? ' (moved to the nearest free spot)' : ''}.`, data: { clipId: placed.id, clip: describeClip(placed, state.fps) } };
+    },
+  },
+  {
+    name: 'add_text',
+    title: 'Agregar texto',
+    description: 'Adds a text clip (title, lower third, label...). Use template for a ready style (see list_capabilities.textTemplates). Positions are 0..1 of the frame.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'Use \\n for a second line.' },
+        start: time('Timeline start. Default: playhead.'),
+        duration: { type: 'number', minimum: 0.1, maximum: 3600, description: 'Seconds. Default 4.' },
+        template: { type: 'string', enum: TEXT_TEMPLATES.map((template) => template.id) },
+        trackId: { type: 'string' },
+        x: { type: 'number', minimum: 0, maximum: 1 },
+        y: { type: 'number', minimum: 0, maximum: 1 },
+        fontSize: { type: 'number', minimum: 8, maximum: 300 },
+        color: { type: 'string' },
+      },
+      required: ['text'],
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const template = TEXT_TEMPLATES.find((entry) => entry.id === args.template);
+      const length = Number(args.duration ?? 4);
+      const start = snapToFrame(args.start === undefined ? state.playhead : seconds(args.start, state.fps, 'start'), state.fps);
+      const text = String(args.text).replace(/\\n/g, '\n').trim();
+      if (!text) {
+        throw new ToolError('text cannot be empty.');
+      }
+      const clip: EditorClip = {
+        id: env.makeId('text'),
+        name: text.split('\n')[0].slice(0, 24),
+        kind: 'text',
+        trackId: '',
+        startTime: start,
+        trimStart: 0,
+        trimEnd: length,
+        duration: length,
+        volume: 1,
+        muted: false,
+        text,
+        fontSize: 42,
+        color: '#ffffff',
+        background: 'rgba(2, 6, 23, 0.55)',
+        x: 0.5,
+        y: 0.82,
+        scale: 1,
+        opacity: 1,
+        rotation: 0,
+        ...template?.patch,
+        ...(args.x !== undefined ? { x: Number(args.x) } : {}),
+        ...(args.y !== undefined ? { y: Number(args.y) } : {}),
+        ...(args.fontSize !== undefined ? { fontSize: Number(args.fontSize) } : {}),
+        ...(args.color !== undefined ? { color: String(args.color) } : {}),
+      };
+      clip.trackId = resolveTrack(state, 'text', args.trackId, start, length);
+      const { clips, placed, adjusted } = placeNew(state, clip);
+      env.commit({ clips, select: [placed.id] });
+      return { ok: true, message: `Text added on ${placed.trackId} at ${formatTimecode(placed.startTime, state.fps)}${adjusted ? ' (moved to the nearest free spot)' : ''}.`, data: { clipId: placed.id } };
+    },
+  },
+  {
+    name: 'add_captions',
+    title: 'Agregar subtitulos',
+    description: 'Adds one or more subtitles in the standard caption style (bottom of the frame, exported with SRT/VTT). Each item has text, start and end in timeline seconds.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        captions: {
+          type: 'array',
+          minItems: 1,
+          items: { type: 'object', properties: { text: { type: 'string' }, start: time('Start.'), end: time('End.') }, required: ['text', 'start', 'end'], additionalProperties: false },
+        },
+      },
+      required: ['captions'],
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const items = args.captions as Array<{ text: string; start: number | string; end: number | string }>;
+      const trackId = resolveTrack(state, 'text', undefined, seconds(items[0].start, state.fps, 'start'), 0.1);
+      let clips = state.clips;
+      const ids: string[] = [];
+      for (const item of items) {
+        const start = snapToFrame(seconds(item.start, state.fps, 'start'), state.fps);
+        const end = snapToFrame(seconds(item.end, state.fps, 'end'), state.fps);
+        if (end - start < 0.1) {
+          throw new ToolError(`Caption "${item.text}" ends before it starts.`);
+        }
+        const clip: EditorClip = { id: env.makeId('cap'), name: `Sub: ${item.text.slice(0, 18)}`, kind: 'text', trackId, startTime: start, trimStart: 0, trimEnd: end - start, duration: end - start, volume: 1, muted: false, text: item.text, ...CAPTION_STYLE, caption: true };
+        const sameTrack = clips.filter((entry) => entry.trackId === trackId);
+        if (sameTrack.some((entry) => entry.startTime < end - 1e-6 && clipEnd(entry) > start + 1e-6)) {
+          throw new ToolError(`Caption "${item.text}" overlaps another clip on ${trackId}. Captions must not overlap.`);
+        }
+        clips = [...clips, clip].sort(sortClips);
+        ids.push(clip.id);
+      }
+      env.commit({ clips, select: ids.slice(0, 1) });
+      return { ok: true, message: `${ids.length} caption(s) added on ${trackId}.`, data: { clipIds: ids } };
+    },
+  },
+  {
+    name: 'split_clip',
+    title: 'Cortar un clip',
+    description: 'Cuts a clip in two at a timeline time. Returns the ids of both pieces.',
+    inputSchema: { type: 'object', properties: { clipId: { type: 'string' }, time: time('Where to cut.') }, required: ['clipId', 'time'], additionalProperties: false },
+    run: (args, env) => {
+      const state = env.getState();
+      const clip = findClip(state, args.clipId);
+      assertUnlocked(state, clip.trackId);
+      const at = snapToFrame(seconds(args.time, state.fps, 'time'), state.fps);
+      const pieces = splitClipAt(clip, at, env.makeId('clip'));
+      if (!pieces) {
+        throw new ToolError(`time must be inside the clip (${round(clip.startTime)}..${round(clipEnd(clip))}) and not at its edges.`);
+      }
+      env.commit({ clips: state.clips.flatMap((entry) => (entry.id === clip.id ? pieces : entry)).sort(sortClips), select: [pieces[1].id] });
+      return { ok: true, message: `Cut at ${formatTimecode(at, state.fps)}.`, data: { leftId: pieces[0].id, rightId: pieces[1].id } };
+    },
+  },
+  {
+    name: 'trim_clip',
+    title: 'Recortar un clip',
+    description: 'Moves the start or end edge of a clip to a timeline time (like dragging its edge). Media clips cannot extend past their source.',
+    inputSchema: { type: 'object', properties: { clipId: { type: 'string' }, edge: { type: 'string', enum: ['start', 'end'] }, time: time('New edge position.') }, required: ['clipId', 'edge', 'time'], additionalProperties: false },
+    run: (args, env) => {
+      const state = env.getState();
+      const clip = findClip(state, args.clipId);
+      assertUnlocked(state, clip.trackId);
+      const clips = trimClipEdge(state.clips, clip.id, args.edge as 'start' | 'end', seconds(args.time, state.fps, 'time'), state.fps);
+      if (clips === state.clips) {
+        throw new ToolError('Nothing changed: the edge is already there or cannot move further (source limits or a neighbour clip).');
+      }
+      const next = clips.find((entry) => entry.id === clip.id)!;
+      env.commit({ clips, select: [clip.id] });
+      return { ok: true, message: `Clip now ${formatTimecode(next.startTime, state.fps)} - ${formatTimecode(clipEnd(next), state.fps)}.`, data: { clip: describeClip(next, state.fps) } };
+    },
+  },
+  {
+    name: 'move_clip',
+    title: 'Mover un clip',
+    description: 'Moves a clip to a timeline start (and optionally another compatible track) without moving other clips. Overlapping a neighbour on the same track creates a transition; impossible positions snap to the nearest valid one.',
+    inputSchema: { type: 'object', properties: { clipId: { type: 'string' }, start: time('New start.'), trackId: { type: 'string' } }, required: ['clipId', 'start'], additionalProperties: false },
+    run: (args, env) => {
+      const state = env.getState();
+      const clip = findClip(state, args.clipId);
+      assertUnlocked(state, clip.trackId);
+      const trackId = args.trackId === undefined ? clip.trackId : resolveTrack(state, clip.kind, args.trackId, 0, 0);
+      const result = placeClipFree(state.clips, clip.id, trackId, seconds(args.start, state.fps, 'start'), state.fps);
+      env.commit({ clips: result.clips, select: [clip.id] });
+      return { ok: true, message: `Moved to ${trackId} at ${formatTimecode(result.startTime, state.fps)}${result.adjusted ? ' (nearest valid position)' : ''}.`, data: { start: result.startTime, adjusted: result.adjusted } };
+    },
+  },
+  {
+    name: 'delete_clips',
+    title: 'Eliminar clips',
+    description: 'Deletes clips. With closeGap the later clips of each track move back to fill the space (ripple delete).',
+    inputSchema: { type: 'object', properties: { clipIds: { type: 'array', items: { type: 'string' }, minItems: 1 }, closeGap: { type: 'boolean' } }, required: ['clipIds'], additionalProperties: false },
+    run: (args, env) => {
+      const state = env.getState();
+      const ids = new Set((args.clipIds as string[]).map((id) => findClip(state, id).id));
+      ids.forEach((id) => assertUnlocked(state, findClip(state, id).trackId));
+      const clips = args.closeGap ? rippleDelete(state.clips, ids, state.fps) : state.clips.filter((clip) => !ids.has(clip.id));
+      env.commit({ clips, select: [] });
+      return { ok: true, message: `${ids.size} clip(s) deleted${args.closeGap ? ' and gaps closed' : ''}.` };
+    },
+  },
+  {
+    name: 'remove_range',
+    title: 'Quitar un tramo',
+    description: 'Removes everything between two timeline times on all unlocked tracks. closeGap=true (default) pulls the rest of the timeline back (extract); false leaves an empty gap (lift). Use it to cut pauses found with find_silences.',
+    inputSchema: { type: 'object', properties: { start: time('Range start.'), end: time('Range end.'), closeGap: { type: 'boolean' } }, required: ['start', 'end'], additionalProperties: false },
+    run: (args, env) => {
+      const state = env.getState();
+      const range = { start: snapToFrame(seconds(args.start, state.fps, 'start'), state.fps), end: snapToFrame(seconds(args.end, state.fps, 'end'), state.fps) };
+      if (range.end - range.start < 1 / state.fps) {
+        throw new ToolError('end must be after start.');
+      }
+      const trackIds = new Set(state.tracks.filter((track) => !state.lockedTrackIds.includes(track.id)).map((track) => track.id));
+      const makeId = () => env.makeId('clip');
+      const clips = args.closeGap === false ? liftRange(state.clips, range, trackIds, makeId) : extractRange(state.clips, range, trackIds, makeId, state.fps);
+      if (!clips) {
+        throw new ToolError('The range cuts through a transition. Move start or end outside the overlap.');
+      }
+      env.commit({ clips });
+      return { ok: true, message: `Removed ${formatTimecode(range.start, state.fps)} - ${formatTimecode(range.end, state.fps)}${args.closeGap === false ? ' (gap left)' : ' and closed the gap'}.` };
+    },
+  },
+  {
+    name: 'update_clip',
+    title: 'Cambiar propiedades de un clip',
+    description: 'Changes clip properties: text, position (x/y 0..1), scale, rotation, opacity, volume, speed, fades, color filter and blend mode; color adjustments under "color"; audio processing under "audio". Only the fields you send change. Animated properties keep their keyframes: use set_keyframe for those.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        clipId: { type: 'string' },
+        set: { type: 'object', properties: CLIP_FIELDS, additionalProperties: false },
+        color: { type: 'object', properties: ADJUSTMENT_FIELDS, additionalProperties: false, description: 'Color adjustments (-1..1).' },
+        audio: { type: 'object', properties: AUDIO_FIELDS, additionalProperties: false },
+      },
+      required: ['clipId'],
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const clip = findClip(state, args.clipId);
+      assertUnlocked(state, clip.trackId);
+      const set = { ...(args.set as Partial<EditorClip> | undefined) };
+      if ((set.speed !== undefined || set.reversed !== undefined) && !isMediaClip(clip)) {
+        throw new ToolError('speed and reversed apply to video and audio clips only.');
+      }
+      if (set.text !== undefined && clip.kind !== 'text') {
+        throw new ToolError('text applies to text clips only.');
+      }
+      let next: EditorClip = { ...clip, ...set };
+      if (set.text !== undefined) {
+        next.text = String(set.text).replace(/\\n/g, '\n');
+      }
+      if (args.color) {
+        next.adjustments = { ...clip.adjustments, ...(args.color as object) };
+      }
+      if (args.audio) {
+        next.audio = { ...clip.audio, ...(args.audio as object) };
+      }
+      if (set.speed !== undefined && clipEnd(next) > clipEnd(clip) + 1e-6) {
+        const others = state.clips.filter((entry) => entry.trackId === clip.trackId && entry.id !== clip.id);
+        if (!isValidTrackLayout([...others, next])) {
+          throw new ToolError('At that speed the clip would run into the next clip. Move or trim the next clip first.');
+        }
+      }
+      next = { ...next };
+      env.commit({ clips: state.clips.map((entry) => (entry.id === clip.id ? next : entry)), select: [clip.id] });
+      return { ok: true, message: 'Clip updated.', data: { clip: describeClip(next, state.fps) } };
+    },
+  },
+  {
+    name: 'set_keyframe',
+    title: 'Animar con keyframes',
+    description: 'Sets a keyframe: the property takes `value` at timeline `time`. Two or more keyframes animate between them. Properties: see list_capabilities.keyframeProperties (x, y, scale, rotation, opacity, volume, blur, crop..., textReveal). For effect parameters pass effectId and param instead of property.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        clipId: { type: 'string' },
+        property: { type: 'string', enum: KEYFRAME_PROPERTIES.map((property) => property.id) },
+        effectId: { type: 'string' },
+        param: { type: 'string' },
+        time: time('Timeline time (inside the clip).'),
+        value: { type: 'number' },
+        easing: { type: 'string', enum: EASINGS },
+      },
+      required: ['clipId', 'time', 'value'],
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const clip = findClip(state, args.clipId);
+      const at = seconds(args.time, state.fps, 'time');
+      const local = at - clip.startTime;
+      if (local < -1e-6 || local > clipDuration(clip) + 1e-6) {
+        throw new ToolError(`time must be inside the clip (${round(clip.startTime)}..${round(clipEnd(clip))}).`);
+      }
+      const easing = (args.easing as KeyframeEasing | undefined) ?? 'ease-in-out';
+      let next: EditorClip;
+      if (args.effectId !== undefined) {
+        const effect = clip.effects?.find((entry) => entry.id === args.effectId);
+        if (!effect || typeof args.param !== 'string') {
+          throw new ToolError('Unknown effectId, or param missing. See get_project clips[].effects.');
+        }
+        next = { ...clip, effects: clip.effects!.map((entry) => (entry.id === effect.id ? setEffectKeyframe(entry, String(args.param), local, Number(args.value), easing) : entry)) };
+      } else {
+        if (typeof args.property !== 'string') {
+          throw new ToolError('Pass property (or effectId + param).');
+        }
+        const info = KEYFRAME_PROPERTIES.find((property) => property.id === args.property)!;
+        const value = Math.min(info.max, Math.max(info.min, Number(args.value)));
+        next = { ...clip, keyframes: setKeyframe(clip, args.property as KeyframeProperty, local, value, easing) };
+      }
+      env.commit({ clips: state.clips.map((entry) => (entry.id === clip.id ? next : entry)), select: [clip.id] });
+      return { ok: true, message: `Keyframe set at ${formatTimecode(at, state.fps)}.` };
+    },
+  },
+  {
+    name: 'apply_animation',
+    title: 'Aplicar una animacion',
+    description: 'Applies a ready-made animation preset (entrance, exit or emphasis; see list_capabilities.animationPresets). Entrances go at the clip start, exits at its end, emphasis at `at`.',
+    inputSchema: {
+      type: 'object',
+      properties: { clipId: { type: 'string' }, presetId: { type: 'string', enum: ANIMATION_PRESETS.map((preset) => preset.id) }, duration: { type: 'number', minimum: 0.1, maximum: 10 }, at: time('Emphasis presets: timeline time.') },
+      required: ['clipId', 'presetId'],
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const clip = findClip(state, args.clipId);
+      const preset = ANIMATION_PRESETS.find((entry) => entry.id === args.presetId)!;
+      if (preset.only === 'text' && clip.kind !== 'text') {
+        throw new ToolError(`${preset.id} works on text clips only.`);
+      }
+      if (!isVisualClip(clip)) {
+        throw new ToolError('Animations apply to visual clips (video, image, text).');
+      }
+      const length = Number(args.duration ?? (preset.duration === 'whole' ? clipDuration(clip) : preset.duration));
+      const at = args.at === undefined ? 0 : seconds(args.at, state.fps, 'at') - clip.startTime;
+      const next = { ...clip, keyframes: applyAnimationPreset(clip, preset.id, Math.min(length, clipDuration(clip)), at) };
+      env.commit({ clips: state.clips.map((entry) => (entry.id === clip.id ? next : entry)), select: [clip.id] });
+      return { ok: true, message: `Animation "${preset.label}" applied.` };
+    },
+  },
+  {
+    name: 'add_effect',
+    title: 'Agregar un efecto',
+    description: 'Adds an effect to the end of a visual clip\'s effect stack (see list_capabilities.effects). Optional params override defaults. Returns the effect id (for set_keyframe).',
+    inputSchema: {
+      type: 'object',
+      properties: { clipId: { type: 'string' }, type: { type: 'string', enum: EFFECT_TYPES }, params: { type: 'object', properties: {}, description: 'Parameter values by key, e.g. {"amount": 0.5}.' } },
+      required: ['clipId', 'type'],
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const clip = findClip(state, args.clipId);
+      if (!isVisualClip(clip)) {
+        throw new ToolError('Effects apply to visual clips (video, image, text, adjustment layers).');
+      }
+      const effect = createEffect(args.type as EffectType, env.makeId('fx'));
+      const definition = EFFECT_DEFINITIONS.find((entry) => entry.type === effect.type)!;
+      for (const [key, value] of Object.entries((args.params as Record<string, unknown>) ?? {})) {
+        const param = definition.params.find((entry) => entry.key === key);
+        if (!param) {
+          throw new ToolError(`${effect.type} has no parameter "${key}". Parameters: ${definition.params.map((entry) => entry.key).join(', ')}.`);
+        }
+        if (param.type === 'range') {
+          if (typeof value !== 'number') {
+            throw new ToolError(`${key} must be a number.`);
+          }
+          effect.params[key] = Math.min(param.max ?? value, Math.max(param.min ?? value, value));
+        } else if (typeof value === 'string') {
+          effect.params[key] = value;
+        }
+      }
+      const next = { ...clip, effects: [...(clip.effects ?? []), effect] };
+      env.commit({ clips: state.clips.map((entry) => (entry.id === clip.id ? next : entry)), select: [clip.id] });
+      return { ok: true, message: `${definition.label} added.`, data: { effectId: effect.id } };
+    },
+  },
+  {
+    name: 'remove_effect',
+    title: 'Quitar un efecto',
+    description: 'Removes an effect from a clip by its id (see get_project clips[].effects).',
+    inputSchema: { type: 'object', properties: { clipId: { type: 'string' }, effectId: { type: 'string' } }, required: ['clipId', 'effectId'], additionalProperties: false },
+    run: (args, env) => {
+      const state = env.getState();
+      const clip = findClip(state, args.clipId);
+      if (!clip.effects?.some((effect) => effect.id === args.effectId)) {
+        throw new ToolError(`Clip has no effect "${String(args.effectId)}".`);
+      }
+      const next = { ...clip, effects: clip.effects.filter((effect) => effect.id !== args.effectId) };
+      env.commit({ clips: state.clips.map((entry) => (entry.id === clip.id ? next : entry)) });
+      return { ok: true, message: 'Effect removed.' };
+    },
+  },
+  {
+    name: 'set_transition',
+    title: 'Poner una transicion',
+    description:
+      'Sets the transition at the start (side "in") or end ("out") of a clip. Between two touching clips on the same track it overlaps them so they blend. type null removes it. Types: see list_capabilities.transitions.',
+    inputSchema: {
+      type: 'object',
+      properties: { clipId: { type: 'string' }, side: { type: 'string', enum: ['in', 'out'] }, type: { type: 'string', enum: [...TRANSITION_TYPES.map((entry) => entry.value), 'none'] }, duration: { type: 'number', minimum: 0.05, maximum: 10, description: 'Seconds. Default 0.6.' } },
+      required: ['clipId', 'side', 'type'],
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const clip = findClip(state, args.clipId);
+      assertUnlocked(state, clip.trackId);
+      const remove = args.type === 'none';
+      const type = args.type as TransitionType;
+      const length = Math.min(Number(args.duration ?? 0.6), clipDuration(clip) / 2);
+      let target = clip;
+      let side: 'in' | 'out' = args.side as 'in' | 'out';
+      if (side === 'out') {
+        const cut = listCuts(state.clips, clip.trackId).find((entry) => entry.left.id === clip.id);
+        const overlapping = state.clips.find((entry) => entry.trackId === clip.trackId && entry.id !== clip.id && overlapBefore(state.clips, entry)?.id === clip.id);
+        const right = overlapping ?? (cut && isVisualClip(cut.right) ? cut.right : null);
+        if (right) {
+          target = right;
+          side = 'in';
+        }
+      }
+      let clips: EditorClip[] | null = null;
+      if (side === 'in') {
+        const outgoing = overlapBefore(state.clips, target);
+        const cut = listCuts(state.clips, target.trackId).find((entry) => entry.right.id === target.id);
+        if (remove && outgoing) {
+          clips = removeTransition(state.clips, target.id, state.fps);
+        } else if (!remove && (outgoing || cut) && isVisualClip(target)) {
+          clips = createTransitionAtCut(state.clips, (outgoing ?? cut!.left).id, target.id, length, type, state.fps);
+          if (!clips) {
+            throw new ToolError('Not enough room for that transition between the clips. Try a shorter duration.');
+          }
+        }
+      }
+      if (!clips) {
+        const field = side === 'in' ? 'transitionIn' : 'transitionOut';
+        const next = { ...target, [field]: remove ? undefined : { type, duration: length } };
+        clips = state.clips.map((entry) => (entry.id === target.id ? next : entry));
+      }
+      env.commit({ clips, select: [target.id] });
+      return { ok: true, message: remove ? 'Transition removed.' : `Transition "${type}" set.` };
+    },
+  },
+  {
+    name: 'add_marker',
+    title: 'Agregar un marcador',
+    description: 'Adds a named marker on the ruler (chapters, notes for later).',
+    inputSchema: { type: 'object', properties: { time: time('Marker time.'), label: { type: 'string' }, color: { type: 'string', enum: MARKER_COLORS } }, required: ['time'], additionalProperties: false },
+    run: (args, env) => {
+      const state = env.getState();
+      const result = addMarker(state.markers, seconds(args.time, state.fps, 'time'), state.fps, env.makeId('marker'), (args.color as (typeof MARKER_COLORS)[number]) ?? 'amber');
+      const markers = result.markers.map((marker) => (marker.id === result.marker.id && args.label ? { ...marker, label: String(args.label).slice(0, 80) } : marker));
+      env.commit({ markers });
+      return { ok: true, message: result.created ? 'Marker added.' : 'A marker already existed on that frame; its label was updated.', data: { markerId: result.marker.id } };
+    },
+  },
+  {
+    name: 'add_track',
+    title: 'Agregar una pista',
+    description: 'Adds a track. Overlay tracks hold texts and adjustment layers; new tracks go on top of their group.',
+    inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['video', 'audio', 'overlay'] } }, required: ['kind'], additionalProperties: false },
+    run: (args, env) => {
+      const id = env.addTrack(args.kind as 'video' | 'audio' | 'overlay');
+      return { ok: true, message: `Track ${id} added.`, data: { trackId: id } };
+    },
+  },
+  {
+    name: 'normalize_audio',
+    title: 'Normalizar el audio',
+    description: 'Measures a clip and sets its gain to a loudness target: "-14" LUFS (YouTube/Spotify), "-16" (podcasts), "-23" (TV) or "peak" (-1 dB peak). Never exceeds -1 dB peak.',
+    inputSchema: { type: 'object', properties: { clipId: { type: 'string' }, target: { type: 'string', enum: LOUDNESS_TARGETS.map((target) => target.value) } }, required: ['clipId'], additionalProperties: false },
+    run: async (args, env) => {
+      const clip = findClip(env.getState(), args.clipId);
+      if (!isMediaClip(clip) || clip.kind === 'image') {
+        throw new ToolError('normalize_audio works on video and audio clips.');
+      }
+      return { ok: true, message: await env.normalize(clip.id, String(args.target ?? '-14')) };
+    },
+  },
+  {
+    name: 'set_project',
+    title: 'Configurar el proyecto',
+    description: 'Changes the project name, frame format (16:9, 9:16 vertical, 1:1) or frames per second.',
+    inputSchema: { type: 'object', properties: { name: { type: 'string' }, format: { type: 'string', enum: ['16:9', '9:16', '1:1'] }, fps: { type: 'integer', minimum: 24, maximum: 60 } }, additionalProperties: false },
+    run: (args, env) => {
+      if (args.fps !== undefined && !PROJECT_FPS_OPTIONS.includes(args.fps as never)) {
+        throw new ToolError(`fps must be one of ${PROJECT_FPS_OPTIONS.join(', ')}.`);
+      }
+      env.setProject({ name: args.name as string | undefined, format: args.format as StudioFormat | undefined, fps: args.fps as number | undefined });
+      return { ok: true, message: 'Project settings updated.' };
+    },
+  },
+  {
+    name: 'seek',
+    title: 'Mover el cabezal',
+    description: 'Moves the playhead (the frame shown in the preview).',
+    inputSchema: { type: 'object', properties: { time: time('Timeline time.') }, required: ['time'], additionalProperties: false },
+    readOnly: true,
+    run: (args, env) => {
+      const state = env.getState();
+      const at = Math.min(seconds(args.time, state.fps, 'time'), state.duration);
+      env.seek(at);
+      return { ok: true, message: `Playhead at ${formatTimecode(at, state.fps)}.` };
+    },
+  },
+  {
+    name: 'playback',
+    title: 'Reproducir o pausar',
+    description: 'Starts or pauses preview playback.',
+    inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['play', 'pause'] } }, required: ['action'], additionalProperties: false },
+    readOnly: true,
+    run: (args, env) => {
+      if (args.action === 'play') {
+        env.play();
+      } else {
+        env.pause();
+      }
+      return { ok: true, message: args.action === 'play' ? 'Playing.' : 'Paused.' };
+    },
+  },
+  {
+    name: 'undo',
+    title: 'Deshacer',
+    description: 'Undoes the last change (agent or manual).',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    run: (_args, env) => (env.undo() ? { ok: true, message: 'Undone.' } : { ok: false, message: 'Nothing to undo.' }),
+  },
+  {
+    name: 'redo',
+    title: 'Rehacer',
+    description: 'Redoes the last undone change.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    run: (_args, env) => (env.redo() ? { ok: true, message: 'Redone.' } : { ok: false, message: 'Nothing to redo.' }),
+  },
+  {
+    name: 'save_project',
+    title: 'Guardar el proyecto',
+    description: 'Saves the project in this browser (with its media), optionally under a new name.',
+    inputSchema: { type: 'object', properties: { name: { type: 'string' } }, additionalProperties: false },
+    run: async (args, env) => ({ ok: true, message: await env.saveProject(args.name as string | undefined) }),
+  },
+  {
+    name: 'export_video',
+    title: 'Exportar el video',
+    description: 'Renders the timeline (or start..end) to a video file and downloads it. Faster than real time in Chrome/Edge. Resolves when the file is ready.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        format: { type: 'string', enum: ['mp4', 'webm'] },
+        resolution: { type: 'integer', minimum: 720, maximum: 2160, description: '720, 1080 or 2160 (4K). Default 1080.' },
+        fps: { type: 'integer', minimum: 24, maximum: 60, description: '24, 30 or 60. Default: project fps.' },
+        start: time('Optional range start.'),
+        end: time('Optional range end.'),
+      },
+      additionalProperties: false,
+    },
+    run: async (args, env) => {
+      const state = env.getState();
+      if (state.clips.length === 0) {
+        throw new ToolError('The timeline is empty.');
+      }
+      const resolution = Number(args.resolution ?? 1080);
+      if (![720, 1080, 2160].includes(resolution)) {
+        throw new ToolError('resolution must be 720, 1080 or 2160.');
+      }
+      const fps = Number(args.fps ?? (state.fps >= 50 ? 60 : state.fps <= 25 ? 24 : 30));
+      if (![24, 30, 60].includes(fps)) {
+        throw new ToolError('fps must be 24, 30 or 60.');
+      }
+      const result = await env.exportVideo({
+        format: (args.format as 'mp4' | 'webm') ?? 'mp4',
+        resolution: resolution as 720 | 1080 | 2160,
+        fps: fps as 24 | 30 | 60,
+        start: args.start === undefined ? undefined : seconds(args.start, state.fps, 'start'),
+        end: args.end === undefined ? undefined : seconds(args.end, state.fps, 'end'),
+      });
+      return { ok: true, message: `Exported ${result.fileName} (${(result.sizeBytes / 1_048_576).toFixed(1)} MB in ${result.seconds.toFixed(1)} s). The browser downloaded it.`, data: result };
+    },
+  },
+];
+
+export function findTool(name: string) {
+  return AGENT_TOOLS.find((tool) => tool.name === name) ?? null;
+}
+
+/** Validates and runs one tool call. Never throws: errors come back as { ok: false }. */
+export async function runTool(name: string, args: unknown, env: AgentEnv): Promise<AgentResult> {
+  const tool = findTool(name);
+  if (!tool) {
+    return { ok: false, message: `Unknown tool "${name}". Tools: ${AGENT_TOOLS.map((entry) => entry.name).join(', ')}.` };
+  }
+  try {
+    validateArgs(tool.inputSchema, args);
+    return await tool.run((args ?? {}) as Record<string, unknown>, env);
+  } catch (error) {
+    if (error instanceof ToolError || error instanceof ArgumentError) {
+      return { ok: false, message: error.message };
+    }
+    return { ok: false, message: `${name} failed: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}

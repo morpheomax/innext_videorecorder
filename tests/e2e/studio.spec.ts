@@ -562,3 +562,117 @@ test('media pool keeps unused media in saved projects and .srproj files', async 
   await expect(page.getByRole('button', { name: /^tono.*, 0 usos en la timeline$/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /, 1 usos en la timeline$/ })).toHaveCount(1);
 });
+
+test('an AI agent edits through window.studioRecorder and the script panel', async ({ page }) => {
+  await recordClip(page, 4);
+  await openEditor(page);
+  await page.waitForFunction(() => Boolean(window.studioRecorder));
+
+  const project = await page.evaluate(() => window.studioRecorder!.call('get_project'));
+  expect(project.ok).toBe(true);
+  const data = project.data as { clips: Array<{ id: string; kind: string; duration: number }>; media: Array<{ id: string }> };
+  const video = data.clips.find((clip) => clip.kind === 'video')!;
+  expect(video.duration).toBeGreaterThan(2);
+  expect(data.media.length).toBeGreaterThan(0);
+
+  const steps = await page.evaluate(async (clipId) => {
+    const api = window.studioRecorder!;
+    return [
+      await api.call('add_text', { text: 'Hecho por IA', start: 0, duration: 2, template: 'title' }),
+      await api.call('split_clip', { clipId, time: 1.5 }),
+      await api.call('add_effect', { clipId, type: 'grain' }),
+      await api.call('update_clip', { clipId, set: { fadeIn: 0.5 } }),
+      await api.call('add_marker', { time: 1, label: 'Inicio' }),
+      await api.call('split_clip', { clipId: 'no-existe', time: 1 }),
+    ];
+  }, video.id);
+  expect(steps.slice(0, 5).map((step) => step.ok)).toEqual([true, true, true, true, true]);
+  expect(steps[5]).toMatchObject({ ok: false });
+  expect(steps[5].message).toMatch(/No clip/);
+
+  // The edits are real: the text is on the timeline and undo reverts the last one.
+  await expect(page.getByText('Hecho por IA').first()).toBeVisible();
+  const before = await page.evaluate(() => window.studioRecorder!.getState()!.markers.length);
+  await page.evaluate(() => window.studioRecorder!.call('undo'));
+  expect(await page.evaluate(() => window.studioRecorder!.getState()!.markers.length)).toBe(before - 1);
+
+  const frame = await page.evaluate(() => window.studioRecorder!.call('get_frame', { time: 0.5, maxWidth: 320 }));
+  expect(frame.image).toMatch(/^data:image\/jpeg;base64,/);
+
+  // A chat assistant's JSON answer, pasted in the Proyectos panel.
+  await page.getByRole('button', { name: 'Proyectos', exact: true }).click();
+  await page.getByLabel('Respuesta JSON de la IA').fill('```json\n[{"tool":"add_text","args":{"text":"Desde el chat","start":2}},{"tool":"add_marker","args":{"time":2.5,"label":"Chat"}}]\n```');
+  await page.getByRole('button', { name: 'Ejecutar script' }).click();
+  await expect(page.getByLabel('Resultado del script')).toContainText('2. add_marker');
+  await expect(page.getByText('Desde el chat').first()).toBeVisible();
+
+  const download = page.waitForEvent('download', { timeout: 90_000 });
+  const exported = await page.evaluate(() => window.studioRecorder!.call('export_video', { format: 'mp4', resolution: 720 }));
+  expect(exported.ok, exported.message).toBe(true);
+  expect((await download).suggestedFilename()).toMatch(/\.mp4$/);
+});
+
+test('cameras and microphones are listed, and an unplugged device is reported', async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    (window as unknown as { __streams: MediaStream[] }).__streams = [];
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      const stream = await original(constraints);
+      (window as unknown as { __streams: MediaStream[] }).__streams.push(stream);
+      return stream;
+    };
+  });
+  await page.goto('/studio/');
+  const camera = page.locator('select').filter({ has: page.locator('option', { hasText: 'Desactivada' }) }).first();
+  await expect(camera).toBeVisible();
+  // Fake devices have real ids once permission is granted: one camera besides "Desactivada".
+  await expect.poll(async () => camera.locator('option').count(), { timeout: 10_000 }).toBeGreaterThan(1);
+  const value = await camera.locator('option').nth(1).getAttribute('value');
+  expect(value).toBeTruthy();
+  await camera.selectOption(value!);
+  await page.waitForFunction(() => (window as unknown as { __streams: MediaStream[] }).__streams.some((stream) => stream.getVideoTracks().length > 0));
+
+  // Simulate unplugging the camera: its track ends.
+  await page.evaluate(() => {
+    const stream = (window as unknown as { __streams: MediaStream[] }).__streams.findLast((entry) => entry.getVideoTracks().length > 0)!;
+    const track = stream.getVideoTracks()[0];
+    track.stop();
+    track.dispatchEvent(new Event('ended'));
+  });
+  await expect(page.getByText(/camara se desconecto/i).first()).toBeVisible();
+  await expect(camera).toHaveValue('');
+});
+
+test('analytics load only after consent, and never off the production host', async ({ page }) => {
+  const google: string[] = [];
+  await page.route('**://www.googletagmanager.com/**', (route) => {
+    google.push(route.request().url());
+    return route.fulfill({ status: 200, contentType: 'text/javascript', body: '' });
+  });
+
+  // Local host: no notice and no Google requests.
+  await page.goto('/');
+  await expect(page.locator('[data-analytics-banner]')).toHaveCount(0);
+
+  // Forced (as on the production host): the notice shows; rejecting loads nothing.
+  await page.evaluate(() => localStorage.setItem('sr-analytics-force', '1'));
+  await page.reload();
+  const banner = page.getByRole('region', { name: 'Aviso de analítica' });
+  await expect(banner).toBeVisible();
+  await banner.getByRole('button', { name: 'Rechazar' }).click();
+  await expect(banner).toHaveCount(0);
+  await page.reload();
+  await expect(banner).toHaveCount(0);
+  expect(google).toEqual([]);
+  expect(await page.evaluate(() => ((window as unknown as { dataLayer: unknown[][] }).dataLayer).some((entry) => entry[0] === 'consent' && entry[1] === 'default'))).toBe(true);
+
+  // Changing the choice from the footer and accepting loads GA4 and GTM.
+  await page.getByRole('button', { name: 'Preferencias de analítica' }).click();
+  await banner.getByRole('button', { name: 'Aceptar' }).click();
+  await expect.poll(() => google.length).toBe(2);
+  expect(google.some((url) => url.includes('gtag/js?id=G-LGBM8WMVJ6'))).toBe(true);
+  expect(google.some((url) => url.includes('gtm.js?id=GTM-PDV9CBT7'))).toBe(true);
+  await page.reload();
+  await expect(banner).toHaveCount(0);
+  await expect.poll(() => google.length).toBe(4);
+});

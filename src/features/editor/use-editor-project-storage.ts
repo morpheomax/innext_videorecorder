@@ -84,15 +84,16 @@ export function useEditorProjectStorage({
   restorePool,
   notify,
 }: UseEditorProjectStorageOptions) {
-  async function saveProject() {
+  /** Saves the project; `presetName` skips the name prompt (used by the AI tools). Resolves true when saved. */
+  async function saveProject(presetName?: string) {
     if (clips.length === 0) {
       notify('No hay clips para guardar como proyecto.');
-      return;
+      return false;
     }
 
-    const name = window.prompt('Nombre del proyecto', projectName || `Proyecto ${new Date().toLocaleString()}`)?.trim();
+    const name = (presetName ?? window.prompt('Nombre del proyecto', projectName || `Proyecto ${new Date().toLocaleString()}`))?.trim();
     if (!name) {
-      return;
+      return false;
     }
 
     const projectId = currentProjectId ?? `project-${Date.now()}`;
@@ -113,8 +114,10 @@ export function useEditorProjectStorage({
       setCurrentProjectId(projectId);
       await refreshProjects();
       notify(currentProjectId ? 'Proyecto actualizado localmente.' : 'Proyecto guardado localmente.');
+      return true;
     } catch {
       notify('No fue posible guardar el proyecto localmente.');
+      return false;
     } finally {
       setSavingProject(false);
     }

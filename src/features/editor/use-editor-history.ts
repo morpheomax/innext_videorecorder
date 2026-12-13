@@ -159,11 +159,12 @@ export function useEditorHistory({
     const previous = undoHistoryRef.current.pop();
     if (!previous) {
       notify('No hay acciones para deshacer.');
-      return;
+      return false;
     }
 
     restore(previous, redoHistoryRef.current);
     notify('Accion deshecha.');
+    return true;
   }
 
   function redoLastChange() {
@@ -171,11 +172,12 @@ export function useEditorHistory({
     const next = redoHistoryRef.current.pop();
     if (!next) {
       notify('No hay acciones para rehacer.');
-      return;
+      return false;
     }
 
     restore(next, undoHistoryRef.current);
     notify('Accion rehecha.');
+    return true;
   }
 
   /**

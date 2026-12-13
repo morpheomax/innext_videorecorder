@@ -22,6 +22,7 @@ const toc = [
   { id: 'texto', label: 'Texto y subtítulos' },
   { id: 'proyectos', label: 'Proyectos y guardado' },
   { id: 'exportar', label: 'Exportar' },
+  { id: 'ia', label: 'Editar con IA' },
   { id: 'atajos', label: 'Atajos de teclado' },
   { id: 'glosario', label: 'Glosario' },
   { id: 'problemas', label: 'Solución de problemas' },
@@ -254,6 +255,21 @@ const allShortcutGroups = [...STUDIO_SHORTCUTS.map((group) => ({ ...group, title
             <li><strong>Qué exportar:</strong> la timeline completa o solo el rango entre entrada y salida.</li>
           </ul>
           <p>El video se descarga al terminar. Se exporta sin marca de agua.</p>
+        </section>
+
+        <section id="ia" class="scroll-mt-24">
+          <h2>Editar con IA</h2>
+          <p>Un asistente de IA (Claude, ChatGPT, Gemini u otro) puede editar tu proyecto con las mismas herramientas que usas tú: agregar textos y subtítulos, cortar, recortar, mover, borrar tramos, aplicar efectos, transiciones y animaciones, normalizar el audio y exportar. Cada cambio que hace la IA se deshace con <kbd>Ctrl/Cmd</kbd> + <kbd>Z</kbd>, igual que uno tuyo.</p>
+          <h3>Con cualquier chat</h3>
+          <ol>
+            <li>En el editor abre el panel <strong>Proyectos</strong> y busca <strong>Editar con IA</strong>.</li>
+            <li>Escribe lo que quieres (por ejemplo «agrega un título al inicio y quita la pausa entre el segundo 12 y el 15») y pulsa <strong>Copiar instrucciones para la IA</strong>.</li>
+            <li>Pega el texto en tu asistente. Te responderá con una lista de pasos en JSON.</li>
+            <li>Pega esa respuesta en el cuadro y pulsa <strong>Ejecutar script</strong>. Verás el resultado de cada paso; si uno falla, se detiene ahí.</li>
+          </ol>
+          <p>Lo que se copia es la descripción del proyecto (nombres de clips, tiempos y textos), nunca tus videos ni tu audio.</p>
+          <h3>Con agentes que usan el navegador</h3>
+          <p>Mientras el editor está abierto, la página publica la API <code>window.studioRecorder</code>: <code>studioRecorder.tools</code> lista cada herramienta con su JSON Schema, <code>studioRecorder.call('get_project')</code> devuelve el proyecto y <code>studioRecorder.call('add_text', {'{'} text: 'Hola', start: 0 {'}'})</code> edita. La herramienta <code>get_frame</code> devuelve una imagen del fotograma para que el agente vea el resultado, y <code>find_silences</code> encuentra las pausas. En navegadores con WebMCP (<code>navigator.modelContext</code>, experimental) las mismas herramientas aparecen solas para el asistente del navegador.</p>
         </section>
 
         <section id="atajos" class="scroll-mt-24">

@@ -222,6 +222,11 @@ export default function StudioApp() {
   const [mics, setMics] = useState<MediaDeviceOption[]>([]);
   const [selectedCamera, setSelectedCamera] = useState('');
   const [selectedMic, setSelectedMic] = useState('');
+  const [speakers, setSpeakers] = useState<MediaDeviceOption[]>([]);
+  const [devicesHidden, setDevicesHidden] = useState({ camera: false, microphone: false });
+  // Read by device events (unplug, permission change), which outlive a render.
+  const selectedDevicesRef = useRef({ camera: '', mic: '' });
+  selectedDevicesRef.current = { camera: selectedCamera, mic: selectedMic };
   const [recordingState, setRecordingState] = useState<RecorderState>('inactive');
   const [secondsRecorded, setSecondsRecorded] = useState(0);
   const [format, setFormat] = useState<StudioFormat>('16:9');
@@ -291,6 +296,20 @@ export default function StudioApp() {
       void refreshDevices();
     };
     navigator.mediaDevices?.addEventListener?.('devicechange', onDeviceChange);
+    // Granting or blocking access in the browser's site settings updates the lists right away.
+    const permissionWatchers: PermissionStatus[] = [];
+    for (const name of ['camera', 'microphone']) {
+      navigator.permissions
+        ?.query({ name } as PermissionDescriptor)
+        .then((status) => {
+          status.onchange = () => {
+            void refreshDevices();
+            void refreshDeviceAccess();
+          };
+          permissionWatchers.push(status);
+        })
+        .catch(() => undefined);
+    }
 
     void refreshDevices();
     void refreshDeviceAccess();
@@ -309,6 +328,9 @@ export default function StudioApp() {
 
     return () => {
       navigator.mediaDevices?.removeEventListener?.('devicechange', onDeviceChange);
+      permissionWatchers.forEach((status) => {
+        status.onchange = null;
+      });
       capture.stopAll();
       mixer.dispose();
       compositor.dispose();
@@ -474,8 +496,42 @@ export default function StudioApp() {
       const devices = await capture.enumerateDevices();
       setCameras(devices.cameras);
       setMics(devices.mics);
+      setSpeakers(devices.speakers);
+      setDevicesHidden(devices.needsPermission);
+      // A device in use that disappeared from the list was unplugged.
+      const selected = selectedDevicesRef.current;
+      if (selected.camera && devices.cameras.length > 0 && !devices.cameras.some((camera) => camera.deviceId === selected.camera)) {
+        disconnectDevice('camera');
+      }
+      if (selected.mic && devices.mics.length > 0 && !devices.mics.some((mic) => mic.deviceId === selected.mic)) {
+        disconnectDevice('mic');
+      }
     } catch {
       addToast('No fue posible listar dispositivos del navegador.', 'error');
+    }
+  }
+
+  /** Turns off a camera or microphone that stopped (unplugged, or taken by another app). */
+  function disconnectDevice(kind: 'camera' | 'mic') {
+    const capture = captureRef.current;
+    if (kind === 'camera') {
+      if (!selectedDevicesRef.current.camera) {
+        return;
+      }
+      capture?.stopStream(capture.cameraStream);
+      compositorRef.current?.setCameraStream(null);
+      selectedDevicesRef.current.camera = '';
+      setSelectedCamera('');
+      addToast('La camara se desconecto. Vuelve a elegirla cuando este lista.', 'error');
+    } else {
+      if (!selectedDevicesRef.current.mic) {
+        return;
+      }
+      capture?.stopStream(capture.micStream);
+      mixerRef.current?.setMicStream(null);
+      selectedDevicesRef.current.mic = '';
+      setSelectedMic('');
+      addToast(recordingStateRef.current !== 'inactive' ? 'El microfono se desconecto: la grabacion sigue sin el.' : 'El microfono se desconecto.', 'error');
     }
   }
 
@@ -650,6 +706,11 @@ export default function StudioApp() {
 
       const stream = await capture.getCameraStream(deviceId);
       compositor.setCameraStream(stream);
+      stream.getVideoTracks()[0]?.addEventListener('ended', () => {
+        if (capture.cameraStream === stream) {
+          disconnectDevice('camera');
+        }
+      });
       addToast('Camara conectada al set.', 'success');
       await refreshDevices();
     } catch {
@@ -676,6 +737,11 @@ export default function StudioApp() {
 
       const stream = await capture.getMicStream(deviceId);
       mixer.setMicStream(stream);
+      stream.getAudioTracks()[0]?.addEventListener('ended', () => {
+        if (capture.micStream === stream) {
+          disconnectDevice('mic');
+        }
+      });
       addToast('Microfono conectado.', 'success');
       await refreshDevices();
     } catch {
@@ -950,12 +1016,16 @@ export default function StudioApp() {
 
 
   const permissionLabel = useMemo(() => {
-    const parts = [
-      `Camara: ${deviceAccess.camera}`,
-      `Microfono: ${deviceAccess.microphone}`,
-    ];
+    const words: Record<DeviceAccessState['camera'], string> = { granted: 'permitida', denied: 'bloqueada', prompt: 'sin autorizar', unsupported: 'sin datos' };
+    const parts = [`Camara: ${words[deviceAccess.camera]}`, `Microfono: ${words[deviceAccess.microphone]}`];
+    if (deviceAccess.camera === 'denied' || deviceAccess.microphone === 'denied') {
+      parts.push('Para desbloquear, usa el icono de la barra de direcciones o la configuracion del sitio');
+    }
+    if (speakers.length > 0) {
+      parts.push(`${speakers.length} salida${speakers.length === 1 ? '' : 's'} de audio`);
+    }
     return parts.join(' · ');
-  }, [deviceAccess]);
+  }, [deviceAccess, speakers.length]);
 
 
 
@@ -1113,7 +1183,7 @@ export default function StudioApp() {
                   <option value="">Desactivada</option>
                   {cameras.map((camera) => (
                     <option key={camera.deviceId} value={camera.deviceId}>
-                      {camera.label}
+                      {camera.virtual && !/virtual/i.test(camera.label) ? `${camera.label} (virtual)` : camera.label}
                     </option>
                   ))}
                 </select>
@@ -1124,13 +1194,13 @@ export default function StudioApp() {
                   <option value="">Desactivado</option>
                   {mics.map((mic) => (
                     <option key={mic.deviceId} value={mic.deviceId}>
-                      {mic.label}
+                      {mic.virtual && !/virtual/i.test(mic.label) ? `${mic.label} (virtual)` : mic.label}
                     </option>
                   ))}
                 </select>
               </Field>
 
-              {cameras.length === 0 || mics.length === 0 ? (
+              {cameras.length === 0 || mics.length === 0 || devicesHidden.camera || devicesHidden.microphone ? (
                 <div className="space-y-2 rounded-lg border border-dashed border-white/10 p-3">
                   <p className="ui-hint">El navegador muestra tus dispositivos despues de autorizar el acceso.</p>
                   <button type="button" className="ui-btn ui-btn-sm w-full" onClick={() => void probeDevices()} disabled={probingDevices} title="Pide permiso al navegador para ver tus camaras y microfonos">

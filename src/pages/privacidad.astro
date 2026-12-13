@@ -6,14 +6,14 @@ import { SITE } from '../site';
 
 const title = 'Política de privacidad | Studio Recorder';
 const description =
-  'Studio Recorder procesa tus grabaciones solo en tu navegador: sin cuentas, sin analítica, sin cookies de seguimiento y sin subir tus videos a ningún servidor.';
-const updated = '2026-12-05';
-const updatedLabel = '5 de diciembre de 2026';
+  'Studio Recorder procesa tus grabaciones solo en tu navegador: sin cuentas y sin subir tus videos a ningún servidor. La analítica de visitas solo se activa si la aceptas.';
+const updated = '2026-12-13';
+const updatedLabel = '13 de diciembre de 2026';
 
 const summary = [
   { title: 'Sin cuentas', text: 'No pedimos nombre, correo ni contraseña.' },
   { title: 'Sin subidas', text: 'Tus videos, audios y proyectos no se envían a ningún servidor.' },
-  { title: 'Sin rastreo', text: 'No usamos analítica, publicidad ni cookies de seguimiento.' },
+  { title: 'Analítica solo si aceptas', text: 'Medimos visitas con Google Analytics únicamente con tu permiso. Sin publicidad.' },
 ];
 
 const breadcrumbSchema = {
@@ -69,12 +69,28 @@ const breadcrumbSchema = {
         Los permisos los administra tu navegador. Puedes revocarlos en cualquier momento desde el ícono de la barra de direcciones o en la configuración del sitio. Sin permiso, la aplicación no tiene acceso a esos dispositivos. La captura de pantalla siempre requiere que elijas qué compartir.
       </p>
 
+      <h2 id="analitica">Analítica de visitas (solo si la aceptas)</h2>
+      <p>
+        Para saber cuántas personas usan la herramienta y qué páginas les sirven, usamos <strong>Google Analytics 4</strong> a través de <strong>Google Tag Manager</strong>. La primera vez que entras te mostramos un aviso con dos opciones:
+      </p>
+      <ul>
+        <li><strong>Aceptar:</strong> se cargan los scripts de Google y se guardan sus cookies de medición (<code>_ga</code>, <code>_ga_*</code>). Google recibe datos de uso como las páginas vistas, la fecha, el tipo de navegador y dispositivo, y la ubicación aproximada que deriva de tu IP.</li>
+        <li><strong>Rechazar</strong> (o no responder): no se carga ningún script de Google ni se guarda ninguna cookie de medición. La aplicación funciona igual.</li>
+      </ul>
+      <p>
+        Usamos el modo de consentimiento de Google (Consent Mode v2) con todos los permisos de publicidad denegados: no hay publicidad, remarketing ni perfiles publicitarios. La analítica nunca recibe tus grabaciones, tus proyectos, lo que escribes en el editor ni imágenes de tu cámara o pantalla. Tu elección se guarda en el almacenamiento local del navegador y puedes cambiarla cuando quieras:
+      </p>
+      <p><button type="button" data-analytics-settings class="btn btn-secondary" title="Aceptar o rechazar la analítica de visitas">Cambiar mis preferencias de analítica</button></p>
+      <p>
+        Google trata esos datos según su <a href="https://policies.google.com/privacy" rel="noopener">política de privacidad</a>, y puede procesarlos fuera de tu país. Tienes derecho a acceder, rectificar, suprimir y oponerte al tratamiento de tus datos personales según la Ley 21.719 de Chile y normas equivalentes; para ejercerlo, escríbenos (ver Contacto).
+      </p>
+
       <h2>Lo que no hacemos</h2>
       <ul>
         <li>No pedimos registro ni datos personales.</li>
-        <li>No usamos herramientas de analítica, píxeles de publicidad ni cookies de seguimiento.</li>
-        <li>No cargamos scripts, fuentes ni servicios de terceros: todos los archivos de la aplicación se sirven desde este mismo dominio.</li>
-        <li>No vendemos ni compartimos información, porque no la recibimos.</li>
+        <li>No usamos píxeles de publicidad ni cookies publicitarias, y sin tu permiso tampoco cookies de medición.</li>
+        <li>Sin tu permiso no cargamos scripts de terceros: los archivos de la aplicación se sirven desde este mismo dominio. Con tu permiso, solo se agregan los de Google Analytics y Google Tag Manager.</li>
+        <li>No vendemos información ni compartimos tus archivos, porque nunca los recibimos.</li>
       </ul>
 
       <h2>Datos técnicos del servidor</h2>
@@ -90,7 +106,7 @@ const breadcrumbSchema = {
       </ul>
 
       <h2>Menores de edad</h2>
-      <p>La aplicación no recopila datos personales de nadie, incluidos menores. Si un menor la usa, recomendamos la supervisión de un adulto, como con cualquier herramienta que use cámara y micrófono.</p>
+      <p>La aplicación no pide datos personales a nadie, incluidos menores, y la analítica solo se activa con permiso. Si un menor la usa, recomendamos la supervisión de un adulto, como con cualquier herramienta que use cámara y micrófono.</p>
 
       <h2>Cambios en esta política</h2>
       <p>Si la forma en que funciona la aplicación cambia de un modo que afecte tu privacidad, actualizaremos esta página y su fecha.</p>

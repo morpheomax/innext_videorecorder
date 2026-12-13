@@ -68,6 +68,7 @@ const graph = [
   ...schema,
 ];
 const jsonLd = JSON.stringify({ '@context': 'https://schema.org', '@graph': graph });
+const analyticsConfig = { ...SITE.analytics, host: new URL(Astro.site ?? 'http://localhost').hostname };
 ---
 
 <!doctype html>
@@ -111,6 +112,108 @@ const jsonLd = JSON.stringify({ '@context': 'https://schema.org', '@graph': grap
     <meta name="twitter:image:alt" content={SITE.ogImageAlt} />
 
     <script is:inline type="application/ld+json" set:html={jsonLd}></script>
+    <script is:inline define:vars={{ analyticsConfig }}>
+      // Analytics with consent (Consent Mode v2, basic): no Google request until the visitor accepts.
+      // Runs only on the production host; tests can force it with localStorage "sr-analytics-force" = "1".
+      (function () {
+        var cfg = analyticsConfig;
+        var store = {
+          get: function (key) { try { return localStorage.getItem(key); } catch (e) { return null; } },
+          set: function (key, value) { try { localStorage.setItem(key, value); } catch (e) { /* private mode */ } },
+        };
+        var enabled = location.hostname === cfg.host || store.get('sr-analytics-force') === '1';
+        window.dataLayer = window.dataLayer || [];
+        function gtag() { window.dataLayer.push(arguments); }
+        window.gtag = window.gtag || gtag;
+        var loaded = false;
+        var banner = null;
+
+        function addScript(src) {
+          var script = document.createElement('script');
+          script.async = true;
+          script.src = src;
+          document.head.appendChild(script);
+        }
+        function load() {
+          if (loaded || !enabled) return;
+          loaded = true;
+          gtag('js', new Date());
+          gtag('config', cfg.ga4Id);
+          addScript('https://www.googletagmanager.com/gtag/js?id=' + encodeURIComponent(cfg.ga4Id));
+          window.dataLayer.push({ 'gtm.start': new Date().getTime(), event: 'gtm.js' });
+          addScript('https://www.googletagmanager.com/gtm.js?id=' + encodeURIComponent(cfg.gtmId));
+        }
+        function clearCookies() {
+          document.cookie.split(';').forEach(function (entry) {
+            var name = entry.split('=')[0].trim();
+            if (/^_ga|^_gid|^_gat/.test(name)) {
+              var domain = location.hostname.replace(/^www\./, '');
+              document.cookie = name + '=; Max-Age=0; path=/';
+              document.cookie = name + '=; Max-Age=0; path=/; domain=.' + domain;
+            }
+          });
+        }
+        function choose(granted) {
+          store.set(cfg.consentKey, granted ? 'granted' : 'denied');
+          if (enabled) {
+            gtag('consent', 'update', { analytics_storage: granted ? 'granted' : 'denied' });
+          }
+          if (granted) {
+            load();
+          } else {
+            clearCookies();
+          }
+          hide();
+        }
+        function hide() {
+          if (banner) {
+            banner.remove();
+            banner = null;
+          }
+        }
+        function show() {
+          if (banner || !document.body) return;
+          banner = document.createElement('section');
+          banner.setAttribute('role', 'region');
+          banner.setAttribute('aria-label', 'Aviso de analítica');
+          banner.setAttribute('data-analytics-banner', '');
+          banner.style.cssText = 'position:fixed;left:16px;bottom:16px;z-index:2147483000;max-width:360px;padding:14px 16px;border-radius:12px;border:1px solid rgba(148,163,184,.25);background:rgba(4,10,20,.96);color:#cbd5e1;font:13px/1.5 Inter,system-ui,sans-serif;box-shadow:0 12px 40px rgba(0,0,0,.45)';
+          banner.innerHTML =
+            '<p style="margin:0 0 10px">¿Nos dejas medir visitas con Google Analytics? Solo cuenta páginas vistas y uso general, de forma agregada. <strong style="color:#fff">Tus videos nunca salen de tu equipo.</strong> <a href="/privacidad/#analitica" style="color:#7dd3fc">Más información</a></p>' +
+            '<div style="display:flex;gap:8px;justify-content:flex-end">' +
+            '<button type="button" data-consent="denied" title="No cargar Google Analytics" style="padding:6px 12px;border-radius:8px;border:1px solid rgba(148,163,184,.35);background:transparent;color:#e2e8f0;cursor:pointer">Rechazar</button>' +
+            '<button type="button" data-consent="granted" title="Permitir Google Analytics" style="padding:6px 12px;border-radius:8px;border:0;background:#38bdf8;color:#04121f;font-weight:600;cursor:pointer">Aceptar</button>' +
+            '</div>';
+          banner.addEventListener('click', function (event) {
+            var button = event.target.closest('[data-consent]');
+            if (button) choose(button.getAttribute('data-consent') === 'granted');
+          });
+          document.body.appendChild(banner);
+        }
+
+        window.srAnalytics = { open: show, choose: choose, enabled: enabled, choice: function () { return store.get(cfg.consentKey); } };
+        document.addEventListener('click', function (event) {
+          if (event.target.closest && event.target.closest('[data-analytics-settings]')) {
+            event.preventDefault();
+            show();
+          }
+        });
+
+        if (!enabled) return;
+        gtag('consent', 'default', { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'denied' });
+        var choice = store.get(cfg.consentKey);
+        if (choice === 'granted') {
+          gtag('consent', 'update', { analytics_storage: 'granted' });
+          load();
+        } else if (choice !== 'denied') {
+          if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', show);
+          } else {
+            show();
+          }
+        }
+      })();
+    </script>
   </head>
   <body>
     <slot />

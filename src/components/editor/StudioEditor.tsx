@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { installAgentBridge } from '../../features/agent/bridge';
+import type { AgentEnv } from '../../features/agent/tools';
 import {
   DndContext,
   DragOverlay,
@@ -15,6 +18,7 @@ import { SidebarSectionIcon, ToolbarIcon, type SidebarSection } from './EditorIc
 import { EditorTopBar } from './EditorTopBar';
 import { ExportDialog, type ExportSettings } from './ExportDialog';
 import { ClipInspector } from './ClipInspector';
+import { AgentScriptPanel } from './AgentScriptPanel';
 import { TimelineTrackRow } from './timeline/TimelineTrackRow';
 import { TIMELINE_LABEL_WIDTH, TIMELINE_TOOLS, type DropIndicator, type TimelineTool } from './timeline/timeline-types';
 import { MarkerPopover, PlayheadLine, PlayheadTimecode, TimelineRuler, usePlayheadAutoScroll } from './timeline/TimelineRuler';
@@ -257,6 +261,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     >
   >(new Map());
   const imageNodesRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  /** Set while the AI tools capture a frame: the preview draws content only, no editor guides. */
+  const cleanFrameRef = useRef(false);
+  const agentEnvRef = useRef<AgentEnv | null>(null);
   const laneRefs = useRef<Partial<Record<EditorTrackId, HTMLDivElement | null>>>({});
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
   const timelineRulerRef = useRef<HTMLDivElement | null>(null);
@@ -2224,7 +2231,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     }
 
     // While exporting, the canvas is the final video: draw only content, never editor UI.
-    const isExporting = exportRecorderRef.current !== null;
+    const isExporting = exportRecorderRef.current !== null || cleanFrameRef.current;
 
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, previewWidth, previewHeight);
@@ -3252,13 +3259,14 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   function addTrack(kind: EditorTrackDefinition['kind']) {
     const prefix = kind === 'audio' ? 'audio' : kind === 'overlay' ? 'overlay' : 'video';
     const count = tracks.filter((track) => track.kind === kind).length + 1;
-    const id = `${prefix}-${Date.now()}`;
+    const id = `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
     const label = kind === 'audio' ? `A${count} Audio` : kind === 'overlay' ? `T${count} Texto` : `V${count} Video`;
 
     endHistoryTransaction();
     pushHistorySnapshot(clips);
     setTracks((current) => [...current, { id, label, kind }]);
     ensureToast(`Canal agregado: ${label}.`);
+    return id;
   }
 
   function removeTrack(trackId: EditorTrackId) {
@@ -3574,12 +3582,14 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     }
     const url = URL.createObjectURL(blob);
     setExportUrl(url);
-    setExportResult({ url, fileName, sizeBytes: blob.size, seconds: (performance.now() - exportStartedAtRef.current) / 1000 });
+    const result = { url, fileName, sizeBytes: blob.size, seconds: (performance.now() - exportStartedAtRef.current) / 1000 };
+    setExportResult(result);
     const link = document.createElement('a');
     link.href = url;
     link.download = fileName;
     link.click();
     ensureToast('Exportacion lista. Descarga iniciada.');
+    return result;
   }
 
   function exportFileName(extension: string) {
@@ -3587,17 +3597,34 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     return `${safeName}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${extension}`;
   }
 
-  async function exportTimeline() {
+  /**
+   * Renders the timeline to a file. Without `request` it uses the export dialog settings; the AI
+   * tools pass their own settings and range, and get the result (or an error) back.
+   */
+  async function exportTimeline(request?: { settings: ExportSettings; range: { start: number; end: number } | null }) {
     if (totalDuration === 0) {
       ensureToast('No hay contenido en la timeline para exportar.');
-      return;
+      if (request) {
+        throw new Error('The timeline is empty.');
+      }
+      return null;
+    }
+    if (exporting) {
+      if (request) {
+        throw new Error('An export is already running.');
+      }
+      return null;
     }
 
     exportStartedAtRef.current = performance.now();
     setExportResult(null);
 
-    const range = exportRangeOnly ? resolveRange(inPoint, outPoint, totalDuration, projectFps) : null;
+    const settings = request?.settings ?? exportSettings;
+    const range = request ? request.range : exportRangeOnly ? resolveRange(inPoint, outPoint, totalDuration, projectFps) : null;
     if (!supportsWebCodecsExport()) {
+      if (request) {
+        throw new Error('This browser cannot export in the background (needs WebCodecs: Chrome, Edge or Safari 17+). Export from the editor instead.');
+      }
       if (range) {
         ensureToast('Este navegador exporta la timeline completa: el rango I/O necesita WebCodecs.');
       }
@@ -3626,10 +3653,10 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         duration: range ? range.end - range.start : totalDuration,
         format: projectFormat,
         baseWidth: previewSize.width,
-        resolution: exportSettings.resolution,
-        fps: exportSettings.fps,
-        container: exportSettings.container,
-        quality: exportSettings.quality,
+        resolution: settings.resolution,
+        fps: settings.fps,
+        container: settings.container,
+        quality: settings.quality,
         getBlob: (clip) => clip.blob ?? null,
         trackOrder: getTrackOrder,
         trackMix: (trackId) => ({
@@ -3645,12 +3672,18 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         },
       });
       if (!controller.signal.aborted) {
-        deliverExport(result.blob, exportFileName(result.extension));
+        return deliverExport(result.blob, exportFileName(result.extension));
+      }
+      if (request) {
+        throw new Error('The export was cancelled.');
       }
     } catch (error) {
       if (!controller.signal.aborted) {
         const message = error instanceof Error ? error.message : String(error);
         ensureToast(`No se pudo exportar: ${message}`);
+      }
+      if (request) {
+        throw error;
       }
     } finally {
       if (exportAbortControllerRef.current === controller) {
@@ -3694,6 +3727,188 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     setExportProgress(0);
     ensureToast('Exportacion cancelada.');
   }
+
+  // ----- AI agent tools (window.studioRecorder and WebMCP; see src/features/agent) -----
+  async function waitForPreviewFrame(time: number) {
+    const deadline = performance.now() + 3000;
+    for (;;) {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      const pending = getPreviewLayers(time).some((layer) => {
+        if (layer.clip.kind !== 'video') {
+          return false;
+        }
+        const video = getMediaNode(layer.clip)?.element as HTMLVideoElement | undefined;
+        return !video || video.seeking || video.readyState < 2;
+      });
+      if (!pending || performance.now() > deadline) {
+        return;
+      }
+    }
+  }
+
+  agentEnvRef.current = {
+    getState: () => {
+      const current = clipsRef.current;
+      return {
+        name: projectName,
+        format: projectFormat,
+        fps: projectFps,
+        playhead: playhead.get(),
+        duration: current.reduce((max, clip) => Math.max(max, clipEnd(clip)), 0),
+        isPlaying,
+        clips: current,
+        tracks: tracksRef.current,
+        lockedTrackIds: Array.from(lockedTrackIds),
+        markers: markersRef.current,
+        inPoint,
+        outPoint,
+        media: mediaPoolRef.current.flatMap((entry) =>
+          entry.template.kind === 'video' || entry.template.kind === 'audio' || entry.template.kind === 'image'
+            ? [{ id: entry.template.id, name: entry.template.name, kind: entry.template.kind, duration: Math.round(entry.template.duration * 1000) / 1000 }]
+            : [],
+        ),
+        selectedClipIds: selectedClipIds.size > 0 ? Array.from(selectedClipIds) : selectedClipId ? [selectedClipId] : [],
+      };
+    },
+    commit: (changes) => {
+      // flushSync: the next tool call must see this change in clipsRef.
+      flushSync(() => {
+        const current = clipsRef.current;
+        endHistoryTransaction();
+        pushHistorySnapshot(current);
+        if (changes.clips) {
+          const next = changes.clips;
+          const kept = new Set(next.map((clip) => clip.id));
+          revokeClipResources(current.filter((clip) => !kept.has(clip.id)), next);
+          setClips(next);
+          clipsRef.current = next;
+        }
+        if (changes.markers) {
+          setMarkers(changes.markers);
+          markersRef.current = changes.markers;
+        }
+        if (changes.inPoint !== undefined) {
+          setInPoint(changes.inPoint);
+        }
+        if (changes.outPoint !== undefined) {
+          setOutPoint(changes.outPoint);
+        }
+        if (changes.select) {
+          setSelectedClipIds(new Set(changes.select));
+          setSelectedClipId(changes.select[0] ?? null);
+        }
+      });
+    },
+    makeId: (prefix) => `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+    mediaTemplate: (mediaId) => {
+      const template = mediaPoolRef.current.find((entry) => entry.template.id === mediaId)?.template;
+      if (!template) {
+        return null;
+      }
+      return { ...template, url: template.blob ? URL.createObjectURL(template.blob) : template.url };
+    },
+    seek: (time) => flushSync(() => seekTo(time)),
+    play: () => {
+      if (!isPlaying) {
+        togglePlayback();
+      }
+    },
+    pause: () => pausePlayback(),
+    undo: () => {
+      let done = false;
+      flushSync(() => {
+        done = undoLastChange();
+      });
+      return done;
+    },
+    redo: () => {
+      let done = false;
+      flushSync(() => {
+        done = redoLastChange();
+      });
+      return done;
+    },
+    normalize: async (clipId, target) => {
+      const clip = clipsRef.current.find((entry) => entry.id === clipId);
+      if (!clip) {
+        throw new Error(`No clip "${clipId}".`);
+      }
+      await normalizeClip(clip, target as LoudnessTarget);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const gainDb = clipsRef.current.find((entry) => entry.id === clipId)?.audio?.gainDb;
+      if (gainDb === undefined) {
+        throw new Error('No audio found to normalize in this clip.');
+      }
+      return `Gain set to ${gainDb > 0 ? '+' : ''}${gainDb.toFixed(1)} dB (target ${target}).`;
+    },
+    exportVideo: async (options) => {
+      const range = options.start !== undefined || options.end !== undefined ? { start: options.start ?? 0, end: options.end ?? totalDuration } : null;
+      if (range && range.end - range.start < 0.1) {
+        throw new Error('end must be after start.');
+      }
+      const result = await exportTimeline({ settings: { container: options.format, resolution: options.resolution, fps: options.fps, quality: 'standard' }, range });
+      if (!result) {
+        throw new Error('The export did not finish.');
+      }
+      return { fileName: result.fileName, sizeBytes: result.sizeBytes, seconds: Math.round(result.seconds * 10) / 10 };
+    },
+    saveProject: async (name) => {
+      const finalName = (name ?? projectName).trim() || 'Proyecto sin titulo';
+      if (!(await saveProject(finalName))) {
+        throw new Error('The project could not be saved (is the timeline empty?).');
+      }
+      return `Project saved as "${finalName}" in this browser.`;
+    },
+    setProject: (patch) => {
+      flushSync(() => {
+        if (patch.name !== undefined) {
+          setProjectName(patch.name.trim() || projectName);
+        }
+        if (patch.format) {
+          setProjectFormat(patch.format);
+        }
+        if (patch.fps !== undefined) {
+          setProjectFps(normalizeFps(patch.fps));
+        }
+      });
+    },
+    captureFrame: async (time, maxWidth) => {
+      flushSync(() => seekTo(time));
+      await waitForPreviewFrame(time);
+      const canvas = canvasRef.current;
+      if (!canvas) {
+        throw new Error('The preview is not available.');
+      }
+      cleanFrameRef.current = true;
+      try {
+        renderPreview();
+      } finally {
+        cleanFrameRef.current = false;
+      }
+      const width = Math.min(maxWidth, canvas.width);
+      const height = Math.round((canvas.height * width) / canvas.width);
+      const output = document.createElement('canvas');
+      output.width = width;
+      output.height = height;
+      output.getContext('2d')?.drawImage(canvas, 0, 0, width, height);
+      renderPreview();
+      return output.toDataURL('image/jpeg', 0.82);
+    },
+    getPeaks: async (clipId) => {
+      const clip = clipsRef.current.find((entry) => entry.id === clipId);
+      return clip?.blob ? getAssetPeaks(waveformKeyFor(clip.blob, clip.assetId), clip.blob) : null;
+    },
+    addTrack: (kind) => {
+      let id = '';
+      flushSync(() => {
+        id = addTrack(kind);
+      });
+      return id;
+    },
+  };
+
+  useEffect(() => installAgentBridge(() => agentEnvRef.current), []);
 
   const sidebarSections: Array<{ id: SidebarSection; label: string; shortLabel: string; hint: string }> = [
     { id: 'media', label: 'Medios', shortLabel: 'M', hint: 'Videos, imagenes y audio del proyecto' },
@@ -3976,6 +4191,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                     </button>
                   </div>
                   <p className="ui-hint">Todo se guarda en este navegador. Exporta un archivo .srproj como respaldo o para moverlo a otro equipo. El borrador se guarda solo mientras trabajas.</p>
+                  <AgentScriptPanel getState={() => agentEnvRef.current?.getState() ?? null} notify={ensureToast} />
                   {projects.length === 0 ? (
                     <div className="rounded-lg border border-dashed border-white/10 bg-slate-950/25 px-4 py-8 text-sm text-slate-400">Aun no hay proyectos guardados en este navegador.</div>
                   ) : (

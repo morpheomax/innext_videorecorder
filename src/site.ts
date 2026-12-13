@@ -13,6 +13,15 @@ export const SITE = {
     name: 'Innext Solutions',
     url: 'https://innext.cl',
   },
+  /**
+   * Google Tag Manager + Google Analytics 4. Nothing loads until the visitor accepts the notice
+   * (Consent Mode v2, basic mode), and only on the production host.
+   */
+  analytics: {
+    gtmId: 'GTM-PDV9CBT7',
+    ga4Id: 'G-LGBM8WMVJ6',
+    consentKey: 'sr-analytics-consent',
+  },
   keywords: [
     'grabador de pantalla',
     'grabar pantalla y cámara',
@@ -85,6 +94,16 @@ export const FAQ: FaqEntry[] = [
     question: '¿Qué pasa si borro los datos del navegador?',
     answer:
       'Se borran también tus grabaciones y proyectos, porque viven en el navegador. Descarga los videos importantes y exporta los proyectos como archivo .srproj para guardarlos o abrirlos en otro equipo.',
+  },
+  {
+    question: '¿Puedo editar con un asistente de IA como Claude o ChatGPT?',
+    answer:
+      'Sí. En el panel Proyectos del editor, «Editar con IA» copia instrucciones para cualquier chat y ejecuta la respuesta. Los agentes que controlan el navegador usan la API window.studioRecorder (y WebMCP donde existe). Solo se comparte la descripción del proyecto, nunca tus videos, y cada cambio se puede deshacer.',
+  },
+  {
+    question: '¿Usan cookies o analítica?',
+    answer:
+      'Solo si lo aceptas. Al entrar te preguntamos si podemos medir visitas con Google Analytics; si rechazas, no se carga ningún script de Google ni se guardan cookies de medición. Puedes cambiar tu elección en el pie de página o en la página de privacidad.',
   },
   {
     question: '¿Funciona en el celular?',
