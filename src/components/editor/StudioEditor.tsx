@@ -19,6 +19,7 @@ import { EditorTopBar } from './EditorTopBar';
 import { ExportDialog, type ExportSettings } from './ExportDialog';
 import { ClipInspector } from './ClipInspector';
 import { AgentScriptPanel } from './AgentScriptPanel';
+import { AudioOutputSelect } from './AudioOutputSelect';
 import { TimelineTrackRow } from './timeline/TimelineTrackRow';
 import { TIMELINE_LABEL_WIDTH, TIMELINE_TOOLS, type DropIndicator, type TimelineTool } from './timeline/timeline-types';
 import { MarkerPopover, PlayheadLine, PlayheadTimecode, TimelineRuler, usePlayheadAutoScroll } from './timeline/TimelineRuler';
@@ -4499,6 +4500,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                 ))}
               </select>
             </label>
+            <AudioOutputSelect getContext={() => audioContextRef.current} notify={ensureToast} />
             <label className="flex shrink-0 items-center gap-2 text-[11px] text-zinc-500" htmlFor="editor-zoom">
               Zoom
               <input id="editor-zoom" type="range" min="0" max="100" step="0.5" value={sliderFromZoom(zoom)} onChange={(event) => setZoomAroundPlayhead(zoomFromSlider(Number(event.target.value)))} className="ui-range w-24" title="Zoom de la timeline (Ctrl/Cmd + + / -)" />

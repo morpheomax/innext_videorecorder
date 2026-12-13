@@ -676,3 +676,34 @@ test('analytics load only after consent, and never off the production host', asy
   await expect(banner).toHaveCount(0);
   await expect.poll(() => google.length).toBe(4);
 });
+
+test('the editor preview can play through another audio output', async ({ page }) => {
+  await page.addInitScript(() => {
+    const state = window as unknown as { __sinks: string[]; __headphones: boolean };
+    state.__sinks = [];
+    state.__headphones = true;
+    const original = navigator.mediaDevices.enumerateDevices.bind(navigator.mediaDevices);
+    navigator.mediaDevices.enumerateDevices = async () => {
+      const devices = await original();
+      const extra = state.__headphones ? [{ kind: 'audiooutput', deviceId: 'spk-test', groupId: 'g-test', label: 'Audifonos de prueba', toJSON: () => ({}) } as MediaDeviceInfo] : [];
+      return [...devices, ...extra];
+    };
+    (AudioContext.prototype as unknown as { setSinkId: (id: string) => Promise<void> }).setSinkId = async function (id: string) {
+      state.__sinks.push(id);
+    };
+  });
+  await recordClip(page, 2);
+  await openEditor(page);
+  const output = page.getByLabel('Salida de audio');
+  await expect(output).toBeVisible();
+  await output.selectOption({ label: 'Audifonos de prueba' });
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __sinks: string[] }).__sinks.at(-1))).toBe('spk-test');
+
+  // Unplug the headphones: the preview falls back to the system output.
+  await page.evaluate(() => {
+    (window as unknown as { __headphones: boolean }).__headphones = false;
+    navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+  });
+  await expect(page.getByText(/salida de audio elegida se desconecto/i).first()).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __sinks: string[] }).__sinks.at(-1))).toBe('');
+});

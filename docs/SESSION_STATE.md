@@ -111,4 +111,6 @@ Fecha: 2026-12-13
 - IA: `src/features/agent/` (schema, tools, bridge, prompt). 27 herramientas con JSON Schema sobre las mismas operaciones del modelo; cada edicion es un paso de deshacer (`flushSync`). Publicadas en `window.studioRecorder` (call/run/getState/tools) y en WebMCP `navigator.modelContext` si existe. Panel Proyectos > "Editar con IA" para chats: copia instrucciones + proyecto y ejecuta el JSON de respuesta. `get_frame` devuelve JPEG del fotograma; `find_silences` usa los peaks.
 - Analitica: GTM-PDV9CBT7 + GA4 G-LGBM8WMVJ6 (en `src/site.ts`), solo en el host de produccion y solo tras aceptar el aviso (Consent Mode v2 basico, publicidad siempre denegada). Preferencias en el pie y en /privacidad#analitica. Forzar en local: `localStorage.setItem('sr-analytics-force','1')`.
 - Pruebas: 152 unitarias, 17 e2e (nuevas: API de IA + panel de script + export, desconexion de camara, consentimiento de analitica).
-- Pendiente/limites: la salida de audio del editor aun no es seleccionable (se listan las salidas); WebMCP es experimental.
+- Salida de audio del editor seleccionable (`AudioOutputSelect`, `AudioContext.setSinkId`, Chrome/Edge), recordada en localStorage y con vuelta a la del sistema al desconectarse.
+- Limites: WebMCP es experimental; en Firefox/Safari no se puede elegir la salida de audio.
+- Pruebas: 152 unitarias, 18 e2e.
