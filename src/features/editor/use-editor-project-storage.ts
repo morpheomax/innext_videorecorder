@@ -4,6 +4,7 @@ import { mediaStore } from '../../core/storage/media-store';
 import { ARCHIVE_EXTENSION, buildProjectArchive, parseProjectArchive, type ArchiveAsset } from '../../core/storage/project-archive';
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
 import { EDITOR_TRACKS } from './tracks';
+import { isGeneratedClip } from './timeline-utils';
 import { draftIdFor, isDraftProject } from './project-drafts';
 import type { EditorClip, EditorTrackDefinition } from './types';
 
@@ -145,7 +146,7 @@ export function useEditorProjectStorage({
         const blob = clip.assetId ? snapshot.files.get(clip.assetId) : undefined;
         return { ...clip, blob, url: blob ? URL.createObjectURL(blob) : undefined };
       });
-      const missingMedia = nextClips.filter((clip) => clip.kind !== 'text' && clip.kind !== 'adjustment' && !clip.blob).length;
+      const missingMedia = nextClips.filter((clip) => !isGeneratedClip(clip) && !clip.blob).length;
 
       setProjectFormat(snapshot.project.format ?? '16:9');
       setProjectFps(snapshot.project.fps);

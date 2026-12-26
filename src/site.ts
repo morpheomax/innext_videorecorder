@@ -47,6 +47,7 @@ export const FEATURE_LIST = [
   'Efectos con GPU: croma, LUT .cube, curvas RGB, ruedas de color, glitch, grano y más',
   'Audio: línea de volumen, normalizar a LUFS, ecualizador, compresor y ducking',
   'Textos, títulos y subtítulos SRT/VTT',
+  'Motion graphics: títulos animados, tercios inferiores, contadores y texto cinético estilo reels',
   'Exportación MP4 o WebM hasta 4K y 60 fps',
   'Proyectos guardados en el navegador o en archivos .srproj',
 ];

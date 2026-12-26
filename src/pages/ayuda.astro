@@ -20,6 +20,7 @@ const toc = [
   { id: 'efectos', label: 'Efectos y color' },
   { id: 'audio', label: 'Audio' },
   { id: 'texto', label: 'Texto y subtítulos' },
+  { id: 'motion', label: 'Motion graphics' },
   { id: 'proyectos', label: 'Proyectos y guardado' },
   { id: 'exportar', label: 'Exportar' },
   { id: 'ia', label: 'Editar con IA' },
@@ -236,6 +237,18 @@ const allShortcutGroups = [...STUDIO_SHORTCUTS.map((group) => ({ ...group, title
           <h2>Texto y subtítulos</h2>
           <p>El panel <strong>Texto</strong> tiene plantillas de títulos, tercios inferiores y textos libres. En el inspector cambias tipografía, colores, caja de fondo, borde y sombra; la propiedad «Revelar texto» crea el efecto máquina de escribir.</p>
           <p>El panel <strong>Subtítulos</strong> crea subtítulos en el playhead, importa archivos SRT o VTT y exporta los tuyos en ambos formatos. «Usar el estilo de este subtítulo en todos» unifica el formato.</p>
+          <p>En el inspector, <strong>Texto animado</strong> anima un texto letra por letra, palabra por palabra o por líneas: rebote, subir, impacto, enfoque, máquina de escribir y más, con movimiento continuo (onda, flotar, pulso) y <strong>resaltado tipo karaoke</strong> de la palabra que se está diciendo, ideal para subtítulos de reels. Pasa el mouse sobre cada estilo para verlo.</p>
+        </section>
+
+        <section id="motion" class="scroll-mt-24">
+          <h2>Motion graphics</h2>
+          <p>El panel <strong>Motion</strong> tiene plantillas animadas: título palabra por palabra, tercio inferior, gancho de reel, contador, llamada a la acción, lista de pasos, destacar una zona de la pantalla y barra de progreso. Cada tarjeta muestra su animación al pasar el mouse y se adapta al formato del proyecto (16:9, 9:16 o 1:1).</p>
+          <ul>
+            <li>Al agregarla, el inspector muestra cada <strong>elemento</strong> del gráfico: cambia su texto, color, tamaño, cuándo aparece y se va, y su animación de entrada, salida y movimiento.</li>
+            <li>Para mover o escalar todo el gráfico, arrástralo en la vista previa o usa <strong>Transformar</strong>; también acepta keyframes, efectos y transiciones como cualquier clip.</li>
+            <li>Todo se dibuja en tu navegador: se ve igual en la vista previa y en el video exportado.</li>
+            <li>Una IA puede crear gráficos con plantillas o diseñarlos elemento por elemento (herramientas <code>add_motion</code>, <code>update_motion_element</code> y <code>set_text_animation</code>).</li>
+          </ul>
         </section>
 
         <section id="proyectos" class="scroll-mt-24">

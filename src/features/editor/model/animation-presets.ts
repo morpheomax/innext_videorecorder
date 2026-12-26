@@ -95,7 +95,18 @@ export const ANIMATION_PRESETS: AnimationPreset[] = [
 ];
 
 export function presetsFor(clip: EditorClip, kind: AnimationPresetKind) {
-  return ANIMATION_PRESETS.filter((preset) => preset.kind === kind && (!preset.only || (preset.only === 'text' ? clip.kind === 'text' : clip.kind !== 'text')));
+  return ANIMATION_PRESETS.filter((preset) => preset.kind === kind && presetFits(preset, clip));
+}
+
+/** Text presets need a text clip; media presets (crop, Ken Burns) need a video or an image. */
+export function presetFits(preset: AnimationPreset, clip: Pick<EditorClip, 'kind'>) {
+  if (preset.only === 'text') {
+    return clip.kind === 'text';
+  }
+  if (preset.only === 'media') {
+    return clip.kind === 'video' || clip.kind === 'image';
+  }
+  return true;
 }
 
 /** Window (clip-local seconds) a preset covers. Emphasis presets start at `at`. */

@@ -25,7 +25,7 @@ import { TIMELINE_LABEL_WIDTH, TIMELINE_TOOLS, type DropIndicator, type Timeline
 import { MarkerPopover, PlayheadLine, PlayheadTimecode, TimelineRuler, usePlayheadAutoScroll } from './timeline/TimelineRuler';
 import { addMarker, adjacentMarkerTime, normalizeMarkers, removeMarker, updateMarker, type MarkerColor, type TimelineMarker } from '../../features/editor/model/markers';
 import { clipsInRange, extractRange, liftRange, resolveRange } from '../../features/editor/model/range';
-import { CaptionsPanel, EffectsPanel, TextPanel, TransitionsPanel } from './SidebarPanels';
+import { CaptionsPanel, EffectsPanel, TextPanel, TransitionsPanel, MotionPanel } from './SidebarPanels';
 import { parseSubtitles, toSrt, toVtt } from '../../features/editor/model/subtitles';
 import { CAPTION_STYLE } from '../../features/editor/model/presets';
 import { cleanupStaleExports, exportTimeline as runWebCodecsExport, supportsWebCodecsExport } from '../../core/engine/exporter';
@@ -41,7 +41,7 @@ import { studioStorage, type PoolAssetRecord, type ProjectRecord } from '../../c
 import { describeStorageError, mediaStore } from '../../core/storage/media-store';
 import { draftIdFor, isDraftProject } from '../../features/editor/project-drafts';
 import { Icon } from '../ui/Icon';
-import { EDITOR_TRACKS } from '../../features/editor/tracks';
+import { EDITOR_TRACKS, insertTrack } from '../../features/editor/tracks';
 import type { ClipTransition, EditorAsset, EditorClip, EditorTrackDefinition, EditorTrackId, EffectType, KeyframeProperty, TransitionType } from '../../features/editor/types';
 import { createEffect, effectDefinition, moveEffectKeysAt } from '../../features/editor/model/effects';
 import { useEditorSelection } from '../../features/editor/use-editor-selection';
@@ -72,9 +72,11 @@ import {
 import { collectSnapTargets, snapRange } from '../../features/editor/model/snap';
 import { DEFAULT_FPS, formatTimecode, frameOf, normalizeFps, parseTimecode, PROJECT_FPS_OPTIONS, snapToFrame, type ProjectFps } from '../../features/editor/model/time';
 import { useEditorProjectStorage } from '../../features/editor/use-editor-project-storage';
+import { buildReelKit, createMotionClip } from '../../features/editor/model/motion-templates';
+import { formatDimensions, socialSafeZones } from '../../features/editor/model/format';
 import { EDITOR_SHORTCUTS } from '../../features/shortcuts';
 import { ShortcutsDialog } from '../ui/ShortcutsDialog';
-import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isVisualClip, sortClips } from '../../features/editor/timeline-utils';
+import { clamp, clipDuration, clipEnd, clipSpeed, isGeneratedClip, isMediaClip, isOverlayClip, isVisualClip, sortClips } from '../../features/editor/timeline-utils';
 import { hasKeyframes, moveKeyframe, moveKeyframesAt, setKeyframe } from '../../features/editor/model/keyframes';
 import {
   clipAudioGain,
@@ -132,7 +134,7 @@ const blobKeys = new WeakMap<Blob, string>();
 let blobKeyCounter = 0;
 
 function poolKeyFor(clip: EditorClip) {
-  if (clip.kind === 'text' || !clip.blob) {
+  if (isGeneratedClip(clip) || !clip.blob) {
     return null;
   }
   // Keyed by the Blob object so a clip that gets its asset id later keeps the same entry.
@@ -179,17 +181,7 @@ function sliderFromZoom(zoom: number) {
   return (Math.log(zoom / MIN_ZOOM) / Math.log(MAX_ZOOM / MIN_ZOOM)) * 100;
 }
 
-function getFormatDimensions(format: StudioFormat) {
-  if (format === '9:16') {
-    return { width: 720, height: 1280 };
-  }
-
-  if (format === '1:1') {
-    return { width: 1080, height: 1080 };
-  }
-
-  return { width: 1280, height: 720 };
-}
+const getFormatDimensions = formatDimensions;
 
 const EDITOR_FORMAT_OPTIONS: Array<{ value: StudioFormat; label: string; hint: string }> = [
   { value: '16:9', label: '16:9', hint: 'Horizontal 16:9 (YouTube, presentaciones)' },
@@ -525,7 +517,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   }
 
   function getCompatibleTrackIds(kind: EditorClip['kind']) {
-    const targetKind = kind === 'audio' ? 'audio' : kind === 'text' || kind === 'adjustment' ? 'overlay' : 'video';
+    const targetKind = kind === 'audio' ? 'audio' : isOverlayClip({ kind }) ? 'overlay' : 'video';
     return tracks.filter((track) => track.kind === targetKind).map((track) => track.id);
   }
 
@@ -534,7 +526,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       return tracks.find((track) => track.id === 'audio-1')?.id ?? getCompatibleTrackIds(kind)[0] ?? tracks[0]?.id ?? EDITOR_TRACKS[0].id;
     }
 
-    if (kind === 'text' || kind === 'adjustment') {
+    if (isOverlayClip({ kind })) {
       return getCompatibleTrackIds(kind)[0] ?? tracks[0]?.id ?? EDITOR_TRACKS[0].id;
     }
 
@@ -2316,6 +2308,22 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       ctx.moveTo(28, previewHeight / 2);
       ctx.lineTo(previewWidth - 28, previewHeight / 2);
       ctx.stroke();
+      // Vertical video: what Reels, TikTok and Shorts cover with their own interface.
+      ctx.font = `600 ${Math.round(previewWidth * 0.04)}px Inter, sans-serif`;
+      ctx.textBaseline = 'top';
+      for (const zone of socialSafeZones(projectFormat)) {
+        const x = zone.x0 * previewWidth;
+        const y = zone.y0 * previewHeight;
+        const width = (zone.x1 - zone.x0) * previewWidth;
+        const height = (zone.y1 - zone.y0) * previewHeight;
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.12)';
+        ctx.fillRect(x, y, width, height);
+        ctx.strokeStyle = 'rgba(244, 63, 94, 0.35)';
+        ctx.strokeRect(x + 0.5, y + 0.5, width - 1, height - 1);
+        ctx.fillStyle = 'rgba(254, 205, 211, 0.75)';
+        ctx.textAlign = width < previewWidth * 0.3 ? 'right' : 'left';
+        ctx.fillText(zone.label, width < previewWidth * 0.3 ? x + width - 6 : x + 8, y + 6);
+      }
       ctx.restore();
     }
 
@@ -2684,6 +2692,57 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     setClips((current) => insertClipsWithoutOverlap(current, [clip]));
     setSelectedClipId(clip.id);
     ensureToast('Capa de ajuste agregada en el playhead. Agrega efectos desde el inspector.');
+  }
+
+  /** Motion graphics template at the playhead, on the top free overlay track. */
+  function addMotionClip(templateId: string) {
+    const trackId = getDefaultTrackId('motion');
+    if (isTrackLocked(trackId)) {
+      ensureToast('La pista de superposicion esta bloqueada.');
+      return;
+    }
+    const clip = createMotionClip(templateId, {}, projectFormat, { id: createClipId(), trackId, startTime: playhead.get() });
+    if (!clip) {
+      return;
+    }
+    endHistoryTransaction();
+    pushHistorySnapshot(clips);
+    setClips((current) => insertClipsWithoutOverlap(current, [clip]));
+    setSelectedClipId(clip.id);
+    ensureToast(`${clip.name} agregado en el playhead. Edita textos y colores en el inspector.`);
+  }
+
+  /** Hook at the start, call to action at the end and a progress bar over the whole video. */
+  function addReelKit() {
+    const length = clips.filter((clip) => !isOverlayClip(clip)).reduce((max, clip) => Math.max(max, clipEnd(clip)), 0);
+    if (length < 2) {
+      ensureToast('Agrega primero tu video a la timeline: la estructura se ajusta a su duracion.');
+      return;
+    }
+    const kit = buildReelKit(projectFormat, length, {}, createClipId);
+    let nextTracks = tracks;
+    const isFree = (trackId: string, ranges: EditorClip[]) =>
+      !isTrackLocked(trackId) && !clips.some((clip) => clip.trackId === trackId && ranges.some((range) => clip.startTime < clipEnd(range) - 1e-6 && clipEnd(clip) > range.startTime + 1e-6));
+    const pickTrack = (ranges: EditorClip[], exclude: string[]) => {
+      const free = nextTracks.find((track) => track.kind === 'overlay' && !exclude.includes(track.id) && isFree(track.id, ranges));
+      if (free) {
+        return free.id;
+      }
+      const id = `overlay-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+      nextTracks = insertTrack(nextTracks, { id, label: `T${nextTracks.filter((track) => track.kind === 'overlay').length + 1} Texto`, kind: 'overlay' });
+      return id;
+    };
+    const titlesTrack = pickTrack(kit.titles, []);
+    const progressTrack = pickTrack([kit.progress], [titlesTrack]);
+    const added = [...kit.titles.map((clip) => ({ ...clip, trackId: titlesTrack })), { ...kit.progress, trackId: progressTrack }];
+    endHistoryTransaction();
+    pushHistorySnapshot(clips);
+    if (nextTracks !== tracks) {
+      setTracks(nextTracks);
+    }
+    setClips((current) => [...current, ...added].sort(sortClips));
+    setSelectedClipId(added[0].id);
+    ensureToast(`Estructura de reel agregada: gancho${kit.titles.length > 1 ? ', llamada a la accion' : ''} y barra de progreso. Cambia los textos en el inspector.`);
   }
 
   function addEffectToSelected(type: EffectType) {
@@ -3265,7 +3324,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
     endHistoryTransaction();
     pushHistorySnapshot(clips);
-    setTracks((current) => [...current, { id, label, kind }]);
+    setTracks((current) => insertTrack(current, { id, label, kind }));
     ensureToast(`Canal agregado: ${label}.`);
     return id;
   }
@@ -3915,6 +3974,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     { id: 'media', label: 'Medios', shortLabel: 'M', hint: 'Videos, imagenes y audio del proyecto' },
     { id: 'audio', label: 'Audio', shortLabel: 'A', hint: 'Musica, locucion y efectos de sonido' },
     { id: 'text', label: 'Texto', shortLabel: 'T', hint: 'Plantillas de titulos y textos libres' },
+    { id: 'motion', label: 'Motion', shortLabel: 'Mo', hint: 'Graficos animados: titulos, tercios inferiores, contadores, llamadas a la accion' },
     { id: 'captions', label: 'Subtitulos', shortLabel: 'CC', hint: 'Escribe, importa o exporta SRT y VTT' },
     { id: 'transitions', label: 'Transiciones', shortLabel: 'Tr', hint: 'Entradas, salidas y disolvencias' },
     { id: 'effects', label: 'Efectos', shortLabel: 'Fx', hint: 'Looks, efectos y capas de ajuste' },
@@ -4162,6 +4222,20 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                 />
               ) : null}
 
+              {activeSidebarSection === 'motion' ? (
+                <MotionPanel
+                  format={projectFormat}
+                  onAdd={addMotionClip}
+                  onReelKit={addReelKit}
+                  clips={clips.filter((clip) => clip.kind === 'motion')}
+                  selectedId={selectedClipId}
+                  onSelect={(clip) => {
+                    setSelectedClipId(clip.id);
+                    seekTo(clip.startTime);
+                  }}
+                />
+              ) : null}
+
               {activeSidebarSection === 'projects' ? (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-3">
@@ -4370,6 +4444,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                         <ClipInspector
                           key={selectedClip.id}
                           clip={selectedClip}
+                          format={projectFormat}
                           tracks={tracks}
                           currentTime={currentTime}
                           onUpdate={(patch, options) => updateClip(selectedClip.id, patch, options)}

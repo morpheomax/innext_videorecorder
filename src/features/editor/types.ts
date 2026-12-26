@@ -2,8 +2,11 @@ import type { StudioFormat } from '../../core/compositor/stream-compositor';
 
 export type EditorTrackId = string;
 
-/** `adjustment`: no content of its own, applies its color and effects to the tracks below. */
-export type EditorClipKind = 'video' | 'audio' | 'image' | 'text' | 'adjustment';
+/**
+ * `adjustment`: no content of its own, applies its color and effects to the tracks below.
+ * `motion`: animated graphics (shapes, kinetic text, counters) drawn by the motion engine.
+ */
+export type EditorClipKind = 'video' | 'audio' | 'image' | 'text' | 'adjustment' | 'motion';
 
 /** How a clip mixes with what is under it (canvas composite operations). */
 export type BlendMode =
@@ -131,6 +134,85 @@ export interface TextStyle {
   box?: boolean;
 }
 
+/** How each letter, word or line of a text comes in or goes out. */
+export type TextAnimationPreset = 'none' | 'fade' | 'rise' | 'drop' | 'pop' | 'zoom' | 'blur' | 'slide' | 'spin' | 'typewriter';
+export type TextAnimationUnit = 'letter' | 'word' | 'line';
+/** Movement while the text is on screen. */
+export type TextLoopPreset = 'none' | 'wave' | 'float' | 'pulse' | 'shake';
+/** Marks the word being spoken (karaoke captions): its color, or a box behind it. */
+export type TextHighlightMode = 'none' | 'color' | 'box';
+
+/** Kinetic text: animates the units of a text one after the other. */
+export interface TextAnimation {
+  in?: TextAnimationPreset;
+  out?: TextAnimationPreset;
+  unit?: TextAnimationUnit;
+  /** Seconds between the start of one unit and the next. */
+  stagger?: number;
+  /** Seconds each unit takes to come in or go out. */
+  duration?: number;
+  loop?: TextLoopPreset;
+  highlight?: TextHighlightMode;
+  highlightColor?: string;
+}
+
+export type MotionElementType = 'rect' | 'ellipse' | 'text' | 'counter' | 'progress';
+/** How a motion element appears or leaves. */
+export type MotionElementAnimation = 'none' | 'fade' | 'rise' | 'drop' | 'pop' | 'zoom' | 'slide-left' | 'slide-right' | 'wipe-left' | 'wipe-right' | 'wipe-up' | 'wipe-down';
+export type MotionElementLoop = 'none' | 'pulse' | 'float' | 'spin' | 'wiggle';
+
+/**
+ * One graphic inside a motion clip. Geometry is in fractions of the frame (center x/y, width,
+ * height); sizes in pixels are at the project's base width, like text font sizes.
+ */
+export interface MotionElement {
+  id: string;
+  type: MotionElementType;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Fill color (shapes, text). `transparent` for outline-only shapes. */
+  color?: string;
+  opacity?: number;
+  rotation?: number;
+  /** Corner radius in pixels (rect, progress). */
+  radius?: number;
+  strokeColor?: string;
+  strokeWidth?: number;
+  shadow?: boolean;
+  /** Seconds from the start of the scene; defaults to the whole clip. */
+  start?: number;
+  end?: number;
+  in?: MotionElementAnimation;
+  out?: MotionElementAnimation;
+  /** Seconds for the in and out animations. */
+  animDuration?: number;
+  loop?: MotionElementLoop;
+  // Text and counters
+  text?: string;
+  fontSize?: number;
+  fontWeight?: number;
+  fontFamily?: string;
+  align?: 'left' | 'center' | 'right';
+  textAnimation?: TextAnimation;
+  // Counters: count from `from` to `to` over `countDuration` seconds after the element starts.
+  from?: number;
+  to?: number;
+  decimals?: number;
+  prefix?: string;
+  suffix?: string;
+  countDuration?: number;
+  /** Progress bars: color of the empty part. */
+  trackColor?: string;
+}
+
+export interface MotionScene {
+  /** Template it was made from (for the UI and agents). */
+  template?: string;
+  elements: MotionElement[];
+}
+
 export interface EditorClip {
   id: string;
   name: string;
@@ -167,6 +249,10 @@ export interface EditorClip {
   transitionIn?: ClipTransition;
   transitionOut?: ClipTransition;
   textStyle?: TextStyle;
+  /** Kinetic text (text clips): per letter, word or line animation. */
+  textAnimation?: TextAnimation;
+  /** Motion graphics (motion clips). */
+  motion?: MotionScene;
   /** How media fills the frame before scaling. Defaults to cover on V1, contain elsewhere. */
   fit?: 'cover' | 'contain';
   /** Marks subtitle clips (imported from or exported to SRT/VTT). */

@@ -1,3 +1,4 @@
+import { isOverlayClip } from './timeline-utils';
 import type { EditorClip, EditorTrackDefinition, EditorTrackId } from './types';
 
 export const EDITOR_TRACKS: EditorTrackDefinition[] = [
@@ -29,7 +30,7 @@ export function getDefaultTrackId(kind: EditorClip['kind']): EditorTrackId {
     return 'audio-1';
   }
 
-  if (kind === 'text' || kind === 'adjustment') {
+  if (isOverlayClip({ kind })) {
     return 'overlay-1';
   }
 
@@ -41,9 +42,23 @@ export function getCompatibleTrackIds(kind: EditorClip['kind']) {
     return EDITOR_TRACKS.filter((track) => track.kind === 'audio').map((track) => track.id);
   }
 
-  if (kind === 'text' || kind === 'adjustment') {
+  if (isOverlayClip({ kind })) {
     return EDITOR_TRACKS.filter((track) => track.kind === 'overlay').map((track) => track.id);
   }
 
   return EDITOR_TRACKS.filter((track) => track.kind === 'video').map((track) => track.id);
+}
+
+/**
+ * Track list with `track` on top of its group (upper rows draw over lower ones, so a new
+ * overlay or video track must not land under the main video).
+ */
+export function insertTrack(tracks: EditorTrackDefinition[], track: EditorTrackDefinition) {
+  const sameKind = tracks.findIndex((entry) => entry.kind === track.kind);
+  let index = sameKind;
+  if (index === -1) {
+    // No track of that kind yet: overlays go first, video above the audio, audio last.
+    index = track.kind === 'overlay' ? 0 : track.kind === 'video' ? tracks.findIndex((entry) => entry.kind === 'audio') : -1;
+  }
+  return index === -1 ? [...tracks, track] : [...tracks.slice(0, index), track, ...tracks.slice(index)];
 }

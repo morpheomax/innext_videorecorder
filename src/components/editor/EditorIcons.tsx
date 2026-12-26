@@ -1,6 +1,6 @@
 import type { EditorClip } from '../../features/editor/types';
 
-export type SidebarSection = 'media' | 'audio' | 'text' | 'captions' | 'transitions' | 'effects' | 'projects';
+export type SidebarSection = 'media' | 'audio' | 'text' | 'motion' | 'captions' | 'transitions' | 'effects' | 'projects';
 
 export type IconName = 'play' | 'pause' | 'cut' | 'copy' | 'paste' | 'duplicate' | 'rewind-small' | 'forward-small' | 'rewind' | 'forward' | 'select' | 'hand' | 'snap' | 'up' | 'down' | 'close' | 'trash';
 
@@ -38,6 +38,14 @@ export function SidebarSectionIcon({ section }: { section: SidebarSection }) {
           <path d="M5 6h14" />
           <path d="M12 6v12" />
           <path d="M8 18h8" />
+        </svg>
+      );
+    case 'motion':
+      return (
+        <svg {...commonProps}>
+          <path d="M4 17c3-8 6-8 8-4s5 4 8-4" />
+          <circle cx="6" cy="7" r="1.6" />
+          <path d="M14 19h6" />
         </svg>
       );
     case 'captions':

@@ -22,12 +22,17 @@ export function sortClips(a: EditorClip, b: EditorClip) {
 }
 
 export function isVisualClip(clip: EditorClip) {
-  return clip.kind === 'video' || clip.kind === 'image' || clip.kind === 'text' || clip.kind === 'adjustment';
+  return clip.kind === 'video' || clip.kind === 'image' || clip.kind === 'text' || clip.kind === 'adjustment' || clip.kind === 'motion';
 }
 
-/** Clips that live on overlay tracks (titles and adjustment layers). */
+/** Clips that live on overlay tracks (titles, motion graphics and adjustment layers). */
 export function isOverlayClip(clip: Pick<EditorClip, 'kind'>) {
-  return clip.kind === 'text' || clip.kind === 'adjustment';
+  return clip.kind === 'text' || clip.kind === 'adjustment' || clip.kind === 'motion';
+}
+
+/** Clips drawn by the editor itself, with no media file behind them. */
+export function isGeneratedClip(clip: Pick<EditorClip, 'kind'>) {
+  return isOverlayClip(clip);
 }
 
 export function isMediaClip(clip: EditorClip) {

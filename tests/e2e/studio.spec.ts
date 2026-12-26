@@ -707,3 +707,45 @@ test('the editor preview can play through another audio output', async ({ page }
   await expect(page.getByText(/salida de audio elegida se desconecto/i).first()).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as unknown as { __sinks: string[] }).__sinks.at(-1))).toBe('');
 });
+
+test('motion graphics: templates panel, kinetic text, agent tools and export', async ({ page }, testInfo) => {
+  await recordClip(page, 4);
+  await openEditor(page);
+
+  // Panel: hovering a card plays it, clicking adds it at the playhead with its inspector.
+  await page.getByRole('button', { name: 'Motion', exact: true }).click();
+  const counterCard = page.getByRole('button', { name: /^Contador/ });
+  await counterCard.hover();
+  await counterCard.click();
+  await expect(page.getByText('Plantilla: Contador')).toBeVisible();
+  await page.getByRole('button', { name: 'Agregar estructura de reel' }).click();
+  await expect(page.getByText(/Estructura de reel agregada/)).toBeVisible();
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
+
+  // Agents build graphics and kinetic text.
+  await page.waitForFunction(() => Boolean(window.studioRecorder));
+  const results = await page.evaluate(async () => {
+    const api = window.studioRecorder!;
+    // Different overlay tracks: clips overlapping on one track would become a transition.
+    const lowerTrack = (await api.call('add_track', { kind: 'overlay' })).data as { trackId: string };
+    const lower = await api.call('add_motion', { template: 'lower-third', title: 'Ana Perez', subtitle: 'Fundadora', start: 0, trackId: lowerTrack.trackId });
+    const textTrack = (await api.call('add_track', { kind: 'overlay' })).data as { trackId: string };
+    const text = await api.call('add_text', { text: 'Esto es texto animado', start: 0, duration: 3.5, trackId: textTrack.trackId, y: 0.15 });
+    const textId = (text.data as { clipId: string }).clipId;
+    const animated = await api.call('set_text_animation', { clipId: textId, style: 'karaoke' });
+    return [lower, text, animated];
+  });
+  expect(results.map((result) => result.ok), JSON.stringify(results)).toEqual([true, true, true]);
+
+  for (const time of [0.3, 1.2, 2.5]) {
+    const frame = await page.evaluate((at) => window.studioRecorder!.call('get_frame', { time: at, maxWidth: 960 }), time);
+    expect(frame.image).toMatch(/^data:image\/jpeg;base64,/);
+    writeFileSync(testInfo.outputPath(`motion-${time}.jpg`), Buffer.from(frame.image!.split(',')[1], 'base64'));
+  }
+  await page.screenshot({ path: testInfo.outputPath('motion-editor.png') });
+
+  const download = page.waitForEvent('download', { timeout: 90_000 });
+  const exported = await page.evaluate(() => window.studioRecorder!.call('export_video', { format: 'mp4', resolution: 720 }));
+  expect(exported.ok, exported.message).toBe(true);
+  expect((await download).suggestedFilename()).toMatch(/\.mp4$/);
+});

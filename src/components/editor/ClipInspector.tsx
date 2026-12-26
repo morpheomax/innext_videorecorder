@@ -10,10 +10,12 @@ import { BLEND_MODES } from '../../features/editor/model/effects';
 import { supportsGlEffects } from '../../core/engine/effects-render';
 import { MIN_CLIP_LENGTH as MIN_CLIP_DURATION } from '../../features/editor/model/edit-ops';
 import { formatTimecode, parseTimecode } from '../../features/editor/model/time';
-import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isVisualClip, MAX_SPEED, MIN_SPEED } from '../../features/editor/timeline-utils';
+import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isOverlayClip, isVisualClip, MAX_SPEED, MIN_SPEED } from '../../features/editor/timeline-utils';
 import type { AudioFadeCurve, BlendMode, ClipAudio, ClipAdjustments, ClipTransition, EditorClip, EditorTrackDefinition, KeyframeEasing, KeyframeProperty, TextStyle, TransitionType } from '../../features/editor/types';
 import { Icon } from '../ui/Icon';
 import { ToolbarIcon } from './EditorIcons';
+import { MotionSceneSection, TextAnimationSection } from './MotionInspector';
+import type { StudioFormat } from '../../core/compositor/stream-compositor';
 
 export interface ClipInspectorProps {
   clip: EditorClip;
@@ -46,6 +48,8 @@ export interface ClipInspectorProps {
   onNotify?: (message: string) => void;
   /** Sets the clip gain for a peak (-1 dB) or loudness (LUFS) target. */
   onNormalize?: (target: LoudnessTarget) => void;
+  /** Project format (previews of animation styles). */
+  format: StudioFormat;
 }
 
 /** Text field that shows a timecode and accepts timecode, seconds or frames. */
@@ -284,7 +288,7 @@ function TransitionEditor({ label, value, maxDuration, onChange }: { label: stri
   );
 }
 
-export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit, onEndEdit, onSeek, onSplit, onCopy, onDuplicate, onDelete, onNudge, onToggleReverse, onTrimEdge, onSlip, onTransition, fps, overlapIn, overlapOut, onNotify, onNormalize }: ClipInspectorProps) {
+export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit, onEndEdit, onSeek, onSplit, onCopy, onDuplicate, onDelete, onNudge, onToggleReverse, onTrimEdge, onSlip, onTransition, fps, overlapIn, overlapOut, onNotify, onNormalize, format }: ClipInspectorProps) {
   const duration = clipDuration(clip);
   const localTime = clamp(currentTime - clip.startTime, 0, duration);
   const playheadInside = currentTime >= clip.startTime && currentTime <= clip.startTime + duration;
@@ -294,7 +298,7 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
   const speed = clipSpeed(clip);
   const adjustments = clip.adjustments ?? {};
   const style = clip.textStyle ?? {};
-  const compatibleTracks = tracks.filter((track) => (clip.kind === 'audio' ? track.kind === 'audio' : clip.kind === 'text' || adjustmentLayer ? track.kind === 'overlay' : track.kind === 'video'));
+  const compatibleTracks = tracks.filter((track) => (clip.kind === 'audio' ? track.kind === 'audio' : isOverlayClip(clip) ? track.kind === 'overlay' : track.kind === 'video'));
   const times = keyframeTimes(clip);
   const animatedList = animatedProperties(clip);
   const easingAtPlayhead = animatedList.map((property) => keyframeAt(clip, property, localTime)).find(Boolean)?.easing;
@@ -511,6 +515,10 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
         </Section>
       ) : null}
 
+      {clip.kind === 'text' ? <TextAnimationSection clip={clip} onUpdate={(patch) => onUpdate(patch)} format={format} /> : null}
+
+      {clip.kind === 'motion' ? <MotionSceneSection clip={clip} onUpdate={onUpdate} onBeginEdit={onBeginEdit} onEndEdit={onEndEdit} format={format} /> : null}
+
       {visual ? (
         <Section
           title="Transformar"
@@ -540,7 +548,7 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
             <span className="text-zinc-400">Desenfoque de movimiento</span>
             <input type="checkbox" checked={Boolean(clip.motionBlur)} onChange={(event) => onUpdate({ motionBlur: event.target.checked })} className="h-3.5 w-3.5 accent-emerald-400" aria-label="Desenfoque de movimiento" title="Al exportar, difumina el clip en la direccion en que se mueve para un movimiento mas natural (exporta mas lento)" />
           </label>}
-          {clip.kind !== 'text' && !adjustmentLayer ? (
+          {clip.kind !== 'text' && clip.kind !== 'motion' && !adjustmentLayer ? (
             <label className="block">
               <span className="ui-label mb-1.5 block">Ajuste al cuadro</span>
               <select className="ui-select h-8 w-full text-xs" title="Como encaja el video o la imagen en el cuadro del proyecto" value={clip.fit ?? (clip.trackId === 'video-1' ? 'cover' : 'contain')} onChange={(event) => onUpdate({ fit: event.target.value as 'cover' | 'contain' })}>
@@ -653,7 +661,7 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
         </Section>
       ) : null}
 
-      {visual && clip.kind !== 'text' && !adjustmentLayer ? (
+      {visual && clip.kind !== 'text' && clip.kind !== 'motion' && !adjustmentLayer ? (
         <Section title="Recorte" defaultOpen={false} hint="Oculta bordes del clip sin cambiar su tamano. Se puede animar con keyframes.">
           {prop('cropLeft', 'Izquierda')}
           {prop('cropRight', 'Derecha')}

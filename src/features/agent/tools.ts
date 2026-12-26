@@ -10,7 +10,7 @@
  */
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
 import { TRANSITION_TYPES } from '../../core/engine/composition';
-import { ANIMATION_PRESETS, applyAnimationPreset } from '../editor/model/animation-presets';
+import { ANIMATION_PRESETS, applyAnimationPreset, presetFits } from '../editor/model/animation-presets';
 import { AUDIO_PEAKS_PER_SECOND } from '../editor/model/audio';
 import { createTransitionAtCut, isValidTrackLayout, listCuts, overlapBefore, placeClipFree, removeTransition, rippleDelete, trimClipEdge } from '../editor/model/edit-ops';
 import { BLEND_MODES, createEffect, EFFECT_DEFINITIONS, setEffectKeyframe } from '../editor/model/effects';
@@ -18,11 +18,14 @@ import { KEYFRAME_PROPERTIES, setKeyframe } from '../editor/model/keyframes';
 import { LOUDNESS_TARGETS } from '../editor/model/loudness';
 import { addMarker, MARKER_COLORS, type TimelineMarker } from '../editor/model/markers';
 import { CAPTION_STYLE, TEXT_TEMPLATES } from '../editor/model/presets';
+import { ELEMENT_ANIMATIONS, ELEMENT_LOOPS, hasTextAnimation, TEXT_ANIMATION_PRESETS, TEXT_ANIMATION_STYLES, TEXT_HIGHLIGHT_MODES, TEXT_LOOP_PRESETS } from '../editor/model/motion';
+import { buildReelKit, createMotionClip, MOTION_TEMPLATES, type MotionTemplateParams } from '../editor/model/motion-templates';
+import { socialSafeZones } from '../editor/model/format';
 import { extractRange, liftRange } from '../editor/model/range';
 import { formatTimecode, parseTimecode, PROJECT_FPS_OPTIONS, snapToFrame } from '../editor/model/time';
 import { splitClipAt } from '../editor/timeline-ops';
-import { clipDuration, clipEnd, clipSpeed, isMediaClip, isVisualClip, sortClips } from '../editor/timeline-utils';
-import type { EditorClip, EditorTrackDefinition, EffectType, KeyframeEasing, KeyframeProperty, TransitionType } from '../editor/types';
+import { clipDuration, clipEnd, clipSpeed, isGeneratedClip, isMediaClip, isOverlayClip, isVisualClip, sortClips } from '../editor/timeline-utils';
+import type { EditorClip, EditorTrackDefinition, EffectType, KeyframeEasing, KeyframeProperty, MotionElement, TextAnimation, TransitionType } from '../editor/types';
 import { ArgumentError, validateArgs, type JsonSchema } from './schema';
 
 export const AGENT_API_VERSION = '1.0';
@@ -141,7 +144,7 @@ function findClip(state: AgentState, clipId: unknown) {
 }
 
 function trackKindFor(kind: EditorClip['kind']) {
-  return kind === 'audio' ? 'audio' : kind === 'text' || kind === 'adjustment' ? 'overlay' : 'video';
+  return kind === 'audio' ? 'audio' : isOverlayClip({ kind }) ? 'overlay' : 'video';
 }
 
 function compatibleTracks(state: AgentState, kind: EditorClip['kind']) {
@@ -206,7 +209,7 @@ function describeClip(clip: EditorClip, fps: number) {
     ...(clip.caption ? { caption: true } : {}),
     ...(clipSpeed(clip) !== 1 ? { speed: clipSpeed(clip) } : {}),
     ...(clip.reversed ? { reversed: true } : {}),
-    ...(clip.kind !== 'text' && clip.kind !== 'image' && clip.kind !== 'adjustment' ? { volume: clip.volume, muted: clip.muted } : {}),
+    ...(!isGeneratedClip(clip) && clip.kind !== 'image' ? { volume: clip.volume, muted: clip.muted } : {}),
     ...(isVisualClip(clip) ? { x: clip.x ?? 0.5, y: clip.y ?? 0.5, scale: clip.scale ?? 1, opacity: clip.opacity ?? 1, rotation: clip.rotation ?? 0 } : {}),
     ...(clip.effects?.length ? { effects: clip.effects.map((effect) => ({ id: effect.id, type: effect.type, enabled: effect.enabled })) } : {}),
     ...(clip.transitionIn ? { transitionIn: clip.transitionIn } : {}),
@@ -216,6 +219,28 @@ function describeClip(clip: EditorClip, fps: number) {
     ...(clip.filter && clip.filter !== 'none' ? { filter: clip.filter } : {}),
     ...(clip.blendMode ? { blendMode: clip.blendMode } : {}),
     ...(animated.length > 0 ? { animated } : {}),
+    ...(clip.textAnimation ? { textAnimation: clip.textAnimation } : {}),
+    ...(clip.motion ? { motion: { template: clip.motion.template, elements: clip.motion.elements.map(describeElement) } } : {}),
+  };
+}
+
+function describeElement(element: MotionElement) {
+  return {
+    id: element.id,
+    type: element.type,
+    ...(element.text !== undefined ? { text: element.text } : {}),
+    x: round(element.x),
+    y: round(element.y),
+    width: round(element.width),
+    height: round(element.height),
+    ...(element.color ? { color: element.color } : {}),
+    ...(element.start !== undefined ? { start: element.start } : {}),
+    ...(element.end !== undefined ? { end: element.end } : {}),
+    ...(element.in && element.in !== 'none' ? { in: element.in } : {}),
+    ...(element.out && element.out !== 'none' ? { out: element.out } : {}),
+    ...(element.loop && element.loop !== 'none' ? { loop: element.loop } : {}),
+    ...(element.type === 'counter' ? { from: element.from ?? 0, to: element.to ?? 100, prefix: element.prefix ?? '', suffix: element.suffix ?? '' } : {}),
+    ...(element.textAnimation ? { textAnimation: element.textAnimation } : {}),
   };
 }
 
@@ -320,6 +345,96 @@ const AUDIO_FIELDS: Record<string, JsonSchema> = {
   duckAmount: { type: 'number', minimum: -30, maximum: -3 },
 };
 
+const TEXT_ANIMATION_FIELDS: Record<string, JsonSchema> = {
+  in: { type: 'string', enum: TEXT_ANIMATION_PRESETS.map((entry) => entry.value), description: 'How each unit comes in.' },
+  out: { type: 'string', enum: TEXT_ANIMATION_PRESETS.map((entry) => entry.value), description: 'How each unit leaves at the end.' },
+  unit: { type: 'string', enum: ['letter', 'word', 'line'], description: 'What animates on its own. Default word.' },
+  stagger: { type: 'number', minimum: 0, maximum: 2, description: 'Seconds between units. Default 0.08.' },
+  duration: { type: 'number', minimum: 0.01, maximum: 5, description: 'Seconds per unit. Default 0.4.' },
+  loop: { type: 'string', enum: TEXT_LOOP_PRESETS.map((entry) => entry.value), description: 'Movement while on screen.' },
+  highlight: { type: 'string', enum: TEXT_HIGHLIGHT_MODES.map((entry) => entry.value), description: 'Marks the word being said (karaoke): color or box. Words are spread over the clip in proportion to their length.' },
+  highlightColor: { type: 'string', description: 'CSS color of the highlight.' },
+};
+
+const ELEMENT_FIELDS: Record<string, JsonSchema> = {
+  id: { type: 'string', description: 'Optional; generated when missing.' },
+  type: { type: 'string', enum: ['rect', 'ellipse', 'text', 'counter', 'progress'] },
+  x: { type: 'number', minimum: -1, maximum: 2, description: 'Center, 0..1 of the frame width.' },
+  y: { type: 'number', minimum: -1, maximum: 2, description: 'Center, 0..1 of the frame height.' },
+  width: { type: 'number', minimum: 0, maximum: 3, description: 'Fraction of the frame width (text: wrap width).' },
+  height: { type: 'number', minimum: 0, maximum: 3, description: 'Fraction of the frame height.' },
+  color: { type: 'string', description: 'Fill (shapes, progress) or text color. "transparent" for outline-only shapes.' },
+  opacity: { type: 'number', minimum: 0, maximum: 1 },
+  rotation: { type: 'number', minimum: -360, maximum: 360 },
+  radius: { type: 'number', minimum: 0, maximum: 2000, description: 'Corner radius in pixels at the project base width.' },
+  strokeColor: { type: 'string' },
+  strokeWidth: { type: 'number', minimum: 0, maximum: 200, description: 'Shapes: pixels. Text: fraction of the font size (0..0.3).' },
+  shadow: { type: 'boolean' },
+  start: { type: 'number', minimum: 0, description: 'Seconds from the clip start when it appears. Default 0.' },
+  end: { type: 'number', minimum: 0, description: 'Seconds from the clip start when it leaves. Default: clip end.' },
+  in: { type: 'string', enum: ELEMENT_ANIMATIONS.map((entry) => entry.value) },
+  out: { type: 'string', enum: ELEMENT_ANIMATIONS.map((entry) => entry.value) },
+  animDuration: { type: 'number', minimum: 0.05, maximum: 10, description: 'Seconds of the in/out animations. Default 0.5.' },
+  loop: { type: 'string', enum: ELEMENT_LOOPS.map((entry) => entry.value) },
+  text: { type: 'string', description: 'text elements. Use \\n for line breaks.' },
+  fontSize: { type: 'number', minimum: 4, maximum: 400, description: 'Pixels at the project base width (1280 for 16:9, 720 for 9:16, 1080 for 1:1).' },
+  fontWeight: { type: 'integer', minimum: 100, maximum: 900 },
+  fontFamily: { type: 'string', description: 'CSS font family.' },
+  align: { type: 'string', enum: ['left', 'center', 'right'] },
+  textAnimation: { type: 'object', properties: TEXT_ANIMATION_FIELDS, additionalProperties: false, description: 'Kinetic text for text elements.' },
+  from: { type: 'number', description: 'counter: start number; progress: start fill 0..1.' },
+  to: { type: 'number', description: 'counter: final number; progress: end fill 0..1.' },
+  decimals: { type: 'integer', minimum: 0, maximum: 4 },
+  prefix: { type: 'string' },
+  suffix: { type: 'string' },
+  countDuration: { type: 'number', minimum: 0.1, maximum: 60, description: 'counter: seconds to reach `to`. Default 1.5.' },
+  trackColor: { type: 'string', description: 'progress: color of the empty part.' },
+};
+
+const { id: _elementId, type: _elementType, ...ELEMENT_EDIT_FIELDS } = ELEMENT_FIELDS;
+
+function cleanElement(raw: Record<string, unknown>, id: string): MotionElement {
+  const element = { ...raw, id } as unknown as MotionElement;
+  if (typeof element.text === 'string') {
+    element.text = element.text.replace(/\\n/g, '\n');
+  }
+  if (element.start !== undefined && element.end !== undefined && element.end <= element.start) {
+    throw new ToolError(`Element ${id}: end must be after start.`);
+  }
+  return element;
+}
+
+/** Element ids unique inside the scene. */
+function elementIds(existing: MotionElement[], raws: Array<Record<string, unknown>>) {
+  const used = new Set(existing.map((element) => element.id));
+  return raws.map((raw, index) => {
+    let id = typeof raw.id === 'string' && raw.id ? raw.id : `${String(raw.type ?? 'el')}-${index + 1}`;
+    let suffix = 2;
+    while (used.has(id)) {
+      id = `${typeof raw.id === 'string' && raw.id ? raw.id : String(raw.type ?? 'el')}-${index + suffix}`;
+      suffix += 1;
+    }
+    used.add(id);
+    return id;
+  });
+}
+
+function findMotionClip(state: AgentState, clipId: unknown) {
+  const clip = findClip(state, clipId);
+  if (clip.kind !== 'motion' || !clip.motion) {
+    throw new ToolError(`Clip "${clip.id}" is not a motion clip. Use add_motion to create one.`);
+  }
+  return clip as EditorClip & { motion: NonNullable<EditorClip['motion']> };
+}
+
+function findElement(clip: EditorClip & { motion: NonNullable<EditorClip['motion']> }, elementId: unknown) {
+  const element = clip.motion.elements.find((entry) => entry.id === elementId);
+  if (!element) {
+    throw new ToolError(`No element "${String(elementId)}" in clip ${clip.id}. Elements: ${clip.motion.elements.map((entry) => entry.id).join(', ')}.`);
+  }
+  return element;
+}
+
 const EFFECT_TYPES = EFFECT_DEFINITIONS.filter((definition) => !definition.custom || definition.custom === 'curves' || definition.custom === 'wheels').map((definition) => definition.type);
 const EASINGS: KeyframeEasing[] = ['linear', 'ease-in', 'ease-out', 'ease-in-out', 'hold'];
 
@@ -338,7 +453,7 @@ export const AGENT_TOOLS: AgentTool[] = [
   {
     name: 'list_capabilities',
     title: 'Ver opciones disponibles',
-    description: 'Lists the values other tools accept: effect types with their parameters, transitions, text templates, animation presets, keyframe properties, blend modes, loudness targets and marker colors.',
+    description: 'Lists the values other tools accept: effect types with their parameters, transitions, text templates, animation presets, keyframe properties, blend modes, loudness targets, marker colors, motion graphics templates and element options, and kinetic text styles.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     readOnly: true,
     run: () => ({
@@ -360,6 +475,15 @@ export const AGENT_TOOLS: AgentTool[] = [
         markerColors: MARKER_COLORS,
         fps: PROJECT_FPS_OPTIONS,
         formats: ['16:9', '9:16', '1:1'],
+        motionTemplates: MOTION_TEMPLATES.map((template) => ({ id: template.id, label: template.label, hint: template.hint, duration: template.duration, defaults: template.defaults })),
+        motionElementTypes: ['rect', 'ellipse', 'text', 'counter', 'progress'],
+        motionElementAnimations: ELEMENT_ANIMATIONS.map((entry) => entry.value),
+        motionElementLoops: ELEMENT_LOOPS.map((entry) => entry.value),
+        textAnimationStyles: TEXT_ANIMATION_STYLES.map((style) => ({ id: style.id, label: style.label, hint: style.hint, animation: style.animation })),
+        textAnimationPresets: TEXT_ANIMATION_PRESETS.map((entry) => entry.value),
+        textLoops: TEXT_LOOP_PRESETS.map((entry) => entry.value),
+        textHighlights: TEXT_HIGHLIGHT_MODES.map((entry) => entry.value),
+        socialSafeZones: { '9:16': socialSafeZones('9:16'), note: 'Frame fractions that Reels, TikTok and Shorts cover with their interface in vertical video. Keep text and faces out of them.' },
       },
     }),
   },
@@ -531,6 +655,190 @@ export const AGENT_TOOLS: AgentTool[] = [
       }
       env.commit({ clips, select: ids.slice(0, 1) });
       return { ok: true, message: `${ids.length} caption(s) added on ${trackId}.`, data: { clipIds: ids } };
+    },
+  },
+  {
+    name: 'add_motion',
+    title: 'Agregar motion graphics',
+    description:
+      'Adds a motion graphics clip (animated shapes, kinetic text, counters, progress bars) on an overlay track. Use a template (see list_capabilities.motionTemplates: title-card, lower-third, hook, counter, cta, steps, callout, progress) with its texts, and/or your own elements. Elements use frame fractions (x/y = center, 0..1) and times in seconds from the clip start, so you can design any layout: e.g. a rect that wipes in behind a text that rises word by word. Check the result with get_frame.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        template: { type: 'string', enum: MOTION_TEMPLATES.map((template) => template.id) },
+        title: { type: 'string', description: 'Main text of the template.' },
+        subtitle: { type: 'string', description: 'Second text (lower-third role, counter label...).' },
+        items: { type: 'array', items: { type: 'string' }, description: 'steps template: one entry per step (max 6).' },
+        value: { type: 'number', description: 'counter template: number to count up to.' },
+        prefix: { type: 'string', description: 'counter template: text before the number, e.g. "$" or "+".' },
+        suffix: { type: 'string', description: 'counter template: text after the number, e.g. "%".' },
+        accentColor: { type: 'string', description: 'CSS color for bars, buttons and highlights. Default #34d399.' },
+        textColor: { type: 'string', description: 'CSS color of the texts. Default white.' },
+        elements: { type: 'array', items: { type: 'object', properties: ELEMENT_FIELDS, required: ['type', 'x', 'y', 'width', 'height'], additionalProperties: false }, description: 'Your own elements (added on top of the template ones, if any), drawn in order.' },
+        start: time('Timeline start. Default: playhead.'),
+        duration: { type: 'number', minimum: 0.2, maximum: 3600, description: 'Seconds. Default: the template length (4 s without template).' },
+        trackId: { type: 'string' },
+        name: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const raws = (args.elements as Array<Record<string, unknown>> | undefined) ?? [];
+      if (!args.template && raws.length === 0) {
+        throw new ToolError('Pass a template, elements, or both.');
+      }
+      const start = snapToFrame(args.start === undefined ? state.playhead : seconds(args.start, state.fps, 'start'), state.fps);
+      const params: MotionTemplateParams = {
+        title: args.title as string | undefined,
+        subtitle: args.subtitle as string | undefined,
+        items: args.items as string[] | undefined,
+        value: args.value as number | undefined,
+        prefix: args.prefix as string | undefined,
+        suffix: args.suffix as string | undefined,
+        accentColor: args.accentColor as string | undefined,
+        textColor: args.textColor as string | undefined,
+      };
+      const length = Number(args.duration ?? (args.template ? MOTION_TEMPLATES.find((template) => template.id === args.template)!.duration : 4));
+      const id = env.makeId('motion');
+      const clip: EditorClip = args.template
+        ? createMotionClip(String(args.template), params, state.format, { id, trackId: '', startTime: start, duration: length })!
+        : { id, name: 'Motion graphics', kind: 'motion', trackId: '', startTime: start, trimStart: 0, trimEnd: length, duration: length, volume: 1, muted: false, x: 0.5, y: 0.5, scale: 1, opacity: 1, rotation: 0, motion: { elements: [] } };
+      const existing = clip.motion!.elements;
+      const ids = elementIds(existing, raws);
+      clip.motion = { ...clip.motion, elements: [...existing, ...raws.map((raw, index) => cleanElement(raw, ids[index]))] };
+      if (typeof args.name === 'string' && args.name.trim()) {
+        clip.name = args.name.trim();
+      }
+      clip.trackId = resolveTrack(state, 'motion', args.trackId, start, length);
+      const { clips, placed, adjusted } = placeNew(state, clip);
+      env.commit({ clips, select: [placed.id] });
+      return {
+        ok: true,
+        message: `Motion graphics added on ${placed.trackId} at ${formatTimecode(placed.startTime, state.fps)}${adjusted ? ' (moved to the nearest free spot)' : ''}.`,
+        data: { clipId: placed.id, elements: placed.motion!.elements.map(describeElement) },
+      };
+    },
+  },
+  {
+    name: 'update_motion_element',
+    title: 'Editar un elemento de motion graphics',
+    description: 'Changes one element of a motion clip (text, color, position, size, timing, animations, counter numbers), or removes it with remove: true. Only the fields you send change. Element ids: get_project clips[].motion.elements.',
+    inputSchema: {
+      type: 'object',
+      properties: { clipId: { type: 'string' }, elementId: { type: 'string' }, set: { type: 'object', properties: ELEMENT_EDIT_FIELDS, additionalProperties: false }, remove: { type: 'boolean' } },
+      required: ['clipId', 'elementId'],
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const clip = findMotionClip(state, args.clipId);
+      assertUnlocked(state, clip.trackId);
+      const element = findElement(clip, args.elementId);
+      const elements = args.remove
+        ? clip.motion.elements.filter((entry) => entry.id !== element.id)
+        : clip.motion.elements.map((entry) => (entry.id === element.id ? cleanElement({ ...entry, ...(args.set as object) }, entry.id) : entry));
+      const next: EditorClip = { ...clip, motion: { ...clip.motion, elements } };
+      env.commit({ clips: state.clips.map((entry) => (entry.id === clip.id ? next : entry)), select: [clip.id] });
+      return { ok: true, message: args.remove ? `Element ${element.id} removed.` : `Element ${element.id} updated.`, data: { elements: elements.map(describeElement) } };
+    },
+  },
+  {
+    name: 'add_motion_element',
+    title: 'Agregar un elemento a motion graphics',
+    description: 'Adds an element (rect, ellipse, text, counter, progress) to an existing motion clip, drawn on top of the others.',
+    inputSchema: {
+      type: 'object',
+      properties: { clipId: { type: 'string' }, element: { type: 'object', properties: ELEMENT_FIELDS, required: ['type', 'x', 'y', 'width', 'height'], additionalProperties: false } },
+      required: ['clipId', 'element'],
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const clip = findMotionClip(state, args.clipId);
+      assertUnlocked(state, clip.trackId);
+      const raw = args.element as Record<string, unknown>;
+      const [id] = elementIds(clip.motion.elements, [raw]);
+      const element = cleanElement(raw, id);
+      const next: EditorClip = { ...clip, motion: { ...clip.motion, elements: [...clip.motion.elements, element] } };
+      env.commit({ clips: state.clips.map((entry) => (entry.id === clip.id ? next : entry)), select: [clip.id] });
+      return { ok: true, message: `Element ${id} added.`, data: { elementId: id } };
+    },
+  },
+  {
+    name: 'add_reel_kit',
+    title: 'Agregar estructura de reel',
+    description: 'Adds the usual short-video structure fitted to the timeline length: a hook (big kinetic text) in the first seconds, a call to action at the end and a progress bar over the whole video. Hook and call to action share one overlay track, the progress bar uses another (created when needed).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        hook: { type: 'string', description: 'Hook text, short and punchy. Default "NADIE TE CUENTA ESTO".' },
+        cta: { type: 'string', description: 'Call to action. Default "Siguenos para mas".' },
+        accentColor: { type: 'string', description: 'CSS color for highlights, button and bar.' },
+      },
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      let state = env.getState();
+      const length = state.clips.filter((clip) => !isOverlayClip(clip)).reduce((max, clip) => Math.max(max, clipEnd(clip)), 0);
+      if (length < 2) {
+        throw new ToolError('Put the video on the timeline first: the structure fits its length.');
+      }
+      const kit = buildReelKit(state.format, length, { hook: args.hook as string | undefined, cta: args.cta as string | undefined, accentColor: args.accentColor as string | undefined }, () => env.makeId('motion'));
+      const freeTrack = (ranges: EditorClip[], exclude: string[]) =>
+        state.tracks.find((track) => track.kind === 'overlay' && !exclude.includes(track.id) && !state.lockedTrackIds.includes(track.id) && !state.clips.some((clip) => clip.trackId === track.id && ranges.some((range) => clip.startTime < clipEnd(range) - 1e-6 && clipEnd(clip) > range.startTime + 1e-6)))?.id;
+      const titlesTrack = freeTrack(kit.titles, []) ?? env.addTrack('overlay');
+      state = env.getState();
+      const progressTrack = freeTrack([kit.progress], [titlesTrack]) ?? env.addTrack('overlay');
+      state = env.getState();
+      const added = [...kit.titles.map((clip) => ({ ...clip, trackId: titlesTrack })), { ...kit.progress, trackId: progressTrack }];
+      env.commit({ clips: [...state.clips, ...added].sort(sortClips), select: [added[0].id] });
+      return { ok: true, message: `Reel structure added for ${round(length)} s.`, data: { clipIds: added.map((clip) => clip.id), tracks: { titles: titlesTrack, progress: progressTrack } } };
+    },
+  },
+  {
+    name: 'set_text_animation',
+    title: 'Animar texto (cinetico)',
+    description:
+      'Kinetic text: animates a text clip (or a text element of a motion clip, with elementId) letter by letter, word by word or line by line, with an optional loop and karaoke-style highlight of the word being said. Start from a style (see list_capabilities.textAnimationStyles: word-pop, karaoke, word-color, letters, lines, typewriter, focus, slam, wave) and override any field. style "none" removes the animation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        clipId: { type: 'string' },
+        elementId: { type: 'string', description: 'Motion clips: the text element to animate.' },
+        style: { type: 'string', enum: [...TEXT_ANIMATION_STYLES.map((style) => style.id), 'none'] },
+        ...TEXT_ANIMATION_FIELDS,
+      },
+      required: ['clipId'],
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const clip = findClip(state, args.clipId);
+      assertUnlocked(state, clip.trackId);
+      const { clipId: _clipId, elementId, style, ...fields } = args;
+      const preset = TEXT_ANIMATION_STYLES.find((entry) => entry.id === style);
+      const merge = (current: TextAnimation | undefined): TextAnimation | undefined => {
+        const base = style === 'none' ? {} : preset ? preset.animation : current ?? {};
+        const merged = { ...base, ...(fields as TextAnimation) };
+        return hasTextAnimation(merged) ? merged : undefined;
+      };
+      let next: EditorClip;
+      if (elementId !== undefined) {
+        const motionClip = findMotionClip(state, clip.id);
+        const element = findElement(motionClip, elementId);
+        if (element.type !== 'text') {
+          throw new ToolError(`Element ${element.id} is a ${element.type}; kinetic text applies to text elements.`);
+        }
+        next = { ...motionClip, motion: { ...motionClip.motion, elements: motionClip.motion.elements.map((entry) => (entry.id === element.id ? { ...entry, textAnimation: merge(entry.textAnimation) } : entry)) } };
+      } else {
+        if (clip.kind !== 'text') {
+          throw new ToolError(clip.kind === 'motion' ? 'For motion clips pass elementId (a text element).' : 'Kinetic text applies to text clips and motion text elements.');
+        }
+        next = { ...clip, textAnimation: merge(clip.textAnimation) };
+      }
+      env.commit({ clips: state.clips.map((entry) => (entry.id === clip.id ? next : entry)), select: [clip.id] });
+      return { ok: true, message: style === 'none' ? 'Text animation removed.' : 'Text animation set.', data: { clip: describeClip(next, state.fps) } };
     },
   },
   {
@@ -726,8 +1034,8 @@ export const AGENT_TOOLS: AgentTool[] = [
       const state = env.getState();
       const clip = findClip(state, args.clipId);
       const preset = ANIMATION_PRESETS.find((entry) => entry.id === args.presetId)!;
-      if (preset.only === 'text' && clip.kind !== 'text') {
-        throw new ToolError(`${preset.id} works on text clips only.`);
+      if (!presetFits(preset, clip)) {
+        throw new ToolError(`${preset.id} works on ${preset.only === 'text' ? 'text clips' : 'video and image clips'} only.`);
       }
       if (!isVisualClip(clip)) {
         throw new ToolError('Animations apply to visual clips (video, image, text).');
@@ -859,7 +1167,7 @@ export const AGENT_TOOLS: AgentTool[] = [
   {
     name: 'add_track',
     title: 'Agregar una pista',
-    description: 'Adds a track. Overlay tracks hold texts and adjustment layers; new tracks go on top of their group.',
+    description: 'Adds a track. Overlay tracks hold texts, motion graphics and adjustment layers; new tracks go on top of their group. Clips that overlap on one track become a transition, so put graphics that must show at the same time on different tracks.',
     inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['video', 'audio', 'overlay'] } }, required: ['kind'], additionalProperties: false },
     run: (args, env) => {
       const id = env.addTrack(args.kind as 'video' | 'audio' | 'overlay');

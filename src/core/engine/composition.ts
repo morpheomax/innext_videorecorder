@@ -5,9 +5,11 @@
  */
 import { ease, valueAt } from '../../features/editor/model/keyframes';
 import { hasActiveEffects, renderEffects } from './effects-render';
+import { drawMotionScene, drawTextBlock, motionSceneBounds } from './motion-render';
+import { hasTextAnimation } from '../../features/editor/model/motion';
 import { duckGain, fadeShape, type DuckOptions } from '../../features/editor/model/audio';
 import { resolveEffectsAt } from '../../features/editor/model/effects';
-import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isVisualClip } from '../../features/editor/timeline-utils';
+import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isOverlayClip, isVisualClip } from '../../features/editor/timeline-utils';
 import type { ClipAdjustments, ClipMask, ClipTransition, EditorClip, EffectInstance, TransitionType } from '../../features/editor/types';
 
 export type Canvas2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -608,6 +610,28 @@ function drawText(ctx: Canvas2D, layer: RenderLayer, frame: FrameSize, transform
   // The anchor point of the box sits on the position.
   ctx.translate(-layer.anchorX * layout.boxWidth, -layer.anchorY * layout.boxHeight);
 
+  if (hasTextAnimation(clip.textAnimation)) {
+    // Kinetic text: same layout and box, each letter/word/line animated on its own.
+    drawTextBlock(ctx, {
+      text: clip.text ?? '',
+      fontSize: layout.fontSize,
+      fontWeight: style.fontWeight ?? 600,
+      fontFamily: style.fontFamily ?? DEFAULT_FONT,
+      color: clip.color ?? '#ffffff',
+      align,
+      maxWidth: frame.width * clamp(style.maxWidth ?? 0.86, 0.2, 1) * Math.max(transform.scale, 0.2),
+      strokeColor: style.strokeColor,
+      strokeWidth: style.strokeWidth,
+      shadow: style.shadow,
+      box: style.box !== false && clip.background !== 'transparent' ? clip.background ?? 'rgba(2, 6, 23, 0.55)' : null,
+      animation: clip.textAnimation,
+      reveal: layer.textReveal,
+      time: layer.mediaTime,
+      length: Math.max(0.01, clip.trimEnd),
+    });
+    return;
+  }
+
   if (style.box !== false && clip.background !== 'transparent') {
     ctx.fillStyle = clip.background ?? 'rgba(2, 6, 23, 0.55)';
     const radius = layout.fontSize * 0.18;
@@ -655,6 +679,10 @@ function drawText(ctx: Canvas2D, layer: RenderLayer, frame: FrameSize, transform
 
 export function getLayerBounds(ctx: Canvas2D, layer: RenderLayer, source: MediaSource2D | null, frame: FrameSize): LayerBounds | null {
   const clip = layer.clip;
+  if (clip.kind === 'motion') {
+    const box = motionSceneBounds(ctx, clip, frame, layer, layer.anchorX, layer.anchorY);
+    return box ? { ...box, x: layer.x, y: layer.y } : null;
+  }
   if (clip.kind === 'text') {
     const layout = layoutText(ctx, clip, layer.scale, frame);
     return {
@@ -714,6 +742,10 @@ function drawLayerContent(ctx: Canvas2D, layer: RenderLayer, source: MediaSource
 
   if (clip.kind === 'text') {
     drawText(ctx, layer, frame, transform);
+    return;
+  }
+  if (clip.kind === 'motion') {
+    drawMotionScene(ctx, clip, layer.mediaTime, frame, transform, layer.anchorX, layer.anchorY);
     return;
   }
   if (!source || !source.width || !source.height) {
@@ -816,7 +848,7 @@ export function drawLayer(ctx: Canvas2D, layer: RenderLayer, source: MediaSource
     drawAdjustmentLayer(ctx, layer, frame);
     return;
   }
-  if (layer.clip.kind !== 'text' && !source) {
+  if (layer.clip.kind !== 'text' && layer.clip.kind !== 'motion' && !source) {
     return;
   }
   const blend = layer.clip.blendMode ?? 'source-over';
@@ -875,6 +907,6 @@ export function drawFrame(ctx: Canvas2D, layers: RenderLayer[], frame: FrameSize
   ctx.restore();
 
   for (const layer of layers) {
-    drawLayer(ctx, layer, layer.clip.kind === 'text' || layer.clip.kind === 'adjustment' ? null : getSource(layer), frame);
+    drawLayer(ctx, layer, isOverlayClip(layer.clip) ? null : getSource(layer), frame);
   }
 }

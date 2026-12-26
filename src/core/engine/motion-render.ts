@@ -1,0 +1,433 @@
+/**
+ * Motion engine drawing: kinetic text and motion graphic scenes. Used by composition.ts, so the
+ * preview and the export draw exactly the same frames. Timing comes from model/motion.ts.
+ */
+import { activeWordIndex, counterText, elementStateAt, hasTextAnimation, progressFill, splitGraphemes, unitStateAt } from '../../features/editor/model/motion';
+import { clamp } from '../../features/editor/timeline-utils';
+import type { EditorClip, MotionElement, TextAnimation } from '../../features/editor/types';
+import type { Canvas2D, FrameSize } from './composition';
+
+const DEFAULT_FONT = 'Inter, system-ui, sans-serif';
+/** Same metrics as plain text clips, so selection boxes match. */
+const LINE_HEIGHT = 1.22;
+const PADDING = 0.45;
+
+/** A text block with every size already in canvas pixels. */
+export interface TextSpec {
+  text: string;
+  fontSize: number;
+  fontWeight: number;
+  fontFamily: string;
+  color: string;
+  align: 'left' | 'center' | 'right';
+  maxWidth: number;
+  /** Width the alignment refers to (a motion element's box); defaults to the widest line. */
+  alignWidth?: number;
+  strokeColor?: string;
+  /** Relative to the font size. */
+  strokeWidth?: number;
+  shadow?: boolean;
+  /** Box color behind the text, or null for none. */
+  box: string | null;
+  animation?: TextAnimation;
+  /** Fraction of characters shown (typewriter keyframes). */
+  reveal?: number;
+  /** Seconds into the text and its length, for the animation. */
+  time: number;
+  length: number;
+}
+
+interface TextUnit {
+  text: string;
+  /** Offset from the line start. */
+  x: number;
+  width: number;
+  wordIndex: number;
+  charStart: number;
+}
+
+interface WordBox {
+  line: number;
+  x: number;
+  width: number;
+}
+
+export interface KineticLayout {
+  lines: Array<{ text: string; width: number; units: TextUnit[] }>;
+  words: string[];
+  wordBoxes: WordBox[];
+  fontSize: number;
+  lineHeight: number;
+  boxWidth: number;
+  boxHeight: number;
+  padding: number;
+  font: string;
+  totalChars: number;
+}
+
+function wrapLine(ctx: Canvas2D, text: string, maxWidth: number) {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length === 0) {
+    return [''];
+  }
+  const lines: string[] = [];
+  let current = words[0];
+  for (const word of words.slice(1)) {
+    const candidate = `${current} ${word}`;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  lines.push(current);
+  return lines;
+}
+
+export function layoutKineticText(ctx: Canvas2D, spec: TextSpec): KineticLayout {
+  const font = `${spec.fontWeight} ${spec.fontSize}px ${spec.fontFamily}`;
+  const unit = spec.animation?.unit ?? 'word';
+  ctx.save();
+  ctx.font = font;
+  const texts = spec.text.split('\n').flatMap((line) => wrapLine(ctx, line, spec.maxWidth));
+  const words: string[] = [];
+  const wordBoxes: WordBox[] = [];
+  let charCursor = 0;
+  const lines = texts.map((text, lineIndex) => {
+    const width = ctx.measureText(text).width;
+    const units: TextUnit[] = [];
+    const tokens = text.split(/(\s+)/);
+    let prefix = '';
+    let lineChar = charCursor;
+    const lineUnits: TextUnit[] = [];
+    for (const token of tokens) {
+      if (!token) {
+        continue;
+      }
+      if (/^\s+$/.test(token)) {
+        prefix += token;
+        lineChar += token.length;
+        continue;
+      }
+      const wordIndex = words.length;
+      const x = ctx.measureText(prefix).width;
+      const wordWidth = ctx.measureText(token).width;
+      words.push(token);
+      wordBoxes.push({ line: lineIndex, x, width: wordWidth });
+      if (unit === 'letter') {
+        let letterPrefix = prefix;
+        let letterChar = lineChar;
+        for (const grapheme of splitGraphemes(token)) {
+          units.push({ text: grapheme, x: ctx.measureText(letterPrefix).width, width: ctx.measureText(grapheme).width, wordIndex, charStart: letterChar });
+          letterPrefix += grapheme;
+          letterChar += grapheme.length;
+        }
+      } else if (unit === 'word') {
+        units.push({ text: token, x, width: wordWidth, wordIndex, charStart: lineChar });
+      } else {
+        lineUnits.push({ text: token, x, width: wordWidth, wordIndex, charStart: lineChar });
+      }
+      prefix += token;
+      lineChar += token.length;
+    }
+    charCursor = lineChar + 1;
+    if (unit === 'line') {
+      units.push({ text, x: 0, width, wordIndex: lineUnits[0]?.wordIndex ?? words.length, charStart: lineUnits[0]?.charStart ?? lineChar });
+    }
+    return { text, width, units };
+  });
+  ctx.restore();
+  const textWidth = Math.max(...lines.map((line) => line.width), spec.fontSize);
+  const padding = spec.fontSize * PADDING;
+  const lineHeight = spec.fontSize * LINE_HEIGHT;
+  return {
+    lines,
+    words,
+    wordBoxes,
+    fontSize: spec.fontSize,
+    lineHeight,
+    boxWidth: textWidth + padding * 2,
+    boxHeight: lines.length * lineHeight + padding * 2 - (lineHeight - spec.fontSize),
+    padding,
+    font,
+    totalChars: Math.max(0, charCursor - 1),
+  };
+}
+
+function roundRectPath(ctx: Canvas2D, x: number, y: number, width: number, height: number, radius: number) {
+  ctx.beginPath();
+  const r = Math.max(0, Math.min(radius, width / 2, height / 2));
+  if ('roundRect' in ctx && typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, width, height, r);
+  } else {
+    (ctx as CanvasRenderingContext2D).rect(x, y, width, height);
+  }
+}
+
+/** Adds a blur to whatever filter the context already has (clip color looks, blur). */
+function withBlur(baseFilter: string, px: number) {
+  if (px < 0.1) {
+    return baseFilter;
+  }
+  return `${baseFilter && baseFilter !== 'none' ? `${baseFilter} ` : ''}blur(${px.toFixed(2)}px)`;
+}
+
+/** Draws a text block centered on the current origin. Returns its layout. */
+export function drawTextBlock(ctx: Canvas2D, spec: TextSpec): KineticLayout {
+  const layout = layoutKineticText(ctx, spec);
+  const animation = spec.animation && hasTextAnimation(spec.animation) ? spec.animation : null;
+  const unitCount = layout.lines.reduce((sum, line) => sum + line.units.length, 0);
+  const revealed = spec.reveal !== undefined && spec.reveal < 1 ? Math.round(layout.totalChars * Math.max(0, spec.reveal)) : Number.POSITIVE_INFINITY;
+  const innerWidth = spec.alignWidth ?? layout.boxWidth - layout.padding * 2;
+  const firstY = -((layout.lines.length - 1) * layout.lineHeight) / 2;
+  const lineStart = (width: number) => (spec.align === 'left' ? -innerWidth / 2 : spec.align === 'right' ? innerWidth / 2 - width : -width / 2);
+  const active = animation && animation.highlight && animation.highlight !== 'none' ? activeWordIndex(layout.words, spec.time, spec.length) : -1;
+  const baseFilter = String(ctx.filter ?? 'none');
+
+  // Unit states first: the box follows the most visible unit.
+  let index = 0;
+  const states = layout.lines.map((line) => line.units.map(() => (animation ? unitStateAt(animation, index++, unitCount, spec.time, spec.length) : null)));
+  const envelope = animation ? Math.max(0, ...states.flat().map((state) => state?.alpha ?? 0)) : 1;
+
+  if (spec.box && envelope > 0.001) {
+    ctx.save();
+    ctx.globalAlpha *= envelope;
+    ctx.fillStyle = spec.box;
+    roundRectPath(ctx, -layout.boxWidth / 2, -layout.boxHeight / 2, layout.boxWidth, layout.boxHeight, layout.fontSize * 0.18);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  if (animation?.highlight === 'box' && active >= 0) {
+    const word = layout.wordBoxes[active];
+    const line = layout.lines[word.line];
+    const unitIndex = line.units.findIndex((unit) => unit.wordIndex === active);
+    const state = unitIndex >= 0 ? states[word.line][unitIndex] : null;
+    const alpha = state?.alpha ?? 1;
+    if (alpha > 0.001) {
+      const pad = layout.fontSize * 0.08;
+      ctx.save();
+      ctx.globalAlpha *= alpha;
+      ctx.fillStyle = animation.highlightColor ?? '#facc15';
+      roundRectPath(ctx, lineStart(line.width) + word.x - pad, firstY + word.line * layout.lineHeight - layout.fontSize * 0.62, word.width + pad * 2, layout.fontSize * 1.24, layout.fontSize * 0.2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  ctx.font = layout.font;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  if (spec.shadow) {
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
+    ctx.shadowBlur = layout.fontSize * 0.25;
+    ctx.shadowOffsetY = layout.fontSize * 0.06;
+  }
+
+  layout.lines.forEach((line, lineIndex) => {
+    const startX = lineStart(line.width);
+    const y = firstY + lineIndex * layout.lineHeight;
+    line.units.forEach((unit, unitIndex) => {
+      if (unit.charStart >= revealed) {
+        return;
+      }
+      const state = states[lineIndex][unitIndex];
+      if (state && state.alpha <= 0.001) {
+        return;
+      }
+      const highlighted = animation?.highlight === 'color' && unit.wordIndex === active;
+      ctx.save();
+      if (state) {
+        ctx.globalAlpha *= clamp(state.alpha, 0, 1);
+        ctx.translate(startX + unit.x + unit.width / 2 + state.dx * layout.fontSize, y + state.dy * layout.fontSize);
+        ctx.rotate((state.rotation * Math.PI) / 180);
+        ctx.scale(state.scale, state.scale);
+        ctx.filter = withBlur(baseFilter, state.blur * layout.fontSize);
+      } else {
+        ctx.translate(startX + unit.x + unit.width / 2, y);
+      }
+      if (spec.strokeWidth && spec.strokeWidth > 0) {
+        ctx.lineWidth = layout.fontSize * spec.strokeWidth;
+        ctx.strokeStyle = spec.strokeColor ?? '#000000';
+        ctx.strokeText(unit.text, -unit.width / 2, 0);
+      }
+      ctx.fillStyle = highlighted ? animation?.highlightColor ?? '#34d399' : spec.color;
+      ctx.fillText(unit.text, -unit.width / 2, 0);
+      ctx.restore();
+    });
+  });
+  return layout;
+}
+
+// ----- motion scenes -----
+
+interface SceneTransform {
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+}
+
+function elementTextSpec(element: MotionElement, text: string, frame: FrameSize, time: number, length: number, animation?: TextAnimation): TextSpec {
+  const unit = frame.width / frame.baseWidth;
+  return {
+    text,
+    fontSize: Math.max(4, (element.fontSize ?? 48) * unit),
+    fontWeight: element.fontWeight ?? 700,
+    fontFamily: element.fontFamily ?? DEFAULT_FONT,
+    color: element.color ?? '#ffffff',
+    align: element.align ?? 'center',
+    maxWidth: Math.max(10, element.width * frame.width),
+    alignWidth: Math.max(10, element.width * frame.width),
+    strokeColor: element.strokeColor,
+    strokeWidth: element.strokeWidth,
+    shadow: element.shadow,
+    box: null,
+    animation,
+    time,
+    length,
+  };
+}
+
+/** Scene time and length of a motion clip: splits keep the animation continuous. */
+export function sceneClock(clip: EditorClip, mediaTime: number) {
+  return { time: mediaTime, length: Math.max(0.01, clip.trimEnd) };
+}
+
+function applySceneTransform(ctx: Canvas2D, frame: FrameSize, transform: SceneTransform, anchorX: number, anchorY: number) {
+  ctx.translate(frame.width * transform.x, frame.height * transform.y);
+  ctx.rotate((transform.rotation * Math.PI) / 180);
+  ctx.scale(transform.scale, transform.scale);
+  ctx.translate(-frame.width * (0.5 + anchorX), -frame.height * (0.5 + anchorY));
+}
+
+function drawElement(ctx: Canvas2D, element: MotionElement, frame: FrameSize, time: number, sceneLength: number) {
+  const state = elementStateAt(element, time, sceneLength);
+  if (!state.visible || state.alpha <= 0.001) {
+    return;
+  }
+  const unit = frame.width / frame.baseWidth;
+  const width = element.width * frame.width;
+  const height = element.height * frame.height;
+  ctx.save();
+  ctx.globalAlpha *= clamp(state.alpha, 0, 1);
+  ctx.translate((element.x + state.dx) * frame.width, (element.y + state.dy) * frame.height);
+  ctx.rotate((state.rotation * Math.PI) / 180);
+  ctx.scale(state.scale, state.scale);
+
+  if (state.reveal) {
+    // Text can be taller than its box: wipes only limit the axis they move along.
+    const isText = element.type === 'text' || element.type === 'counter';
+    const tall = isText ? Math.max(height, (element.fontSize ?? 48) * unit * 4) : height;
+    const wide = isText ? Math.max(width, frame.width) : width;
+    const { x0, x1, y0, y1 } = state.reveal;
+    const horizontal = x0 > 0 || x1 < 1;
+    const vertical = y0 > 0 || y1 < 1;
+    ctx.beginPath();
+    ctx.rect(horizontal ? -width / 2 + x0 * width : -wide / 2, vertical ? -height / 2 + y0 * height : -tall / 2, horizontal ? (x1 - x0) * width : wide, vertical ? (y1 - y0) * height : tall);
+    ctx.clip();
+  }
+
+  if (element.shadow && element.type !== 'text' && element.type !== 'counter') {
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+    ctx.shadowBlur = 18 * unit;
+    ctx.shadowOffsetY = 6 * unit;
+  }
+
+  const radius = (element.radius ?? 0) * unit;
+  const fill = element.color && element.color !== 'transparent' ? element.color : null;
+  switch (element.type) {
+    case 'rect':
+    case 'ellipse': {
+      ctx.beginPath();
+      if (element.type === 'ellipse') {
+        ctx.ellipse(0, 0, Math.max(0.5, width / 2), Math.max(0.5, height / 2), 0, 0, Math.PI * 2);
+      } else {
+        roundRectPath(ctx, -width / 2, -height / 2, width, height, radius);
+      }
+      if (fill) {
+        ctx.fillStyle = fill;
+        ctx.fill();
+      }
+      if (element.strokeWidth && element.strokeWidth > 0) {
+        ctx.shadowColor = 'transparent';
+        ctx.lineWidth = element.strokeWidth * unit;
+        ctx.strokeStyle = element.strokeColor ?? '#ffffff';
+        ctx.stroke();
+      }
+      break;
+    }
+    case 'progress': {
+      ctx.fillStyle = element.trackColor ?? 'rgba(255, 255, 255, 0.2)';
+      roundRectPath(ctx, -width / 2, -height / 2, width, height, radius);
+      ctx.fill();
+      const filled = width * progressFill(element, state.localTime, state.length);
+      if (filled > 0.5) {
+        ctx.fillStyle = fill ?? '#34d399';
+        roundRectPath(ctx, -width / 2, -height / 2, filled, height, radius);
+        ctx.fill();
+      }
+      break;
+    }
+    case 'text':
+      drawTextBlock(ctx, elementTextSpec(element, element.text ?? '', frame, state.localTime, state.length, element.textAnimation));
+      break;
+    case 'counter':
+      drawTextBlock(ctx, elementTextSpec(element, counterText(element, state.localTime), frame, state.localTime, state.length));
+      break;
+  }
+  ctx.restore();
+}
+
+/** Draws a motion clip's scene with the clip transform (position, scale, rotation, anchor). */
+export function drawMotionScene(ctx: Canvas2D, clip: EditorClip, mediaTime: number, frame: FrameSize, transform: SceneTransform, anchorX: number, anchorY: number) {
+  const elements = clip.motion?.elements ?? [];
+  if (elements.length === 0) {
+    return;
+  }
+  const { time, length } = sceneClock(clip, mediaTime);
+  ctx.save();
+  applySceneTransform(ctx, frame, transform, anchorX, anchorY);
+  for (const element of elements) {
+    drawElement(ctx, element, frame, time, length);
+  }
+  ctx.restore();
+}
+
+/** Box around every element of the scene, in frame pixels (rotation ignored). */
+export function motionSceneBounds(ctx: Canvas2D, clip: EditorClip, frame: FrameSize, transform: SceneTransform, anchorX: number, anchorY: number) {
+  const elements = clip.motion?.elements ?? [];
+  if (elements.length === 0) {
+    return null;
+  }
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const element of elements) {
+    let width = element.width * frame.width;
+    let height = element.height * frame.height;
+    if (element.type === 'text' || element.type === 'counter') {
+      const text = element.type === 'counter' ? counterText(element, Number.POSITIVE_INFINITY) : element.text ?? '';
+      const layout = layoutKineticText(ctx, elementTextSpec(element, text, frame, 0, 1));
+      width = Math.min(width, layout.boxWidth);
+      height = Math.max(height, layout.boxHeight - layout.padding * 2);
+    }
+    const cx = element.x * frame.width;
+    const cy = element.y * frame.height;
+    const offsetX = element.type === 'text' && element.align === 'left' ? width / 2 - (element.width * frame.width) / 2 : element.type === 'text' && element.align === 'right' ? (element.width * frame.width) / 2 - width / 2 : 0;
+    minX = Math.min(minX, cx + offsetX - width / 2);
+    maxX = Math.max(maxX, cx + offsetX + width / 2);
+    minY = Math.min(minY, cy - height / 2);
+    maxY = Math.max(maxY, cy + height / 2);
+  }
+  const map = (px: number, py: number) => ({
+    x: frame.width * transform.x + (px - frame.width * (0.5 + anchorX)) * transform.scale,
+    y: frame.height * transform.y + (py - frame.height * (0.5 + anchorY)) * transform.scale,
+  });
+  const a = map(minX, minY);
+  const b = map(maxX, maxY);
+  return { boxX: a.x, boxY: a.y, boxWidth: b.x - a.x, boxHeight: b.y - a.y };
+}

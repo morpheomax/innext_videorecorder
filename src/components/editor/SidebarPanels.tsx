@@ -1,4 +1,7 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import type { StudioFormat } from '../../core/compositor/stream-compositor';
+import { createMotionClip, MOTION_TEMPLATES } from '../../features/editor/model/motion-templates';
+import { ClipPreviewCanvas } from './MotionPreview';
 import { FILTER_PRESETS, TRANSITION_TYPES } from '../../core/engine/composition';
 import { COLOR_LOOKS, TEXT_TEMPLATES } from '../../features/editor/model/presets';
 import { effectDefinition } from '../../features/editor/model/effects';
@@ -79,6 +82,51 @@ export function TextPanel({ draft, onDraftChange, onAdd, clips, selectedId, onSe
 }
 
 // ----- Captions -----
+
+/** Motion graphics templates; each card plays its animation on hover. */
+export function MotionPanel({ format, onAdd, onReelKit, clips, selectedId, onSelect }: { format: StudioFormat; onAdd: (templateId: string) => void; onReelKit: () => void; clips: EditorClip[]; selectedId: string | null; onSelect: (clip: EditorClip) => void }) {
+  const [hovered, setHovered] = useState<string | null>(null);
+  const previews = useMemo(
+    () => MOTION_TEMPLATES.map((template) => ({ template, clip: createMotionClip(template.id, {}, format, { id: `preview-${template.id}`, trackId: 'overlay-1', startTime: 0 }) })).filter((entry): entry is { template: (typeof MOTION_TEMPLATES)[number]; clip: EditorClip } => entry.clip !== null),
+    [format],
+  );
+  const previewWidth = format === '9:16' ? 84 : format === '1:1' ? 112 : 132;
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2 rounded-lg border border-emerald-400/20 bg-emerald-400/[0.04] p-3">
+        <p className="text-[13px] font-medium text-zinc-100">Estructura de reel</p>
+        <p className="ui-hint">Gancho en los primeros segundos, llamada a la accion al final y barra de progreso durante todo el video.{format === '9:16' ? ' Activa las guias para ver las zonas que tapa la interfaz de Reels y TikTok.' : ''}</p>
+        <button type="button" className="ui-btn ui-btn-primary w-full" onClick={onReelKit} title="Agrega gancho, llamada a la accion y barra de progreso ajustados a la duracion de tu video">
+          Agregar estructura de reel
+        </button>
+      </div>
+      <div className="space-y-2">
+        <p className="ui-section-title">Plantillas animadas</p>
+        <p className="ui-hint">Pasa el mouse sobre una tarjeta para ver la animacion. Al agregarla, cambia textos, colores y tiempos en el inspector.</p>
+        <div className="grid grid-cols-2 gap-2">
+          {previews.map(({ template, clip }) => (
+            <button
+              key={template.id}
+              type="button"
+              className="flex flex-col items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.02] p-2 text-left transition-colors hover:border-emerald-400/40 hover:bg-emerald-400/[0.04]"
+              onMouseEnter={() => setHovered(template.id)}
+              onMouseLeave={() => setHovered(null)}
+              onFocus={() => setHovered(template.id)}
+              onBlur={() => setHovered(null)}
+              onClick={() => onAdd(template.id)}
+              title={`Agregar ${template.label.toLowerCase()} en el playhead: ${template.hint.toLowerCase()}`}
+            >
+              <ClipPreviewCanvas clip={clip} format={format} playing={hovered === template.id} width={previewWidth} className="rounded-md" />
+              <span className="block w-full text-[12px] font-medium text-zinc-100">{template.label}</span>
+              <span className="block w-full text-[10px] leading-tight text-zinc-500">{template.hint}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <ClipList clips={clips} selectedId={selectedId} onSelect={onSelect} describe={(clip) => `${formatClock(clip.startTime)} · ${clipDuration(clip).toFixed(1)} s`} />
+    </div>
+  );
+}
 
 interface CaptionsPanelProps {
   draft: string;

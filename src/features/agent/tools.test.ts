@@ -229,3 +229,102 @@ describe('scripts', () => {
     expect(report.results).toHaveLength(2);
   });
 });
+
+describe('motion graphics tools', () => {
+  it('adds a template with its texts as one undo step', async () => {
+    const { env, state, commits } = makeEnv();
+    const result = await runTool('add_motion', { template: 'lower-third', title: 'Ana Perez', subtitle: 'Disenadora', start: 1 }, env);
+    expect(result.ok).toBe(true);
+    expect(commits).toHaveLength(1);
+    const clip = state.clips.find((entry) => entry.kind === 'motion')!;
+    expect(clip.trackId).toBe('overlay-1');
+    expect(clip.startTime).toBe(1);
+    expect(clip.motion?.template).toBe('lower-third');
+    expect(clip.motion?.elements.map((element) => element.text).filter(Boolean)).toEqual(['Ana Perez', 'Disenadora']);
+  });
+
+  it('builds a custom graphic from elements and lists it in get_project', async () => {
+    const { env } = makeEnv();
+    const added = await runTool(
+      'add_motion',
+      {
+        elements: [
+          { type: 'rect', x: 0.5, y: 0.5, width: 0.4, height: 0.2, color: '#111111', in: 'wipe-right' },
+          { type: 'text', x: 0.5, y: 0.5, width: 0.4, height: 0.1, text: 'Hola\\nmundo', textAnimation: { in: 'pop', unit: 'word' } },
+        ],
+        duration: 3,
+      },
+      env,
+    );
+    expect(added.ok).toBe(true);
+    const project = (await runTool('get_project', {}, env)).data as { clips: Array<{ motion?: { elements: Array<{ id: string; type: string; text?: string }> } }> };
+    const elements = project.clips[0].motion!.elements;
+    expect(elements.map((element) => element.id)).toEqual(['rect-1', 'text-2']);
+    expect(elements[1].text).toBe('Hola\nmundo');
+  });
+
+  it('rejects a motion clip with nothing in it', async () => {
+    const { env } = makeEnv();
+    expect((await runTool('add_motion', { start: 0 }, env)).ok).toBe(false);
+  });
+
+  it('edits, adds and removes elements', async () => {
+    const { env, state } = makeEnv();
+    const { data } = await runTool('add_motion', { template: 'counter', value: 50 }, env);
+    const clipId = (data as { clipId: string }).clipId;
+    expect((await runTool('update_motion_element', { clipId, elementId: 'number', set: { to: 99, suffix: '%' } }, env)).ok).toBe(true);
+    expect(state.clips[0].motion?.elements.find((element) => element.id === 'number')).toMatchObject({ to: 99, suffix: '%' });
+    expect((await runTool('add_motion_element', { clipId, element: { type: 'ellipse', x: 0.2, y: 0.2, width: 0.05, height: 0.05 } }, env)).ok).toBe(true);
+    expect((await runTool('update_motion_element', { clipId, elementId: 'label', remove: true }, env)).ok).toBe(true);
+    expect(state.clips[0].motion?.elements.map((element) => element.id)).toEqual(['number', 'ellipse-1']);
+    const missing = await runTool('update_motion_element', { clipId, elementId: 'nope', set: { color: '#fff' } }, env);
+    expect(missing.message).toContain('number');
+  });
+
+  it('sets kinetic text from a style and removes it', async () => {
+    const { env, state } = makeEnv();
+    const { data } = await runTool('add_text', { text: 'Hola mundo', start: 0 }, env);
+    const clipId = (data as { clipId: string }).clipId;
+    expect((await runTool('set_text_animation', { clipId, style: 'karaoke', highlightColor: '#ff0000' }, env)).ok).toBe(true);
+    expect(state.clips[0].textAnimation).toMatchObject({ unit: 'word', highlight: 'box', highlightColor: '#ff0000' });
+    expect((await runTool('set_text_animation', { clipId, style: 'none' }, env)).ok).toBe(true);
+    expect(state.clips[0].textAnimation).toBeUndefined();
+  });
+
+  it('animates a text element inside a motion clip', async () => {
+    const { env, state } = makeEnv();
+    const { data } = await runTool('add_motion', { template: 'title-card' }, env);
+    const clipId = (data as { clipId: string }).clipId;
+    expect((await runTool('set_text_animation', { clipId, elementId: 'subtitle', style: 'letters' }, env)).ok).toBe(true);
+    expect(state.clips[0].motion?.elements.find((element) => element.id === 'subtitle')?.textAnimation?.unit).toBe('letter');
+    expect((await runTool('set_text_animation', { clipId, elementId: 'bar', style: 'letters' }, env)).ok).toBe(false);
+    expect((await runTool('set_text_animation', { clipId, style: 'letters' }, env)).ok).toBe(false);
+  });
+
+  it('keeps media-only presets off motion clips', async () => {
+    const { env } = makeEnv();
+    const { data } = await runTool('add_motion', { template: 'cta' }, env);
+    const result = await runTool('apply_animation', { clipId: (data as { clipId: string }).clipId, presetId: 'wipe-in' }, env);
+    expect(result.ok).toBe(false);
+  });
+});
+
+describe('reel kit tool', () => {
+  it('adds hook, call to action and progress bar fitted to the video', async () => {
+    const { env, state, commits } = makeEnv([videoClip('v', 0, 12)]);
+    const result = await runTool('add_reel_kit', { hook: 'Ojo con esto', cta: 'Guardalo' }, env);
+    expect(result.ok, result.message).toBe(true);
+    expect(commits).toHaveLength(1);
+    const motion = state.clips.filter((clip) => clip.kind === 'motion');
+    expect(motion.map((clip) => clip.motion?.template).sort()).toEqual(['cta', 'hook', 'progress']);
+    const progress = motion.find((clip) => clip.motion?.template === 'progress')!;
+    expect(progress.trimEnd).toBe(12);
+    expect(progress.trackId).toBe('overlay-2');
+    expect(motion.find((clip) => clip.motion?.template === 'hook')!.trackId).toBe('overlay-1');
+  });
+
+  it('needs a video on the timeline', async () => {
+    const { env } = makeEnv();
+    expect((await runTool('add_reel_kit', {}, env)).ok).toBe(false);
+  });
+});
