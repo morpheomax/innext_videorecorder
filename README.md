@@ -52,6 +52,7 @@ Studio Recorder aims to be a lightweight open source alternative for:
 - Rich text: fonts, weight, alignment, stroke, shadow, wrapping, typewriter reveal, plus title templates
 - Subtitles: type them, or import/export SRT and VTT
 - Automatic captions from the voice with Whisper running in the browser (Transformers.js, WebGPU or WASM; free and private, only the model is downloaded once), three caption looks (plain, karaoke, word pop), and edit by text: click a word to seek, select words to cut them, remove filler words
+- Voice-over from text: a natural Spanish neural voice (Piper `es_MX-claude-high`, Apache-2.0) generated in the browser with ONNX Runtime; our own rule-based Spanish phonemizer (no espeak-ng/GPL code), the voice model (~63 MB) is downloaded once
 - Motion graphics: animated templates (title, lower third, reel hook, counter, call to action, steps, callout, progress bar), custom scenes of shapes/text/counters, kinetic text per letter/word/line, reel structure and social safe zones; whole videos can be made of motion graphics only
 - Animated 3D story scenes (three.js, loaded on demand): a toon world with ink outlines (town, park, room), props, 2D cartoon characters that walk and change expression, and a keyframed camera with glides, cuts, white flashes, push-in holds and shakes
 - Projects saved in the browser with autosave drafts, and portable `.srproj` files (project + media) for backup or moving to another computer
@@ -93,7 +94,7 @@ await studioRecorder.run([{ tool: 'remove_range', args: { start: 12, end: 15 } }
 ```
 
 - Each edit is one undo step and uses the same model operations as the UI (locked tracks, source limits and overlap rules apply). `list_capabilities` describes templates, effects, transitions and formats.
-- About 45 tools: reading (`get_project`, `get_frame`, `find_silences`, `get_transcript`), speech (`transcribe`, `auto_captions`, `remove_words`, `remove_ranges`), motion graphics (`add_motion`, `add_motion_element`, `update_motion_element`, `set_text_animation`, `add_reel_kit`), animated 3D story scenes (`add_story_scene`, `update_story_scene`), editing (`split_clip`, `freeze_frame`, `auto_zoom`, `trim_clip`, `move_clip`, `set_keyframe`, `add_effect`, `set_transition`...), transport and output (`export_video`, `save_project`).
+- About 45 tools: reading (`get_project`, `get_frame`, `find_silences`, `get_transcript`), speech (`transcribe`, `auto_captions`, `remove_words`, `remove_ranges`), motion graphics (`add_motion`, `add_motion_element`, `update_motion_element`, `set_text_animation`, `add_reel_kit`), animated 3D story scenes (`add_story_scene`, `update_story_scene`, `get_story_guide`), voice-over (`add_voiceover`), editing (`split_clip`, `freeze_frame`, `auto_zoom`, `trim_clip`, `move_clip`, `set_keyframe`, `add_effect`, `set_transition`...), transport and output (`export_video`, `save_project`).
 - With WebMCP (`navigator.modelContext`, experimental) the same tools are registered as `studio_*`.
 
 See `docs/SECURITY.md` for the current privacy and security notes.
@@ -154,7 +155,7 @@ npm run check       # astro check (types)
 npm test            # unit tests (Vitest)
 npm run test:e2e    # end-to-end tests (Playwright, fake camera/mic/screen)
 npm run build       # production build in dist/
-npm run test:speech # real local transcription (macOS `say` voice, downloads the Whisper model)
+npm run test:speech # real local transcription and voice-over (downloads the Whisper and Piper models)
 npm run demos       # rebuilds the demo videos in public/demos (see docs/DEMOS.md)
 ```
 
@@ -199,7 +200,7 @@ src/
     compositor/    live studio canvas
     engine/        composition, motion graphics and WebGL effects (shared by preview and export),
                    WebCodecs exporter, frame grab (freeze frame), screen activity (auto zoom)
-    speech/        local Whisper worker (Transformers.js) and audio decoding for captions
+    speech/        local Whisper worker (Transformers.js) for captions; Piper voice worker and Spanish phonemizer for voice-over
     export/        ffmpeg.wasm fallback (lazy loaded)
     platform/      capability detection
     recorder/      MediaRecorder pipeline, WebM duration fix

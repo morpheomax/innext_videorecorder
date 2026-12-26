@@ -14,7 +14,7 @@ export const STORY_GUIDE = {
     { beat: 'Giro: "Mira," / "Resulta que" (42–58 s)', how: 'The explanation with an everyday analogy (a kitchen, a queue, a phone). Cut with a white flash at the start of the pivot.' },
     { beat: 'Remate (58–65 s)', how: 'An ironic or surprising last line that loops back to the hook. End on a close-up reaction; no "follow me" outro.' },
   ],
-  voice: 'The user records the narration with the recorder (or imports it). Then: auto_captions with the word-pop look (one word at a time, bold, outlined), and normalize the voice to -14 LUFS.',
+  voice: 'Narration: add_voiceover with the script of each beat (speed 1.1 for shorts) and use the returned durations to size the scenes; or the user records their own voice. Then: auto_captions with the word-pop look (one word at a time, bold, outlined), and normalize the voice to -14 LUFS.',
   staging: [
     'One add_story_scene clip per beat (or per 2 beats), placed back to back on the same overlay track; their joins are the cuts.',
     'Start each scene on a different camera angle; inside a scene, glide (smootherstep) from wide to an eye-level close shot (camera y ~1.5, target y ~1.2–1.4).',

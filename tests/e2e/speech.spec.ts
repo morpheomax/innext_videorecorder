@@ -51,3 +51,49 @@ test('transcribes speech locally, makes auto captions and removes words by text'
   console.log('External hosts:', external.join(', '));
   external.forEach((host) => expect(host).toMatch(/(^|\.)(huggingface\.co|hf\.co)$/));
 });
+
+test('voice-over from text: a Piper voice speaks in the browser and Whisper understands it', async ({ page }, testInfo) => {
+  test.setTimeout(900_000);
+  const hosts = new Set<string>();
+  page.on('request', (request) => hosts.add(new URL(request.url()).hostname));
+  page.on('console', (message) => {
+    if (message.type() === 'error') console.log('console:', message.text());
+  });
+  await page.goto('/studio/');
+  await page.getByRole('button', { name: 'Editor', exact: true }).first().click();
+  await page.waitForFunction(() => Boolean(window.studioRecorder));
+
+  // From the Audio panel.
+  await page.getByRole('button', { name: 'Audio', exact: true }).click();
+  const script = 'En mil ochocientos ochenta y tres, un volcán pintó de rojo el cielo de todo el mundo. Nadie entendía por qué los atardeceres duraban horas.';
+  await page.getByLabel('Texto para la voz').fill(script);
+  const started = Date.now();
+  await page.getByRole('button', { name: 'Generar voz en el playhead' }).click();
+  await expect(page.getByText(/Voz agregada \(/)).toBeVisible({ timeout: 600_000 });
+  console.log(`Voice generated in ${((Date.now() - started) / 1000).toFixed(1)} s (includes the first download).`);
+
+  const state = (await page.evaluate(() => window.studioRecorder!.getState())) as { clips: Array<{ id: string; kind: string; track: string; end: number; start: number }> };
+  const voice = state.clips.find((clip) => clip.kind === 'audio')!;
+  console.log('Voice clip:', JSON.stringify(voice));
+  expect(voice.end - voice.start).toBeGreaterThan(5);
+
+  // Again from the agent: cached voice, faster.
+  const again = Date.now();
+  const second = await page.evaluate(() => window.studioRecorder!.call('add_voiceover', { text: 'Hoy sabemos que fue el ruido más fuerte de la historia.', start: 20, speed: 1.1 }));
+  expect(second.ok, second.message).toBe(true);
+  console.log(`Second voice-over in ${((Date.now() - again) / 1000).toFixed(1)} s.`);
+
+  const transcribed = await page.evaluate((clipId) => window.studioRecorder!.call('transcribe', { clipId, language: 'spanish', quality: 'fast' }), voice.id);
+  expect(transcribed.ok, transcribed.message).toBe(true);
+  const transcript = (await page.evaluate(() => window.studioRecorder!.call('get_transcript', {}))).data as { text: string };
+  console.log('Whisper heard:', transcript.text);
+  const heard = transcript.text.toLowerCase();
+  for (const word of ['volcán', 'rojo', 'cielo', 'mundo', 'atardeceres', 'horas']) {
+    expect(heard, word).toContain(word);
+  }
+
+  const external = [...hosts].filter((host) => host !== '127.0.0.1' && host !== 'localhost' && host !== '');
+  console.log('External hosts:', external.join(', '));
+  external.forEach((host) => expect(host).toMatch(/(^|\.)(huggingface\.co|hf\.co|xethub\.hf\.co)$/));
+  await page.screenshot({ path: testInfo.outputPath('voiceover-panel.png') });
+});

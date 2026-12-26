@@ -111,6 +111,8 @@ export interface AgentEnv {
   grabFrame(clipId: string, mediaTime: number): Promise<FreezeStill>;
   /** Where a video clip's picture changes over its media range (auto zoom). Null without video. */
   analyzeActivity(clipId: string): Promise<{ samples: ActivitySample[]; aspect: number } | null>;
+  /** Spanish text spoken by a local neural voice (Piper): a new audio clip, not placed yet. */
+  speak(text: string, options: { speed?: number }): Promise<EditorClip>;
 }
 
 export interface AgentResult {
@@ -1212,6 +1214,45 @@ export const AGENT_TOOLS: AgentTool[] = [
       }
       env.commit({ clips: state.clips.flatMap((entry) => (entry.id === clip.id ? pieces : entry)).sort(sortClips), select: [pieces[1].id] });
       return { ok: true, message: `Cut at ${formatTimecode(at, state.fps)}.`, data: { leftId: pieces[0].id, rightId: pieces[1].id } };
+    },
+  },
+  {
+    name: 'add_voiceover',
+    title: 'Voz en off desde texto',
+    description:
+      'Speaks Spanish text with a natural neural voice that runs in the browser (free, private; the voice model, about 63 MB, downloads once) and adds it as an audio clip, on the voice track A3 when it is free. Numbers and abbreviations are read aloud. Returns the clip id and its duration, so you can time scenes and then run auto_captions on it. One voice-over per paragraph or scene keeps edits easy.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'What to say, in Spanish (up to 5000 characters).' },
+        start: time('Timeline start. Default: playhead.'),
+        speed: { type: 'number', minimum: 0.5, maximum: 2, description: 'Speaking speed: 1 normal, 1.1 a bit faster (good for shorts).' },
+        trackId: { type: 'string' },
+      },
+      required: ['text'],
+      additionalProperties: false,
+    },
+    run: async (args, env) => {
+      const text = String(args.text ?? '').trim();
+      if (!text) {
+        throw new ToolError('Pass the text to speak.');
+      }
+      const before = env.getState();
+      const start = snapToFrame(args.start === undefined ? before.playhead : seconds(args.start, before.fps, 'start'), before.fps);
+      const spoken = await env.speak(text, { speed: typeof args.speed === 'number' ? args.speed : undefined });
+      const state = env.getState();
+      const length = clipEnd({ ...spoken, startTime: 0 });
+      const voiceTrack = state.tracks.find((track) => track.id === 'audio-3');
+      const voiceFree = voiceTrack && !state.lockedTrackIds.includes(voiceTrack.id) && !state.clips.some((clip) => clip.trackId === voiceTrack.id && clip.startTime < start + length - 1e-6 && clipEnd(clip) > start + 1e-6);
+      const clip: EditorClip = { ...spoken, startTime: start, trackId: '' };
+      clip.trackId = resolveTrack(state, 'audio', args.trackId ?? (voiceFree ? 'audio-3' : undefined), start, length);
+      const { clips, placed, adjusted } = placeNew(state, clip);
+      env.commit({ clips, select: [placed.id] });
+      return {
+        ok: true,
+        message: `Voice-over (${length.toFixed(1)} s) added on ${placed.trackId} at ${formatTimecode(placed.startTime, state.fps)}${adjusted ? ' (moved to the nearest free spot)' : ''}.`,
+        data: { clipId: placed.id, start: placed.startTime, duration: length },
+      };
     },
   },
   {

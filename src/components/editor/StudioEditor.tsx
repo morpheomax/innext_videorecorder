@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { ensureScene3D, onScene3DReady } from '../../core/engine/scene3d/runtime';
+import { SpeakCancelled, synthesizeSpeech, type SpeakProgress } from '../../core/speech/text-to-speech';
+import { VoiceoverPanel } from './VoiceoverPanel';
 import { installAgentBridge } from '../../features/agent/bridge';
 import { runTool, type AgentEnv } from '../../features/agent/tools';
 import { analyzeActivity } from '../../core/engine/activity';
@@ -3306,6 +3308,49 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   }
 
   /** Auto zoom on a screen recording (or removes it), through the same tool the AI uses. */
+  /** Voice-over status line while a voice is being generated (null when idle). */
+  const [voiceStatus, setVoiceStatus] = useState<string | null>(null);
+  const voiceAbortRef = useRef<AbortController | null>(null);
+
+  function describeVoiceProgress(progress: SpeakProgress) {
+    if (progress.phase === 'download') {
+      return `Descargando la voz (solo la primera vez): ${Math.round((progress.loaded / Math.max(1, progress.total)) * 100)}%`;
+    }
+    if (progress.phase === 'loading') {
+      return 'Preparando la voz...';
+    }
+    return `Generando la voz: frase ${progress.done + 1} de ${progress.total}`;
+  }
+
+  /** Spoken audio as a new clip (not placed). Used by the add_voiceover tool. */
+  async function speakToClip(text: string, speed?: number) {
+    const controller = new AbortController();
+    voiceAbortRef.current = controller;
+    setVoiceStatus('Preparando la voz...');
+    try {
+      const { blob, duration } = await synthesizeSpeech(text, { speed }, (progress) => setVoiceStatus(describeVoiceProgress(progress)), controller.signal);
+      const name = `Voz: ${text.replace(/\s+/g, ' ').trim().slice(0, 28)}`;
+      return await createClipFromBlob(new File([blob], `${name}.wav`, { type: 'audio/wav' }), name, 'audio', false, duration);
+    } finally {
+      voiceAbortRef.current = null;
+      setVoiceStatus(null);
+    }
+  }
+
+  async function generateVoiceover(text: string, speed: number) {
+    const env = agentEnvRef.current;
+    if (!env || !text.trim()) {
+      return;
+    }
+    const result = await runTool('add_voiceover', { text, speed }, env);
+    if (result.ok) {
+      const duration = (result.data as { duration?: number } | undefined)?.duration ?? 0;
+      ensureToast(`Voz agregada (${duration.toFixed(1)} s). Para subtitularla usa Subtitulos automaticos.`);
+    } else if (!/cancel/i.test(result.message)) {
+      ensureToast(`No fue posible generar la voz: ${result.message}`);
+    }
+  }
+
   async function autoZoom(clipId: string, strength: number | null) {
     const env = agentEnvRef.current;
     if (!env) {
@@ -4211,6 +4256,13 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       const png = await grabVideoFrame(clip.blob, mediaTime);
       return { blob: png, url: URL.createObjectURL(png), assetId: await registerAsset(png, `congelado-${Math.round(mediaTime * 1000)}.png`) };
     },
+    speak: async (text, options) => {
+      try {
+        return await speakToClip(text, options.speed);
+      } catch (error) {
+        throw error instanceof SpeakCancelled ? new Error('Voz cancelada.') : error;
+      }
+    },
     transcribe: async ({ clipId, language, quality }) => {
       const target = clipId ? clipsRef.current.find((clip) => clip.id === clipId) ?? null : null;
       const result = await transcribeSpeech(target, { ...speechOptions, language: language ?? speechOptions.language, quality: quality ?? speechOptions.quality });
@@ -4451,6 +4503,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                     <p className="mt-1 text-xs text-slate-500">Importa musica, fx o voz y ubicalos en A1, A2 o A3.</p>
                     <button type="button" className="mt-4 rounded-md border border-white/10 px-3 py-1.5 text-[13px] text-slate-200" onClick={() => fileInputRef.current?.click()} title="Agrega musica, locucion o efectos de sonido">Importar audio</button>
                   </div>
+                  <VoiceoverPanel status={voiceStatus} onGenerate={(text, speed) => void generateVoiceover(text, speed)} onCancel={() => voiceAbortRef.current?.abort()} />
                   <div className="grid gap-3">
                     {clips.filter((clip) => clip.kind === 'audio').map((clip) => (
                       <button key={clip.id} type="button" className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4 text-left text-sm text-slate-300" onClick={() => setSelectedClipId(clip.id)} title="Seleccionar este clip de audio en la timeline">

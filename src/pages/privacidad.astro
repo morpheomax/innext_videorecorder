@@ -87,7 +87,7 @@ const breadcrumbSchema = {
 
       <h2 id="voz">Reconocimiento de voz (subtítulos automáticos)</h2>
       <p>
-        Si usas <strong>Subtítulos automáticos</strong> o <strong>Transcripción</strong>, el reconocimiento de voz (el modelo Whisper) corre dentro de tu navegador. <strong>Tu audio no sale de tu equipo.</strong> Solo la primera vez, el navegador descarga los archivos del modelo (entre 80 y 230 MB, según la calidad que elijas) desde <strong>Hugging Face</strong> (<code>huggingface.co</code> y su red de distribución). Después quedan guardados en el navegador. Esa descarga no lleva ningún dato tuyo, pero Hugging Face ve tu dirección IP como cualquier sitio que visitas; se rige por su <a href="https://huggingface.co/privacy" rel="noopener">política de privacidad</a>. Si no usas estas funciones, no se descarga nada.
+        Si usas <strong>Subtítulos automáticos</strong> o <strong>Transcripción</strong>, el reconocimiento de voz (el modelo Whisper) corre dentro de tu navegador. <strong>Tu audio no sale de tu equipo.</strong> Solo la primera vez, el navegador descarga los archivos del modelo (entre 80 y 230 MB, según la calidad que elijas) desde <strong>Hugging Face</strong> (<code>huggingface.co</code> y su red de distribución). Después quedan guardados en el navegador. Esa descarga no lleva ningún dato tuyo, pero Hugging Face ve tu dirección IP como cualquier sitio que visitas; se rige por su <a href="https://huggingface.co/privacy" rel="noopener">política de privacidad</a>. Lo mismo vale para <strong>Voz desde texto</strong>: la voz se genera en tu navegador, el texto no sale de tu equipo, y solo la primera vez se descarga el modelo de la voz (unos 63 MB) desde Hugging Face. Si no usas estas funciones, no se descarga nada.
       </p>
 
       <h2 id="ia">Edición con IA usando tu API key (opcional)</h2>
@@ -99,7 +99,7 @@ const breadcrumbSchema = {
       <ul>
         <li>No pedimos registro ni datos personales.</li>
         <li>No usamos píxeles de publicidad ni cookies publicitarias, y sin tu permiso tampoco cookies de medición.</li>
-        <li>Sin tu permiso no cargamos scripts de terceros: los archivos de la aplicación se sirven desde este mismo dominio. Con tu permiso, solo se agregan los de Google Analytics y Google Tag Manager. El modelo de voz se descarga de Hugging Face solo cuando pides una transcripción.</li>
+        <li>Sin tu permiso no cargamos scripts de terceros: los archivos de la aplicación se sirven desde este mismo dominio. Con tu permiso, solo se agregan los de Google Analytics y Google Tag Manager. Los modelos de voz se descargan de Hugging Face solo cuando pides una transcripción o una voz desde texto.</li>
         <li>No vendemos información ni compartimos tus archivos, porque nunca los recibimos.</li>
       </ul>
 

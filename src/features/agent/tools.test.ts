@@ -53,6 +53,7 @@ function makeEnv(clips: EditorClip[] = []) {
     addTrack: () => 'overlay-2',
     transcribe: async () => null,
     grabFrame: async () => ({ blob: new Blob(['png']), assetId: 'still-1' }),
+    speak: async (text: string) => ({ id: `voice-${++counter}`, name: `Voz: ${text.slice(0, 10)}`, kind: 'audio', trackId: 'audio-1', startTime: 0, trimStart: 0, trimEnd: 3.5, duration: 3.5, volume: 1, muted: false, x: 0.5, y: 0.5, scale: 1, opacity: 1, rotation: 0 }),
     analyzeActivity: async () => ({ aspect: 16 / 9, samples: [{ t: 2, changed: 0.02, x0: 0.7, y0: 0.1, x1: 0.8, y1: 0.2 }, { t: 2.5, changed: 0.02, x0: 0.7, y0: 0.1, x1: 0.8, y1: 0.2 }] }),
   };
   return { env, state, commits };
@@ -500,5 +501,28 @@ describe('3D story scenes', () => {
     const guide = await runTool('get_story_guide', {}, env);
     expect(guide.ok).toBe(true);
     expect((guide.data as { structure: unknown[] }).structure.length).toBeGreaterThan(4);
+  });
+});
+
+describe('voice-over from text', () => {
+  it('speaks the text on the voice track at the playhead, as one undo step', async () => {
+    const { env, state, commits } = makeEnv();
+    state.playhead = 2;
+    const result = await runTool('add_voiceover', { text: 'Hola, esto es una prueba.', speed: 1.1 }, env);
+    expect(result.ok, result.message).toBe(true);
+    expect(commits).toHaveLength(1);
+    const clip = state.clips.find((entry) => entry.kind === 'audio')!;
+    expect(clip).toMatchObject({ trackId: 'audio-3', startTime: 2 });
+    expect(result.data).toMatchObject({ duration: 3.5, start: 2 });
+  });
+
+  it('uses another audio track when the voice track is busy, and refuses empty text', async () => {
+    const { env, state } = makeEnv();
+    await runTool('add_voiceover', { text: 'Primera', start: 0 }, env);
+    await runTool('add_voiceover', { text: 'Segunda', start: 1 }, env);
+    const tracks = state.clips.filter((entry) => entry.kind === 'audio').map((entry) => entry.trackId);
+    expect(tracks[0]).toBe('audio-3');
+    expect(tracks[1]).not.toBe('audio-3');
+    expect((await runTool('add_voiceover', { text: '   ' }, env)).ok).toBe(false);
   });
 });

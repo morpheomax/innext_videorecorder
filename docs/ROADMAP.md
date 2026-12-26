@@ -10,12 +10,12 @@ Criterio que se mantiene: **gratis para quien usa la herramienta**. Todo corre e
 - Panel de IA: chat gratis (copiar y pegar con revisión de pasos) o API key propia (Claude u OpenAI); "señalar y pedir" (clip, rango o zona del cuadro).
 - Congelar cuadro y zoom automático en grabaciones de pantalla (por actividad de la imagen).
 - Videos de ejemplo por formato y uno 100% animado, con voz neuronal (Piper).
+- Short de historia guiado (`get_story_guide`) y estilos de escena (caricatura, 8-bit, noir).
+- Voz desde texto en el navegador (Piper + fonemas en español propios, sin GPL), herramienta `add_voiceover`.
 - Prototipo de escenas 3D animadas (three.js, carga bajo demanda): mundo estilo caricatura, personajes 2D con expresiones, cámara con tomas, cortes y destellos; herramientas `add_story_scene` y `update_story_scene`.
 
 ## Siguiente
 
-- Short de historia guiado: fórmula de guion (gancho, escalada, giro, remate; adaptada de mromidev/claude-animated-shorts, MIT), voz desde texto, subtítulos de una palabra y −14 LUFS.
-- Estilos visuales con un clic (8-bit, plano, neón) y cambiar de estilo un video.
 1. Proxies para que 4K y 1080p60 se muevan fluidos en la vista previa.
 2. Reducción de ruido de voz (RNNoise en wasm).
 3. Stickers e íconos animados con Lottie (`dotlottie-web`, MIT).
@@ -23,7 +23,7 @@ Criterio que se mantiene: **gratis para quien usa la herramienta**. Todo corre e
 5. Scopes de color (forma de onda, vectorscopio, histograma).
 6. Varias secuencias en un proyecto.
 7. Interfaz en inglés.
-8. Voz en off desde texto en el editor (Piper en el navegador o voces del sistema; las de pago solo opcionales).
+8. Más voces para la voz desde texto (mujer, España, Argentina), revisando la licencia de cada una.
 9. Dividir `src/components/editor/StudioEditor.tsx` (más de 5.000 líneas) en hooks y paneles.
 
 ## Descartado
