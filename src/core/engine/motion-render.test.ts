@@ -31,7 +31,7 @@ function fakeContext() {
   return { ctx: ctx as unknown as Canvas2D, texts };
 }
 
-const FORMATS = ['16:9', '9:16', '1:1'] as const;
+const FORMATS = ['16:9', '9:16', '1:1', '4:5'] as const;
 
 describe('motion rendering', () => {
   it('draws every template in every format at any time', () => {

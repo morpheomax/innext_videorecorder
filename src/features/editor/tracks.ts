@@ -1,4 +1,4 @@
-import { isOverlayClip } from './timeline-utils';
+import { clipEnd, isOverlayClip } from './timeline-utils';
 import type { EditorClip, EditorTrackDefinition, EditorTrackId } from './types';
 
 export const EDITOR_TRACKS: EditorTrackDefinition[] = [
@@ -61,4 +61,25 @@ export function insertTrack(tracks: EditorTrackDefinition[], track: EditorTrackD
     index = track.kind === 'overlay' ? 0 : track.kind === 'video' ? tracks.findIndex((entry) => entry.kind === 'audio') : -1;
   }
   return index === -1 ? [...tracks, track] : [...tracks.slice(0, index), track, ...tracks.slice(index)];
+}
+
+/**
+ * Overlay tracks where a new graphic stays visible between `start` and `end`: the free overlay
+ * tracks above the first one that already shows something then, top first. Empty when a new
+ * track is needed on top. `unavailable` lists locked or reserved tracks.
+ */
+export function overlayTracksOnTop(tracks: EditorTrackDefinition[], clips: EditorClip[], start: number, end: number, unavailable: string[] = []) {
+  const found: string[] = [];
+  for (const track of tracks) {
+    if (track.kind !== 'overlay') {
+      continue;
+    }
+    if (clips.some((clip) => clip.trackId === track.id && clip.startTime < end - 1e-6 && clipEnd(clip) > start + 1e-6)) {
+      break;
+    }
+    if (!unavailable.includes(track.id)) {
+      found.push(track.id);
+    }
+  }
+  return found;
 }

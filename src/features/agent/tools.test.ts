@@ -52,6 +52,8 @@ function makeEnv(clips: EditorClip[] = []) {
     getPeaks: async () => null,
     addTrack: () => 'overlay-2',
     transcribe: async () => null,
+    grabFrame: async () => ({ blob: new Blob(['png']), assetId: 'still-1' }),
+    analyzeActivity: async () => ({ aspect: 16 / 9, samples: [{ t: 2, changed: 0.02, x0: 0.7, y0: 0.1, x1: 0.8, y1: 0.2 }, { t: 2.5, changed: 0.02, x0: 0.7, y0: 0.1, x1: 0.8, y1: 0.2 }] }),
   };
   return { env, state, commits };
 }
@@ -417,5 +419,43 @@ describe('new overlay clips are never hidden', () => {
     for (const id of [kitTracks.titles, kitTracks.progress]) {
       expect(state.tracks.findIndex((track) => track.id === id)).toBeLessThan(state.tracks.findIndex((track) => track.id === topOverlay));
     }
+  });
+});
+
+describe('freeze frame', () => {
+  it('holds the frame and moves later clips on every track by the same time', async () => {
+    const caption: EditorClip = { id: 'cap', name: 'c', kind: 'text', trackId: 'overlay-1', startTime: 5, trimStart: 0, trimEnd: 2, duration: 2, volume: 1, muted: false, text: 'hola' };
+    const music: EditorClip = { id: 'music', name: 'm', kind: 'audio', trackId: 'audio-2', startTime: 0, trimStart: 0, trimEnd: 20, duration: 60, volume: 1, muted: false };
+    const { env, state, commits } = makeEnv([videoClip('a', 0, 10, { scale: 1.2 }), caption, music]);
+    const result = await runTool('freeze_frame', { clipId: 'a', time: 4, seconds: 2 }, env);
+    expect(result.ok).toBe(true);
+    expect(commits).toHaveLength(1);
+    const frame = state.clips.find((clip) => clip.kind === 'image')!;
+    expect(frame).toMatchObject({ startTime: 4, trimEnd: 2, trackId: 'video-1', scale: 1.2, assetId: 'still-1' });
+    const pieces = state.clips.filter((clip) => clip.kind === 'video').sort((x, y) => x.startTime - y.startTime);
+    expect(pieces.map((clip) => [clip.startTime, clip.trimStart, clip.trimEnd])).toEqual([[0, 0, 4], [6, 4, 10]]);
+    expect(state.clips.find((clip) => clip.id === 'cap')!.startTime).toBe(7);
+    expect(state.clips.find((clip) => clip.id === 'music')!.startTime).toBe(0);
+  });
+
+  it('refuses text clips and times outside the clip', async () => {
+    const { env } = makeEnv([videoClip('a', 0, 10)]);
+    expect((await runTool('freeze_frame', { clipId: 'a', time: 12 }, env)).ok).toBe(false);
+    const text = makeEnv([{ id: 't', name: 't', kind: 'text', trackId: 'overlay-1', startTime: 0, trimStart: 0, trimEnd: 3, duration: 3, volume: 1, muted: false }]);
+    expect((await runTool('freeze_frame', { clipId: 't', time: 1 }, text.env)).ok).toBe(false);
+  });
+});
+
+describe('auto zoom', () => {
+  it('adds editable zoom keyframes where the screen changes, and removes them', async () => {
+    const { env, state, commits } = makeEnv([videoClip('a', 0, 10)]);
+    const result = await runTool('auto_zoom', { clipId: 'a' }, env);
+    expect(result.ok, result.message).toBe(true);
+    const zoomed = state.clips[0];
+    expect(zoomed.keyframes?.scale?.some((key) => key.value > 1.2)).toBe(true);
+    expect(zoomed.keyframes?.x?.length).toBe(zoomed.keyframes?.scale?.length);
+    expect((await runTool('auto_zoom', { clipId: 'a', remove: true }, env)).ok).toBe(true);
+    expect(state.clips[0].keyframes).toBeUndefined();
+    expect(commits).toHaveLength(2);
   });
 });

@@ -7,20 +7,35 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { extractScript, parseScript, type ScriptReport, type ScriptStep } from '../../features/agent/bridge';
-import { AgentStopped, buildTaskMessage, LLM_PROVIDERS, runEditingAgent, type AgentEvent, type LlmProvider, type LlmSettings } from '../../features/agent/llm';
+import { AgentStopped, buildTaskMessage, LLM_PROVIDERS, runEditingAgent, type AgentEvent, type AgentFocus, type FrameRegion, type LlmProvider, type LlmSettings } from '../../features/agent/llm';
 import { buildAgentPrompt } from '../../features/agent/prompt';
 import { AGENT_TOOLS, type AgentState } from '../../features/agent/tools';
+
+/** What the user can point at for the request: selected clips, the in/out range, a frame region. */
+export interface AiPointer {
+  clips: Array<{ id: string; name: string }>;
+  range: { start: number; end: number } | null;
+  region: FrameRegion | null;
+  regionTime?: number;
+  picking: boolean;
+}
 
 interface AiPanelProps {
   getState: () => AgentState | null;
   notify: (message: string) => void;
+  pointer?: AiPointer;
+  onPickRegion?: () => void;
+  onClearRegion?: () => void;
 }
+
+const clock = (value: number) => `${Math.floor(value / 60)}:${(value % 60).toFixed(1).padStart(4, '0')}`;
 
 const SUGGESTIONS = [
   { label: 'Subtitulos de reel', text: 'Transcribe la voz y agrega subtitulos estilo karaoke.' },
   { label: 'Limpiar la voz', text: 'Quita las muletillas y las pausas de mas de un segundo.' },
   { label: 'Estructura de reel', text: 'Agrega un gancho al inicio, una llamada a la accion al final y una barra de progreso.' },
   { label: 'Titulo animado', text: 'Agrega al inicio un titulo animado con el tema del video.' },
+  { label: 'Video animado', text: 'Crea un video animado de 15 segundos solo con motion graphics: 4 escenas con formas, texto cinetico y un contador, unidas con transiciones, y un cierre con llamada a la accion.' },
   { label: 'Mejores momentos', text: 'Deja solo los 30 segundos mas interesantes de lo que se dice, para un short.' },
 ];
 
@@ -52,7 +67,7 @@ function describeArgs(args: Record<string, unknown> | undefined) {
   return text === '{}' ? '' : text.length > 140 ? `${text.slice(0, 140)}...` : text;
 }
 
-export function AiPanel({ getState, notify }: AiPanelProps) {
+export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion }: AiPanelProps) {
   const [mode, setMode] = useState<'chat' | 'api'>('chat');
   const [request, setRequest] = useState('');
   const [answer, setAnswer] = useState('');
@@ -68,6 +83,17 @@ export function AiPanel({ getState, notify }: AiPanelProps) {
   const [apiKey, setApiKey] = useState('');
   const [log, setLog] = useState<AgentEvent[]>([]);
   const controllerRef = useRef<AbortController | null>(null);
+  const [useClips, setUseClips] = useState(true);
+  const [useRange, setUseRange] = useState(true);
+
+  const focus: AgentFocus | undefined = pointer
+    ? {
+        clipIds: useClips ? pointer.clips.map((clip) => clip.id) : [],
+        range: useRange ? pointer.range : null,
+        region: pointer.region,
+        time: pointer.regionTime,
+      }
+    : undefined;
 
   useEffect(() => {
     const stored = loadSettings();
@@ -93,7 +119,7 @@ export function AiPanel({ getState, notify }: AiPanelProps) {
     // Open the tab first, inside the click, so popup blockers allow it.
     const tab = open ? window.open(open === 'claude' ? 'https://claude.ai/new' : 'https://chatgpt.com/', '_blank', 'noopener') : null;
     try {
-      await navigator.clipboard.writeText(buildAgentPrompt(state, request));
+      await navigator.clipboard.writeText(buildAgentPrompt(state, request, focus));
       notify(open ? `Instrucciones copiadas. Pegalas en ${open === 'claude' ? 'Claude' : 'ChatGPT'} y trae su respuesta.` : 'Instrucciones copiadas. Pegalas en tu asistente de IA y trae su respuesta.');
     } catch {
       tab?.close();
@@ -158,7 +184,7 @@ export function AiPanel({ getState, notify }: AiPanelProps) {
     setLog([]);
     const llm: LlmSettings = { provider: settings.provider, model: settings.model, apiKey };
     try {
-      const done = await runEditingAgent(llm, buildTaskMessage(state, request), (name, args) => api.call(name, args), (event) => setLog((current) => [...current, event]), controller.signal);
+      const done = await runEditingAgent(llm, buildTaskMessage(state, request, focus), (name, args) => api.call(name, args), (event) => setLog((current) => [...current, event]), controller.signal);
       notify(`La IA termino: ${done} paso(s). Cada uno se deshace con Ctrl/Cmd + Z.`);
     } catch (error) {
       const stopped = error instanceof AgentStopped || controller.signal.aborted;
@@ -190,6 +216,35 @@ export function AiPanel({ getState, notify }: AiPanelProps) {
         title="Lo que quieres que haga la IA"
         rows={3}
       />
+      {pointer ? (
+        <div className="space-y-1.5 rounded-lg border border-white/[0.07] p-2" role="group" aria-label="Senalar para la IA">
+          <p className="text-[11px] text-zinc-400">Señalar (opcional): la IA aplica tu pedido a esto.</p>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            {pointer.clips.length > 0 ? (
+              <label className="flex items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-zinc-200" title="Incluir el clip seleccionado en el pedido">
+                <input type="checkbox" checked={useClips} onChange={(event) => setUseClips(event.target.checked)} />
+                {pointer.clips.length === 1 ? `Clip: ${pointer.clips[0].name.slice(0, 22)}` : `${pointer.clips.length} clips`}
+              </label>
+            ) : null}
+            {pointer.range ? (
+              <label className="flex items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-zinc-200" title="Incluir el rango de entrada y salida (I / O) en el pedido">
+                <input type="checkbox" checked={useRange} onChange={(event) => setUseRange(event.target.checked)} />
+                Rango {clock(pointer.range.start)}–{clock(pointer.range.end)}
+              </label>
+            ) : null}
+            {pointer.region ? (
+              <span className="flex items-center gap-1 rounded-full border border-amber-300/40 px-2 py-0.5 text-amber-200">
+                Zona marcada
+                <button type="button" className="text-amber-200 hover:text-white" onClick={onClearRegion} title="Quitar la zona marcada" aria-label="Quitar la zona marcada">×</button>
+              </span>
+            ) : null}
+            <button type="button" className="ui-btn ui-btn-sm px-2 text-[11px]" onClick={onPickRegion} disabled={pointer.picking} title="Arrastra un rectangulo sobre la vista previa para indicar donde (por ejemplo: destaca esto, pon el texto aqui, desenfoca esta zona)">
+              {pointer.picking ? 'Marcando en la vista previa...' : pointer.region ? 'Marcar otra zona' : 'Marcar zona en la vista previa'}
+            </button>
+          </div>
+          {pointer.clips.length === 0 && !pointer.range ? <p className="text-[10px] text-zinc-500">Selecciona un clip o marca entrada y salida (I / O) para señalarlos.</p> : null}
+        </div>
+      ) : null}
       <div className="flex flex-wrap gap-1.5">
         {SUGGESTIONS.map((suggestion) => (
           <button key={suggestion.label} type="button" className="rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-zinc-300 hover:bg-white/[0.06]" onClick={() => setRequest(suggestion.text)} title={suggestion.text}>

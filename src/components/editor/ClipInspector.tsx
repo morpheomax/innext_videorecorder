@@ -27,6 +27,10 @@ export interface ClipInspectorProps {
   onEndEdit: () => void;
   onSeek: (time: number) => void;
   onSplit: () => void;
+  /** Freeze frame at the playhead for some seconds (video clips). */
+  onFreeze?: (seconds: number) => void;
+  /** Auto zoom on screen activity with a strongest zoom, or null to remove it (video clips). */
+  onAutoZoom?: (strength: number | null) => void;
   onCopy: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
@@ -288,7 +292,7 @@ function TransitionEditor({ label, value, maxDuration, onChange }: { label: stri
   );
 }
 
-export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit, onEndEdit, onSeek, onSplit, onCopy, onDuplicate, onDelete, onNudge, onToggleReverse, onTrimEdge, onSlip, onTransition, fps, overlapIn, overlapOut, onNotify, onNormalize, format }: ClipInspectorProps) {
+export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit, onEndEdit, onSeek, onSplit, onFreeze, onAutoZoom, onCopy, onDuplicate, onDelete, onNudge, onToggleReverse, onTrimEdge, onSlip, onTransition, fps, overlapIn, overlapOut, onNotify, onNormalize, format }: ClipInspectorProps) {
   const duration = clipDuration(clip);
   const localTime = clamp(currentTime - clip.startTime, 0, duration);
   const playheadInside = currentTime >= clip.startTime && currentTime <= clip.startTime + duration;
@@ -432,6 +436,8 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
             <Icon name="trash" />
           </button>
         </div>
+        {clip.kind === 'video' && onFreeze ? <FreezeControl onFreeze={onFreeze} /> : null}
+        {clip.kind === 'video' && onAutoZoom ? <AutoZoomControl onAutoZoom={onAutoZoom} zoomed={Boolean(clip.keyframes?.scale?.length)} /> : null}
       </div>
 
       {clip.kind === 'text' ? (
@@ -919,6 +925,53 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
             }}
           />
         </Section>
+      ) : null}
+    </div>
+  );
+}
+
+const FREEZE_LENGTHS = [1, 2, 3, 5];
+
+/** Holds the frame under the playhead for a chosen time and pushes what follows. */
+function FreezeControl({ onFreeze }: { onFreeze: (seconds: number) => void }) {
+  const [seconds, setSeconds] = useState(2);
+  return (
+    <div className="mt-2 flex items-center gap-1.5" role="group" aria-label="Congelar cuadro">
+      <button type="button" title="Congelar el cuadro del playhead: inserta una imagen fija y mueve lo que sigue (Shift + F usa 2 s)" className="ui-btn ui-btn-sm px-2 text-[11px]" onClick={() => onFreeze(seconds)}>
+        Congelar cuadro
+      </button>
+      <select value={seconds} onChange={(event) => setSeconds(Number(event.target.value))} title="Duracion del cuadro congelado" aria-label="Duracion del cuadro congelado" className="ui-input h-7 w-auto px-1.5 text-[11px]">
+        {FREEZE_LENGTHS.map((value) => (
+          <option key={value} value={value}>{value} s</option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+const ZOOM_STRENGTHS = [
+  { value: 1.4, label: 'Suave' },
+  { value: 1.8, label: 'Media' },
+  { value: 2.4, label: 'Fuerte' },
+];
+
+/** Zooms in where a screen recording changes (clicks, typing) and back out. */
+function AutoZoomControl({ onAutoZoom, zoomed }: { onAutoZoom: (strength: number | null) => void; zoomed: boolean }) {
+  const [strength, setStrength] = useState(1.8);
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Zoom automatico">
+      <button type="button" title="Zoom automatico: acerca la imagen donde cambia la pantalla (clics, menus, escritura) y vuelve a la vista completa. Crea keyframes editables de escala y posicion." className="ui-btn ui-btn-sm px-2 text-[11px]" onClick={() => onAutoZoom(strength)}>
+        Zoom automatico
+      </button>
+      <select value={strength} onChange={(event) => setStrength(Number(event.target.value))} title="Intensidad del zoom" aria-label="Intensidad del zoom" className="ui-input h-7 w-auto px-1.5 text-[11px]">
+        {ZOOM_STRENGTHS.map((option) => (
+          <option key={option.value} value={option.value}>{option.label}</option>
+        ))}
+      </select>
+      {zoomed ? (
+        <button type="button" title="Quitar la animacion de escala y posicion del clip" className="ui-btn ui-btn-ghost ui-btn-sm px-2 text-[11px]" onClick={() => onAutoZoom(null)}>
+          Quitar zoom
+        </button>
       ) : null}
     </div>
   );

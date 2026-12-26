@@ -1,4 +1,4 @@
-import { transcriptDigest } from './llm';
+import { focusLines, transcriptDigest, type AgentFocus } from './llm';
 import { AGENT_TOOLS, describeProject, type AgentState } from './tools';
 
 /**
@@ -6,7 +6,7 @@ import { AGENT_TOOLS, describeProject, type AgentState } from './tools';
  * Gemini...). The assistant answers with a JSON script that the "Editar con IA" panel previews
  * and runs. Read-only tools are left out: a pasted script cannot read results back.
  */
-export function buildAgentPrompt(state: AgentState, request = '') {
+export function buildAgentPrompt(state: AgentState, request = '', focus?: AgentFocus) {
   const tools = AGENT_TOOLS.filter((tool) => !tool.readOnly && tool.name !== 'transcribe').map((tool) => ({
     tool: tool.name,
     description: tool.description,
@@ -22,6 +22,7 @@ export function buildAgentPrompt(state: AgentState, request = '') {
     ...(transcript ? ['To cut spoken words, use remove_ranges with times from the transcript (cut from just before the first word to just before the next kept word); remove_words with fillers=true removes hesitations. Cuts shift later times, which remove_ranges handles if you pass all ranges in one step.'] : []),
     '',
     `Request: ${request.trim() || '(describe here what you want, e.g. "add a title at the start and cut the pause between 12 s and 15 s")'}`,
+    ...focusLines(state, focus),
     '',
     'Project:',
     JSON.stringify(describeProject(state)),

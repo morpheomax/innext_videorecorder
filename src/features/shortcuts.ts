@@ -47,6 +47,7 @@ export const EDITOR_SHORTCUTS: ShortcutGroup[] = [
     title: 'Edicion',
     shortcuts: [
       { action: 'Cortar el clip seleccionado en el playhead', keys: 'S' },
+      { action: 'Congelar el cuadro del playhead (2 s)', keys: 'Shift + F' },
       { action: 'Mover el clip seleccionado 1 fotograma', keys: 'Alt + ← / →' },
       { action: 'Eliminar / eliminar y cerrar hueco', keys: 'Supr / Shift + Supr' },
       { action: 'Copiar / pegar / duplicar', keys: 'Ctrl/Cmd + C / V / D' },

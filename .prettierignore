@@ -1,6 +1,6 @@
 dist
 .astro
-legacy
-backups
+archive
+hosting
 node_modules
 package-lock.json

@@ -8,6 +8,9 @@ export function formatDimensions(format: StudioFormat) {
   if (format === '1:1') {
     return { width: 1080, height: 1080 };
   }
+  if (format === '4:5') {
+    return { width: 1080, height: 1350 };
+  }
   return { width: 1280, height: 720 };
 }
 

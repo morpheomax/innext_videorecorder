@@ -196,3 +196,13 @@ describe('cutting words under auto captions', () => {
     expect(timelineWords(result!.clips).map((word) => word.text)).not.toContain('canal.');
   });
 });
+
+describe('feed formats', () => {
+  it('sizes 4:5 captions like the square feed and keeps them inside the frame', () => {
+    const square = captionLookPatch('word-pop', '1:1');
+    const feed = captionLookPatch('word-pop', '4:5');
+    expect(feed.fontSize).toBe(square.fontSize);
+    expect(feed.y).toBeGreaterThan(0.6);
+    expect(feed.y).toBeLessThan(0.85);
+  });
+});

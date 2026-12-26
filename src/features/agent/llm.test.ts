@@ -113,3 +113,22 @@ describe('OpenAI agent loop', () => {
     expect(roles).toEqual(['system', 'user', 'assistant', 'tool', 'user']);
   });
 });
+
+describe('point and ask', () => {
+  it('tells the model which clip, range and frame region the request is about', () => {
+    const focus = { clipIds: ['a', 'missing'], range: { start: 2, end: 5 }, region: { x0: 0.1, y0: 0.2, x1: 0.5, y1: 0.4 }, time: 3 };
+    const task = buildTaskMessage(state([spoken]), 'Destaca esto', focus);
+    expect(task).toContain('The user is pointing at');
+    expect(task).toContain('a (video "a", 0s on video-1)');
+    expect(task).not.toContain('missing');
+    expect(task).toContain('2s to 5s');
+    expect(task).toContain('x 0.1..0.5, y 0.2..0.4');
+    expect(task).toContain('center 0.3, 0.3');
+    expect(buildAgentPrompt(state([spoken]), 'Destaca esto', focus)).toContain('marked at 3s');
+  });
+
+  it('adds nothing when nothing is pointed at', () => {
+    expect(buildTaskMessage(state([spoken]), 'x', { clipIds: [], range: null, region: null })).not.toContain('pointing at');
+    expect(buildTaskMessage(state([spoken]), 'x')).not.toContain('pointing at');
+  });
+});

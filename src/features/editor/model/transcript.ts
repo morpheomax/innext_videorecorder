@@ -190,15 +190,16 @@ export const CAPTION_LOOKS: Array<{ id: CaptionLook; label: string; hint: string
 export function captionLookPatch(look: CaptionLook, format: StudioFormat): Partial<EditorClip> {
   const portrait = format === '9:16';
   // Vertical: above the app buttons and clear of the reel call to action (y 0.7).
-  const y = portrait ? 0.6 : format === '1:1' ? 0.8 : 0.86;
+  const feed = format === '1:1' || format === '4:5';
+  const y = portrait ? 0.6 : format === '4:5' ? 0.78 : feed ? 0.8 : 0.86;
   // Font sizes are pixels at the format's base width (1280, 720 or 1080): the square needs more.
   if (look === 'plain') {
-    return { ...CAPTION_STYLE, y, fontSize: format === '1:1' ? 44 : 34, textAnimation: undefined };
+    return { ...CAPTION_STYLE, y, fontSize: feed ? 44 : 34, textAnimation: undefined };
   }
   const reel = {
     ...CAPTION_STYLE,
     y,
-    fontSize: portrait ? 46 : format === '1:1' ? 58 : 40,
+    fontSize: portrait ? 46 : feed ? 58 : 40,
     background: 'transparent',
     color: '#ffffff',
     textStyle: { fontWeight: 800, box: false, maxWidth: portrait ? 0.84 : 0.7, strokeColor: '#000000', strokeWidth: 0.12, shadow: true },

@@ -26,7 +26,7 @@ const steps = [
 const recorderFeatures = [
   { icon: 'monitor', title: 'Pantalla + cámara', text: 'Captura la pantalla, una ventana o una pestaña con tu cámara encima: circular, cuadrada o vertical, con borde y espejo.' },
   { icon: 'mic', title: 'Micrófono y sistema', text: 'Mezcla tu voz con el audio del computador y ajusta cada nivel antes y durante la grabación.' },
-  { icon: 'layout', title: 'Formatos listos', text: '16:9 para YouTube y clases, 9:16 para Reels, TikTok y Shorts, o 1:1 para publicaciones.' },
+  { icon: 'layout', title: 'Formatos listos', text: '16:9 para YouTube y clases, 9:16 para Reels, TikTok y Shorts, 1:1 o 4:5 para publicaciones de feed.' },
 ];
 
 const editorFeatures = [
@@ -46,6 +46,9 @@ const demos = [
   { slug: 'demo-16x9', format: '16:9', label: 'YouTube o clase', text: 'Título, pasos animados, subtítulos clásicos desde la voz y botón final.', aspect: 'aspect-video' },
   { slug: 'demo-1x1', format: '1:1', label: 'Publicación de feed', text: 'Gancho con texto cinético, subtítulos palabra por palabra, contador y llamada a la acción.', aspect: 'aspect-square' },
 ];
+
+/** Pure motion graphics: no recording, every frame animated in the editor. */
+const motionDemo = { slug: 'demo-motion', format: '16:9', label: 'Video animado (motion graphics)', text: 'Sin grabar nada: escenas con formas, texto cinético, contadores y transiciones, sincronizadas con la voz. Todo armado en el editor.' };
 
 const useCases = ['Cursos y clases online', 'Tutoriales de software', 'Demos de producto', 'Onboarding y capacitación', 'Respuestas de soporte', 'Videos verticales para redes', 'Presentaciones grabadas', 'Reportes para tu equipo'];
 
@@ -74,7 +77,7 @@ const faqSchema = {
 };
 
 const site = Astro.site?.href.replace(/\/$/, '') ?? '';
-const videoSchemas = demos.map((demo) => ({
+const videoSchemas = [motionDemo, ...demos].map((demo) => ({
   '@type': 'VideoObject',
   name: `Ejemplo ${demo.format}: ${demo.label} hecho con Studio Recorder`,
   description: demo.text,
@@ -253,10 +256,27 @@ const howToSchema = {
         <p class="eyebrow text-rose-300">Ejemplos</p>
         <h2 id="ejemplos-title" class="section-title mt-3">Lo que puedes crear, en cada formato</h2>
         <p class="mt-4 text-lg leading-8 text-slate-300">
-          Estos tres videos se hicieron completos en el editor, con sus propias herramientas: una voz, subtítulos automáticos reconocidos en el navegador, motion graphics y exportación a MP4. Sin otros programas.
+          Estos videos se hicieron completos en el editor, con sus propias herramientas: una voz natural, subtítulos automáticos reconocidos en el navegador, motion graphics y exportación a MP4. Sin otros programas.
         </p>
       </div>
-      <div class="mt-12 grid items-end gap-6 md:grid-cols-[0.62fr_1.6fr_1fr]">
+      <figure class="glass mt-12 grid items-center gap-6 rounded-[24px] p-3 lg:grid-cols-[1.6fr_1fr]">
+        <video
+          class="aspect-video w-full rounded-[16px] bg-black"
+          src={`/demos/${motionDemo.slug}.mp4`}
+          poster={`/demos/${motionDemo.slug}.jpg`}
+          controls
+          playsinline
+          preload="none"
+          aria-label={`Ejemplo: ${motionDemo.label}`}
+        ></video>
+        <figcaption class="px-3 pb-3 lg:px-4">
+          <span class="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-300">Motion graphics · {motionDemo.format}</span>
+          <span class="mt-2 block text-2xl font-semibold text-white">{motionDemo.label}</span>
+          <span class="mt-2 block text-base leading-7 text-slate-300">{motionDemo.text}</span>
+          <span class="mt-3 block text-sm leading-6 text-slate-400">También lo puede crear la IA: pídele «haz un video animado de 15 segundos sobre…» en el panel de IA.</span>
+        </figcaption>
+      </figure>
+      <div class="mt-6 grid items-end gap-6 md:grid-cols-[0.62fr_1.6fr_1fr]">
         {demos.map((demo) => (
           <figure class="glass rounded-[24px] p-3">
             <video

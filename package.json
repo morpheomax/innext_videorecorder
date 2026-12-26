@@ -14,11 +14,14 @@
     "check": "astro check",
     "test": "vitest run",
     "astro": "astro",
-    "lint": "eslint src",
+    "lint": "eslint src tests",
     "format": "prettier --write \"src/**/*.{ts,tsx,astro,css}\"",
     "test:watch": "vitest",
     "build:hosting": "node scripts/build-hosting.mjs",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:speech": "SPEECH_E2E=1 playwright test speech",
+    "demos": "DEMOS=1 playwright test demos --workers=1",
+    "verify": "npm run lint && npm run check && npm test && npm run build"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

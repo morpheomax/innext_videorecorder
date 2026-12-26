@@ -1,6 +1,6 @@
 import { FrameTicker } from '../timing/frame-ticker';
 
-export type StudioFormat = '16:9' | '9:16' | '1:1';
+export type StudioFormat = '16:9' | '9:16' | '1:1' | '4:5';
 export type CameraShape = 'circle' | 'square' | 'vertical';
 export type PositionPreset =
   | 'top-left'
@@ -110,6 +110,9 @@ export class StreamCompositor {
     } else if (format === '9:16') {
       this.baseWidth = 720;
       this.baseHeight = 1280;
+    } else if (format === '4:5') {
+      this.baseWidth = 1080;
+      this.baseHeight = 1350;
     } else {
       this.baseWidth = 1080;
       this.baseHeight = 1080;

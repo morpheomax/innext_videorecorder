@@ -29,6 +29,7 @@ const formatOptions: Array<{ value: StudioFormat; label: string; hint: string }>
   { value: '16:9', label: '16:9', hint: 'YouTube y cursos horizontales' },
   { value: '9:16', label: '9:16', hint: 'Reels, Shorts y vertical' },
   { value: '1:1', label: '1:1', hint: 'Miniaturas y promos cuadradas' },
+  { value: '4:5', label: '4:5', hint: 'Feed de Instagram y Facebook' },
 ];
 
 const shapeOptions: Array<{ value: CameraShape; label: string }> = [
@@ -106,6 +107,7 @@ const VIDEO_BITRATE_BY_FORMAT: Record<StudioFormat, number> = {
   '16:9': 4_000_000,
   '9:16': 4_000_000,
   '1:1': 4_500_000,
+  '4:5': 5_000_000,
 };
 
 /** Small JPEG data URL of the current composition, used as a library poster. */

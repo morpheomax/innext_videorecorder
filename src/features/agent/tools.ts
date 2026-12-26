@@ -25,7 +25,11 @@ import { extractRange, liftRange, removeRanges } from '../editor/model/range';
 import { buildCaptionClips, CAPTION_LOOKS, captionGroupsFor, findFillers, freeCaptionTrack, isAutoCaption, timelineWords, wordRanges, type CaptionLook, type TimelineWord } from '../editor/model/transcript';
 import { SPEECH_LANGUAGES } from '../../core/speech/models';
 import { formatTimecode, parseTimecode, PROJECT_FPS_OPTIONS, snapToFrame } from '../editor/model/time';
+import { FREEZE_DEFAULT_SECONDS, freezeTarget, insertFreezeFrame, type FreezeStill } from '../editor/model/freeze';
+import { mediaTimeAt } from '../../core/engine/composition';
+import { autoZoomPatch, clearZoomKeyframes, type ActivitySample } from '../editor/model/auto-zoom';
 import { splitClipAt } from '../editor/timeline-ops';
+import { overlayTracksOnTop as overlayTracksOnTopOf } from '../editor/tracks';
 import { clipDuration, clipEnd, clipSpeed, isGeneratedClip, isMediaClip, isOverlayClip, isVisualClip, sortClips } from '../editor/timeline-utils';
 import type { EditorClip, EditorTrackDefinition, EffectType, KeyframeEasing, KeyframeProperty, MotionElement, TextAnimation, TransitionType } from '../editor/types';
 import { ArgumentError, validateArgs, type JsonSchema } from './schema';
@@ -101,6 +105,10 @@ export interface AgentEnv {
    * the transcript on the clips (one undo step). Null when there is no audio.
    */
   transcribe(options: { clipId?: string; language?: string; quality?: 'fast' | 'accurate' }): Promise<{ words: number; clipIds: string[] } | null>;
+  /** PNG of a video clip's source at a media time, stored in the media library (freeze frame). */
+  grabFrame(clipId: string, mediaTime: number): Promise<FreezeStill>;
+  /** Where a video clip's picture changes over its media range (auto zoom). Null without video. */
+  analyzeActivity(clipId: string): Promise<{ samples: ActivitySample[]; aspect: number } | null>;
 }
 
 export interface AgentResult {
@@ -169,19 +177,7 @@ function assertUnlocked(state: AgentState, trackId: string) {
  * time (tracks are listed top first), so a new title is never hidden under a full-frame graphic.
  */
 function overlayTracksOnTop(state: AgentState, start: number, end: number, exclude: string[] = []) {
-  const found: string[] = [];
-  for (const track of state.tracks) {
-    if (track.kind !== 'overlay') {
-      continue;
-    }
-    if (state.clips.some((clip) => clip.trackId === track.id && clip.startTime < end - 1e-6 && clipEnd(clip) > start + 1e-6)) {
-      break;
-    }
-    if (!state.lockedTrackIds.includes(track.id) && !exclude.includes(track.id)) {
-      found.push(track.id);
-    }
-  }
-  return found;
+  return overlayTracksOnTopOf(state.tracks, state.clips, start, end, [...state.lockedTrackIds, ...exclude]);
 }
 
 /**
@@ -511,7 +507,7 @@ export const AGENT_TOOLS: AgentTool[] = [
         loudnessTargets: LOUDNESS_TARGETS.map((target) => target.value),
         markerColors: MARKER_COLORS,
         fps: PROJECT_FPS_OPTIONS,
-        formats: ['16:9', '9:16', '1:1'],
+        formats: ['16:9', '9:16', '1:1', '4:5'],
         motionTemplates: MOTION_TEMPLATES.map((template) => ({ id: template.id, label: template.label, hint: template.hint, duration: template.duration, defaults: template.defaults })),
         motionElementTypes: ['rect', 'ellipse', 'text', 'counter', 'progress'],
         motionElementAnimations: ELEMENT_ANIMATIONS.map((entry) => entry.value),
@@ -1064,6 +1060,79 @@ export const AGENT_TOOLS: AgentTool[] = [
     },
   },
   {
+    name: 'freeze_frame',
+    title: 'Congelar cuadro',
+    description:
+      'Freeze frame: holds the frame of a video clip at a timeline time for some seconds (a still image with the clip\'s look) and moves everything that starts at or after that time later by the same amount on every unlocked track, so captions and music cues stay in sync. Not inside a transition.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        clipId: { type: 'string', description: 'A video clip.' },
+        time: time('Timeline time of the frame to hold, inside the clip.'),
+        seconds: { type: 'number', minimum: 0.2, maximum: 30, description: `How long the frame is held. Default ${FREEZE_DEFAULT_SECONDS}.` },
+      },
+      required: ['clipId', 'time'],
+      additionalProperties: false,
+    },
+    run: async (args, env) => {
+      const state = env.getState();
+      const clip = findClip(state, args.clipId);
+      assertUnlocked(state, clip.trackId);
+      const at = snapToFrame(seconds(args.time, state.fps, 'time'), state.fps);
+      if (!freezeTarget(state.clips, clip.id, at)) {
+        throw new ToolError(`freeze_frame needs a video clip and a time inside it (${round(clip.startTime)}..${round(clipEnd(clip))}), not inside a transition.`);
+      }
+      const still = await env.grabFrame(clip.id, mediaTimeAt(clip, at - clip.startTime));
+      const current = env.getState();
+      const result = insertFreezeFrame(current.clips, clip.id, at, (args.seconds as number | undefined) ?? FREEZE_DEFAULT_SECONDS, still, () => env.makeId('clip'), current.fps, new Set(current.lockedTrackIds));
+      if (!result) {
+        throw new ToolError('The freeze would collide with a locked track or a transition after that time.');
+      }
+      env.commit({ clips: result.clips, select: [result.frameId] });
+      return { ok: true, message: `Frame at ${formatTimecode(at, state.fps)} held for ${round(result.length)} s; later clips moved by the same amount.`, data: { frameClipId: result.frameId, seconds: result.length } };
+    },
+  },
+  {
+    name: 'auto_zoom',
+    title: 'Zoom automatico',
+    description:
+      'Auto zoom for screen recordings: finds where the screen changes (a click opening a menu, typing in a field) and zooms in there with smooth scale/x/y keyframes, then back out; scrolling or switching windows zooms out. Replaces the clip\'s earlier scale/x/y animation (editable afterwards). remove: true takes the zoom off.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        clipId: { type: 'string', description: 'A video clip (a screen recording).' },
+        strength: { type: 'number', minimum: 1.2, maximum: 3, description: 'Strongest zoom. Default 1.8.' },
+        remove: { type: 'boolean' },
+      },
+      required: ['clipId'],
+      additionalProperties: false,
+    },
+    run: async (args, env) => {
+      const state = env.getState();
+      const clip = findClip(state, args.clipId);
+      assertUnlocked(state, clip.trackId);
+      if (clip.kind !== 'video') {
+        throw new ToolError(`Clip "${clip.id}" is ${clip.kind}: auto zoom works on video clips.`);
+      }
+      if (args.remove) {
+        env.commit({ clips: state.clips.map((entry) => (entry.id === clip.id ? { ...entry, ...clearZoomKeyframes(entry) } : entry)), select: [clip.id] });
+        return { ok: true, message: 'Auto zoom removed.' };
+      }
+      const activity = await env.analyzeActivity(clip.id);
+      if (!activity) {
+        throw new ToolError('The video of this clip could not be read.');
+      }
+      const current = env.getState();
+      const live = findClip(current, clip.id);
+      const { patch, segments } = autoZoomPatch(live, activity.samples, activity.aspect, current.format, (args.strength as number | undefined) ?? 1.8);
+      if (segments.length === 0) {
+        return { ok: true, message: 'No local activity found to zoom into (the screen barely changes, or only scrolls).', data: { zooms: 0 } };
+      }
+      env.commit({ clips: current.clips.map((entry) => (entry.id === clip.id ? { ...entry, ...patch } : entry)), select: [clip.id] });
+      return { ok: true, message: `${segments.length} zoom(s) added. Edit them as scale/x/y keyframes.`, data: { zooms: segments.map((segment) => ({ start: round(segment.start), end: round(segment.end), x: round(segment.cx), y: round(segment.cy), scale: segment.scale })) } };
+    },
+  },
+  {
     name: 'trim_clip',
     title: 'Recortar un clip',
     description: 'Moves the start or end edge of a clip to a timeline time (like dragging its edge). Media clips cannot extend past their source.',
@@ -1394,8 +1463,8 @@ export const AGENT_TOOLS: AgentTool[] = [
   {
     name: 'set_project',
     title: 'Configurar el proyecto',
-    description: 'Changes the project name, frame format (16:9, 9:16 vertical, 1:1) or frames per second.',
-    inputSchema: { type: 'object', properties: { name: { type: 'string' }, format: { type: 'string', enum: ['16:9', '9:16', '1:1'] }, fps: { type: 'integer', minimum: 24, maximum: 60 } }, additionalProperties: false },
+    description: 'Changes the project name, frame format (16:9, 9:16 vertical, 1:1, 4:5 feed) or frames per second.',
+    inputSchema: { type: 'object', properties: { name: { type: 'string' }, format: { type: 'string', enum: ['16:9', '9:16', '1:1', '4:5'] }, fps: { type: 'integer', minimum: 24, maximum: 60 } }, additionalProperties: false },
     run: (args, env) => {
       if (args.fps !== undefined && !PROJECT_FPS_OPTIONS.includes(args.fps as never)) {
         throw new ToolError(`fps must be one of ${PROJECT_FPS_OPTIONS.join(', ')}.`);

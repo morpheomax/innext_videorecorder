@@ -40,7 +40,7 @@ export const SITE = {
 export const FEATURE_LIST = [
   'Grabación de pantalla, ventana o pestaña con cámara superpuesta',
   'Micrófono y audio del sistema mezclados en vivo',
-  'Formatos 16:9, 9:16 vertical y 1:1',
+  'Formatos 16:9, 9:16 vertical, 1:1 y 4:5',
   'Editor de video multipista con precisión de fotograma',
   'Transiciones superponiendo clips',
   'Keyframes con curvas bezier, presets de animación, máscaras y recorte',
@@ -48,7 +48,9 @@ export const FEATURE_LIST = [
   'Audio: línea de volumen, normalizar a LUFS, ecualizador, compresor y ducking',
   'Textos, títulos y subtítulos SRT/VTT',
   'Subtítulos automáticos desde la voz (Whisper en tu navegador, gratis y privado) y edición por texto',
-  'Motion graphics: títulos animados, tercios inferiores, contadores y texto cinético estilo reels',
+  'Motion graphics: títulos animados, tercios inferiores, contadores, texto cinético y videos 100% animados',
+  'Zoom automático en grabaciones de pantalla y congelar cuadro',
+  'Edición con IA (Claude o ChatGPT): gratis con tu chat o con tu API key, señalando clips, rangos o zonas del cuadro',
   'Exportación MP4 o WebM hasta 4K y 60 fps',
   'Proyectos guardados en el navegador o en archivos .srproj',
 ];

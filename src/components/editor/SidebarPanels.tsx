@@ -90,7 +90,7 @@ export function MotionPanel({ format, onAdd, onReelKit, clips, selectedId, onSel
     () => MOTION_TEMPLATES.map((template) => ({ template, clip: createMotionClip(template.id, {}, format, { id: `preview-${template.id}`, trackId: 'overlay-1', startTime: 0 }) })).filter((entry): entry is { template: (typeof MOTION_TEMPLATES)[number]; clip: EditorClip } => entry.clip !== null),
     [format],
   );
-  const previewWidth = format === '9:16' ? 84 : format === '1:1' ? 112 : 132;
+  const previewWidth = format === '9:16' ? 84 : format === '4:5' ? 100 : format === '1:1' ? 112 : 132;
   return (
     <div className="space-y-4">
       <div className="space-y-2 rounded-lg border border-emerald-400/20 bg-emerald-400/[0.04] p-3">

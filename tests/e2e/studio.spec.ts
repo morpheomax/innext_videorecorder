@@ -772,3 +772,97 @@ test('speech panels: auto captions box and transcript panel without a transcript
   const transcript = await page.evaluate(() => window.studioRecorder!.call('get_transcript', {}));
   expect(transcript.message).toMatch(/transcribe/);
 });
+
+test('freeze frame and 4:5 format: still image, later clips moved, agent tool', async ({ page }) => {
+  await recordClip(page, 3);
+  await openEditor(page);
+  await page.waitForFunction(() => Boolean(window.studioRecorder));
+
+  const timeInput = page.locator('#timeline-time-input');
+  await timeInput.fill('1');
+  await timeInput.press('Enter');
+  const clipsOnTimeline = page.locator('div[aria-roledescription="draggable"]').filter({ has: page.locator('button[aria-label="Recortar inicio"]') });
+  await clipsOnTimeline.first().click();
+  await page.keyboard.press('Shift+F');
+  await expect(page.getByText(/Cuadro congelado 2\.0 s/)).toBeVisible({ timeout: 20_000 });
+
+  const clips = () => page.evaluate(() => window.studioRecorder!.getState()!.clips as { id: string; kind: string; start: number; sourceIn?: number }[]);
+  let current = await clips();
+  expect(current.find((clip) => clip.kind === 'image')?.start).toBeCloseTo(1, 2);
+  const videos = current.filter((clip) => clip.kind === 'video').sort((a, b) => a.start - b.start);
+  expect(videos).toHaveLength(2);
+  expect(videos[1].start).toBeCloseTo(3, 2);
+  expect(videos[1].sourceIn).toBeCloseTo(1, 2);
+
+  // The agent tool does the same; undo removes the whole freeze in one step.
+  const result = await page.evaluate((clipId) => window.studioRecorder!.call('freeze_frame', { clipId, time: 3.5, seconds: 1 }), videos[1].id);
+  expect(result.ok, result.message).toBe(true);
+  current = await clips();
+  expect(current.filter((clip) => clip.kind === 'image')).toHaveLength(2);
+  await page.locator('body').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(async () => (await clips()).filter((clip) => clip.kind === 'image').length).toBe(1);
+
+  // 4:5 project format.
+  const set = await page.evaluate(() => window.studioRecorder!.call('set_project', { format: '4:5' }));
+  expect(set.ok, set.message).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.studioRecorder!.getState()!.format)).toBe('4:5');
+});
+
+test('point and ask: selected clip and a region marked on the preview go into the AI instructions', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await recordClip(page, 2);
+  await openEditor(page);
+  await page.waitForFunction(() => Boolean(window.studioRecorder));
+
+  const clipsOnTimeline = page.locator('div[aria-roledescription="draggable"]').filter({ has: page.locator('button[aria-label="Recortar inicio"]') });
+  await clipsOnTimeline.first().click();
+  await page.getByRole('button', { name: 'IA', exact: true }).click();
+  const pointer = page.getByRole('group', { name: 'Senalar para la IA' });
+  await expect(pointer.getByText(/^Clip: /)).toBeVisible();
+
+  await pointer.getByRole('button', { name: 'Marcar zona en la vista previa' }).click();
+  const picker = page.getByTestId('region-picker');
+  const box = (await picker.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.1, box.y + box.height * 0.2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.6, { steps: 5 });
+  await page.mouse.up();
+  await expect(pointer.getByText('Zona marcada')).toBeVisible();
+  await expect(page.getByText('Zona para la IA')).toBeVisible();
+  if (process.env.E2E_SAVE_DIR) {
+    await page.screenshot({ path: `${process.env.E2E_SAVE_DIR}/point-and-ask.png` });
+  }
+
+  await page.locator('#agent-request').fill('Destaca esta zona');
+  await page.getByRole('button', { name: 'Copiar instrucciones para la IA' }).click();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain('Request: Destaca esta zona');
+  expect(copied).toContain('The user is pointing at');
+  expect(copied).toMatch(/Selected clip\(s\): \S+ \(video/);
+  expect(copied).toMatch(/x 0\.1\d*\.\.0\.5\d*, y 0\.[12]\d*\.\.0\.[56]\d*/);
+
+  await pointer.getByRole('button', { name: 'Quitar la zona marcada' }).click();
+  await expect(page.getByText('Zona para la IA')).toHaveCount(0);
+});
+
+test('auto zoom analyses a real recording and adds editable zoom keyframes', async ({ page }) => {
+  test.setTimeout(150_000);
+  await recordClip(page, 4);
+  await openEditor(page);
+  await page.waitForFunction(() => Boolean(window.studioRecorder));
+  const clipsOnTimeline = page.locator('div[aria-roledescription="draggable"]').filter({ has: page.locator('button[aria-label="Recortar inicio"]') });
+  await clipsOnTimeline.first().click();
+  await page.getByRole('button', { name: 'Zoom automatico', exact: true }).click();
+  // The analysis decodes the video: wait for the zoom keyframes rather than the (short-lived) notice.
+  await expect
+    .poll(() => page.evaluate(() => ((window.studioRecorder!.getState()!.clips as { kind: string; animated?: string[] }[]).find((clip) => clip.kind === 'video')?.animated ?? []).includes('scale')), { timeout: 90_000 })
+    .toBe(true);
+  const result = await page.evaluate(async () => {
+    const api = window.studioRecorder!;
+    const clip = (api.getState()!.clips as { id: string; kind: string }[]).find((entry) => entry.kind === 'video')!;
+    return api.call('auto_zoom', { clipId: clip.id, strength: 2 });
+  });
+  expect(result.ok, result.message).toBe(true);
+  console.log(`auto zoom: ${result.message}`);
+});

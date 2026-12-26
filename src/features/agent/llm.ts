@@ -79,11 +79,53 @@ export function transcriptDigest(state: AgentState, maxWords = 4000) {
   return `${lines.join('\n')}${words.length > maxWords ? `\n(... ${words.length - maxWords} more words: use get_transcript with start/end)` : ''}`;
 }
 
+/** Part of the frame, as fractions (0,0 = top left). */
+export interface FrameRegion {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** What the user points at when asking ("point and ask"): clips, a time range, a frame region. */
+export interface AgentFocus {
+  clipIds?: string[];
+  range?: { start: number; end: number } | null;
+  region?: FrameRegion | null;
+  /** Timeline time the region was marked at. */
+  time?: number;
+}
+
+const fixed = (value: number) => Number(value.toFixed(3));
+
+/** Lines that tell the model what the request refers to; empty when nothing is pointed at. */
+export function focusLines(state: AgentState, focus?: AgentFocus) {
+  if (!focus) {
+    return [];
+  }
+  const lines: string[] = [];
+  const clips = (focus.clipIds ?? []).map((id) => state.clips.find((clip) => clip.id === id)).filter((clip) => clip !== undefined);
+  if (clips.length > 0) {
+    lines.push(`- Selected clip(s): ${clips.map((clip) => `${clip.id} (${clip.kind} "${clip.name}", ${fixed(clip.startTime)}s on ${clip.trackId})`).join('; ')}.`);
+  }
+  if (focus.range && focus.range.end > focus.range.start) {
+    lines.push(`- Time range: ${fixed(focus.range.start)}s to ${fixed(focus.range.end)}s of the timeline.`);
+  }
+  if (focus.region) {
+    const { x0, y0, x1, y1 } = focus.region;
+    lines.push(
+      `- Frame region${focus.time === undefined ? '' : ` marked at ${fixed(focus.time)}s`}: x ${fixed(x0)}..${fixed(x1)}, y ${fixed(y0)}..${fixed(y1)} (fractions of the frame, 0,0 = top left; center ${fixed((x0 + x1) / 2)}, ${fixed((y0 + y1) / 2)}; size ${fixed(x1 - x0)} x ${fixed(y1 - y0)}). Use these coordinates for anything placed, highlighted, zoomed, blurred or masked there.`,
+    );
+  }
+  return lines.length > 0 ? ['', 'The user is pointing at (apply the request to this unless it says otherwise):', ...lines] : [];
+}
+
 /** The request with the current project (and transcript, if any). */
-export function buildTaskMessage(state: AgentState, request: string) {
+export function buildTaskMessage(state: AgentState, request: string, focus?: AgentFocus) {
   const transcript = transcriptDigest(state);
   return [
     `Request: ${request.trim()}`,
+    ...focusLines(state, focus),
     '',
     'Project:',
     JSON.stringify(describeProject(state)),

@@ -88,6 +88,9 @@ export function exportFrameSize(format: StudioFormat, resolution: ExportResoluti
   if (format === '1:1') {
     return { width: resolution, height: resolution };
   }
+  if (format === '4:5') {
+    return { width: resolution, height: even((resolution * 5) / 4) };
+  }
   return { width: even((resolution * 16) / 9), height: resolution };
 }
 

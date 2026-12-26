@@ -3,7 +3,7 @@ import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 
 export default tseslint.config(
-  { ignores: ['dist/**', '.astro/**', 'legacy/**', 'backups/**', 'node_modules/**', '.opencode/**', '.agents/**'] },
+  { ignores: ['dist/**', '.astro/**', 'archive/**', 'hosting/**', 'test-results/**', 'node_modules/**', '.opencode/**', '.agents/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

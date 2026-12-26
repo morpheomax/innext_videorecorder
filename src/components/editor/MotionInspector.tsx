@@ -127,7 +127,7 @@ export function TextAnimationEditor({ animation, onChange, format, sample }: { a
   const text = (sample.split('\n')[0] || 'Texto animado').slice(0, 22);
   const styles = useMemo(() => TEXT_ANIMATION_STYLES.map((style) => ({ style, clip: styleSampleClip(text, style.animation) })), [text]);
   const active = hasTextAnimation(animation) ? animation : null;
-  const previewWidth = format === '9:16' ? 64 : format === '1:1' ? 78 : 96;
+  const previewWidth = format === '9:16' ? 64 : format === '4:5' ? 70 : format === '1:1' ? 78 : 96;
   const set = (patch: Partial<TextAnimation>) => {
     const next = { ...(active ?? { unit: 'word' as const }), ...patch };
     onChange(hasTextAnimation(next) ? next : undefined);

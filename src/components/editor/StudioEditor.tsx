@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { installAgentBridge } from '../../features/agent/bridge';
-import type { AgentEnv } from '../../features/agent/tools';
+import { runTool, type AgentEnv } from '../../features/agent/tools';
+import { analyzeActivity } from '../../core/engine/activity';
 import {
   DndContext,
   DragOverlay,
@@ -18,7 +19,9 @@ import { SidebarSectionIcon, ToolbarIcon, type SidebarSection } from './EditorIc
 import { EditorTopBar } from './EditorTopBar';
 import { ExportDialog, type ExportSettings } from './ExportDialog';
 import { ClipInspector } from './ClipInspector';
-import { AiPanel } from './AiPanel';
+import { AiPanel, type AiPointer } from './AiPanel';
+import { RegionPicker } from './RegionPicker';
+import type { FrameRegion } from '../../features/agent/llm';
 import { AudioOutputSelect } from './AudioOutputSelect';
 import { TimelineTrackRow } from './timeline/TimelineTrackRow';
 import { TIMELINE_LABEL_WIDTH, TIMELINE_TOOLS, type DropIndicator, type TimelineTool } from './timeline/timeline-types';
@@ -41,7 +44,7 @@ import { studioStorage, type PoolAssetRecord, type ProjectRecord } from '../../c
 import { describeStorageError, mediaStore } from '../../core/storage/media-store';
 import { draftIdFor, isDraftProject } from '../../features/editor/project-drafts';
 import { Icon } from '../ui/Icon';
-import { EDITOR_TRACKS, insertTrack } from '../../features/editor/tracks';
+import { EDITOR_TRACKS, insertTrack, overlayTracksOnTop } from '../../features/editor/tracks';
 import type { ClipTransition, EditorAsset, EditorClip, EditorTrackDefinition, EditorTrackId, EffectType, KeyframeProperty, TransitionType } from '../../features/editor/types';
 import { createEffect, effectDefinition, moveEffectKeysAt } from '../../features/editor/model/effects';
 import { useEditorSelection } from '../../features/editor/use-editor-selection';
@@ -76,6 +79,8 @@ import { buildReelKit, createMotionClip } from '../../features/editor/model/moti
 import { formatDimensions, socialSafeZones } from '../../features/editor/model/format';
 import { buildCaptionClips, captionGroupsFor, findFillers, freeCaptionTrack, isAutoCaption, timelineWords, transcriptForClip, wordRanges, type CaptionLook, type TimelineWord } from '../../features/editor/model/transcript';
 import { removeRanges } from '../../features/editor/model/range';
+import { FREEZE_DEFAULT_SECONDS, freezeTarget, insertFreezeFrame } from '../../features/editor/model/freeze';
+import { grabVideoFrame } from '../../core/engine/frame-grab';
 import type { SpeechQuality } from '../../core/speech/models';
 import type { TranscribeProgress } from '../../core/speech/transcriber';
 import { AutoCaptionsBox, TranscriptPanel } from './TranscriptPanel';
@@ -192,6 +197,7 @@ const EDITOR_FORMAT_OPTIONS: Array<{ value: StudioFormat; label: string; hint: s
   { value: '16:9', label: '16:9', hint: 'Horizontal 16:9 (YouTube, presentaciones)' },
   { value: '9:16', label: '9:16', hint: 'Vertical 9:16 (Reels, TikTok, Shorts)' },
   { value: '1:1', label: '1:1', hint: 'Cuadrado 1:1 (publicaciones de feed)' },
+  { value: '4:5', label: '4:5', hint: 'Vertical 4:5 (feed de Instagram y Facebook)' },
 ];
 
 type ExportFormat = 'webm' | 'mp4';
@@ -433,6 +439,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   markersRef.current = markers;
   const [inPoint, setInPoint] = useState<number | null>(null);
   const [outPoint, setOutPoint] = useState<number | null>(null);
+  /** "Point and ask": frame region marked for the AI, and whether it is being drawn. */
+  const [aiRegion, setAiRegion] = useState<{ region: FrameRegion; time: number } | null>(null);
+  const [pickingRegion, setPickingRegion] = useState(false);
   const [exportRangeOnly, setExportRangeOnly] = useState(false);
   const [markerPopover, setMarkerPopover] = useState<{ id: string; left: number; top: number } | null>(null);
   const gestureRef = useRef<PointerGesture | null>(null);
@@ -633,6 +642,14 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
   const previewSize = useMemo(() => getFormatDimensions(projectFormat), [projectFormat]);
   const previewAspectRatio = `${previewSize.width} / ${previewSize.height}`;
+  const pointedIds = selectedClipIds.size > 0 ? [...selectedClipIds] : selectedClipId ? [selectedClipId] : [];
+  const aiPointer: AiPointer = {
+    clips: pointedIds.map((id) => clips.find((clip) => clip.id === id)).filter((clip): clip is EditorClip => clip !== undefined).map((clip) => ({ id: clip.id, name: clip.name })),
+    range: inPoint !== null || outPoint !== null ? resolveRange(inPoint, outPoint, totalDuration, projectFps) : null,
+    region: aiRegion?.region ?? null,
+    regionTime: aiRegion?.time,
+    picking: pickingRegion,
+  };
   const rulerMinorStep = useMemo(() => {
     if (totalDuration >= 3600) return 300;
     if (totalDuration >= 900) return 60;
@@ -953,6 +970,12 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         case 'KeyN':
           event.preventDefault();
           toggleSnap();
+          return;
+        case 'KeyF':
+          if (event.shiftKey && selectedClipId) {
+            event.preventDefault();
+            void freezeFrame(selectedClipId);
+          }
           return;
         case 'KeyS':
           if (selectedClipId) {
@@ -2603,15 +2626,41 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     void importFiles(files);
   }
 
+  /**
+   * Overlay track where a new graphic stays visible over [start, start + length]: a free track
+   * above whatever already shows then, or a new track on top. Returns the next track list too.
+   */
+  function overlayTrackOnTop(start: number, length: number, exclude: string[] = [], current = tracks) {
+    const found = overlayTracksOnTop(current, clipsRef.current, start, start + Math.max(length, 1e-3), [...lockedTrackIds, ...exclude])[0];
+    if (found) {
+      return { trackId: found, tracks: current };
+    }
+    const id = `overlay-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+    const label = `T${current.filter((track) => track.kind === 'overlay').length + 1} Texto`;
+    return { trackId: id, tracks: insertTrack(current, { id, label, kind: 'overlay' }) };
+  }
+
+  /** Adds overlay clips (one undo step), creating the track they need. */
+  function commitOverlayClips(added: EditorClip[], nextTracks: EditorTrackDefinition[]) {
+    endHistoryTransaction();
+    pushHistorySnapshot(clips);
+    if (nextTracks !== tracks) {
+      setTracks(nextTracks);
+    }
+    setClips((current) => [...current, ...added].sort(sortClips));
+    setSelectedClipId(added[0].id);
+  }
+
   function addTextClip(templatePatch?: Partial<EditorClip>, sample?: string) {
-    const trackId = getDefaultTrackId('text');
     const cleanText = sample ?? (sanitizeText(textDraft) || 'Nuevo texto');
+    const startTime = playhead.get();
+    const length = templatePatch?.duration ?? 4;
+    const placement = overlayTrackOnTop(startTime, length);
     const clip: EditorClip = {
       id: createClipId(),
       name: cleanText.split('\n')[0].slice(0, 24) || 'Texto',
       kind: 'text',
-      trackId,
-      startTime: playhead.get(),
+      startTime,
       trimStart: 0,
       trimEnd: 4,
       duration: 4,
@@ -2627,16 +2676,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       opacity: 1,
       rotation: 0,
       ...templatePatch,
+      trackId: placement.trackId,
     };
-
-    if (isTrackLocked(trackId)) {
-      ensureToast('La pista de texto esta bloqueada.');
-      return;
-    }
-    endHistoryTransaction();
-    pushHistorySnapshot(clips);
-    setClips((current) => insertClipsWithoutOverlap(current, [clip]));
-    setSelectedClipId(clip.id);
+    commitOverlayClips([clip], placement.tracks);
     ensureToast('Texto agregado en el playhead.');
   }
 
@@ -2676,17 +2718,14 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
   /** Adjustment layer: applies its effects to everything below it while it lasts. */
   function addAdjustmentLayer() {
-    const trackId = getDefaultTrackId('adjustment');
-    if (isTrackLocked(trackId)) {
-      ensureToast('La pista de superposicion esta bloqueada.');
-      return;
-    }
+    const startTime = playhead.get();
+    const placement = overlayTrackOnTop(startTime, 5);
     const clip: EditorClip = {
       id: createClipId(),
       name: 'Capa de ajuste',
       kind: 'adjustment',
-      trackId,
-      startTime: playhead.get(),
+      trackId: placement.trackId,
+      startTime,
       trimStart: 0,
       trimEnd: 5,
       duration: 5,
@@ -2694,28 +2733,20 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       muted: false,
       opacity: 1,
     };
-    endHistoryTransaction();
-    pushHistorySnapshot(clips);
-    setClips((current) => insertClipsWithoutOverlap(current, [clip]));
-    setSelectedClipId(clip.id);
+    commitOverlayClips([clip], placement.tracks);
     ensureToast('Capa de ajuste agregada en el playhead. Agrega efectos desde el inspector.');
   }
 
   /** Motion graphics template at the playhead, on the top free overlay track. */
   function addMotionClip(templateId: string) {
-    const trackId = getDefaultTrackId('motion');
-    if (isTrackLocked(trackId)) {
-      ensureToast('La pista de superposicion esta bloqueada.');
+    const startTime = playhead.get();
+    const draft = createMotionClip(templateId, {}, projectFormat, { id: createClipId(), trackId: '', startTime });
+    if (!draft) {
       return;
     }
-    const clip = createMotionClip(templateId, {}, projectFormat, { id: createClipId(), trackId, startTime: playhead.get() });
-    if (!clip) {
-      return;
-    }
-    endHistoryTransaction();
-    pushHistorySnapshot(clips);
-    setClips((current) => insertClipsWithoutOverlap(current, [clip]));
-    setSelectedClipId(clip.id);
+    const placement = overlayTrackOnTop(startTime, clipDuration(draft));
+    const clip = { ...draft, trackId: placement.trackId };
+    commitOverlayClips([clip], placement.tracks);
     ensureToast(`${clip.name} agregado en el playhead. Edita textos y colores en el inspector.`);
   }
 
@@ -2727,28 +2758,14 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       return;
     }
     const kit = buildReelKit(projectFormat, length, {}, createClipId);
-    let nextTracks = tracks;
-    const isFree = (trackId: string, ranges: EditorClip[]) =>
-      !isTrackLocked(trackId) && !clips.some((clip) => clip.trackId === trackId && ranges.some((range) => clip.startTime < clipEnd(range) - 1e-6 && clipEnd(clip) > range.startTime + 1e-6));
-    const pickTrack = (ranges: EditorClip[], exclude: string[]) => {
-      const free = nextTracks.find((track) => track.kind === 'overlay' && !exclude.includes(track.id) && isFree(track.id, ranges));
-      if (free) {
-        return free.id;
-      }
-      const id = `overlay-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
-      nextTracks = insertTrack(nextTracks, { id, label: `T${nextTracks.filter((track) => track.kind === 'overlay').length + 1} Texto`, kind: 'overlay' });
-      return id;
+    const span = (ranges: EditorClip[]) => {
+      const start = Math.min(...ranges.map((clip) => clip.startTime));
+      return [start, Math.max(...ranges.map(clipEnd)) - start] as const;
     };
-    const titlesTrack = pickTrack(kit.titles, []);
-    const progressTrack = pickTrack([kit.progress], [titlesTrack]);
-    const added = [...kit.titles.map((clip) => ({ ...clip, trackId: titlesTrack })), { ...kit.progress, trackId: progressTrack }];
-    endHistoryTransaction();
-    pushHistorySnapshot(clips);
-    if (nextTracks !== tracks) {
-      setTracks(nextTracks);
-    }
-    setClips((current) => [...current, ...added].sort(sortClips));
-    setSelectedClipId(added[0].id);
+    const titles = overlayTrackOnTop(...span(kit.titles));
+    const progress = overlayTrackOnTop(...span([kit.progress]), [titles.trackId], titles.tracks);
+    const added = [...kit.titles.map((clip) => ({ ...clip, trackId: titles.trackId })), { ...kit.progress, trackId: progress.trackId }];
+    commitOverlayClips(added, progress.tracks);
     ensureToast(`Estructura de reel agregada: gancho${kit.titles.length > 1 ? ', llamada a la accion' : ''} y barra de progreso. Cambia los textos en el inspector.`);
   }
 
@@ -3234,6 +3251,68 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     });
     setSelectedClipId(pieces[1].id);
     ensureToast('Clip dividido en el cabezal actual.');
+  }
+
+  /**
+   * Freeze frame: holds the video frame under the playhead (or `time`) for `length` seconds
+   * and pushes what follows, so captions and music cues stay in sync. One undo step.
+   */
+  async function freezeFrame(clipId: string, length = FREEZE_DEFAULT_SECONDS, time = playhead.get()) {
+    const fail = (message: string) => {
+      ensureToast(message);
+      return { ok: false as const, message };
+    };
+    const at = snapToFrame(time, projectFps);
+    const source = freezeTarget(clipsRef.current, clipId, at);
+    if (!source?.blob) {
+      return fail('Selecciona un clip de video y pon el cabezal dentro de el (fuera de una transicion) para congelar el cuadro.');
+    }
+    if (isTrackLocked(source.trackId)) {
+      return fail('La pista esta bloqueada. Desbloqueala para congelar el cuadro.');
+    }
+    let still: { blob: Blob; url: string; assetId?: string };
+    try {
+      const png = await grabVideoFrame(source.blob, mediaTimeAt(source, at - source.startTime));
+      still = { blob: png, url: URL.createObjectURL(png), assetId: await registerAsset(png, `congelado-${Math.round(at * 1000)}.png`) };
+    } catch {
+      return fail('No fue posible leer ese cuadro del video.');
+    }
+    const current = clipsRef.current;
+    const result = insertFreezeFrame(current, clipId, at, length, still, createClipId, projectFps, lockedTrackIds);
+    if (!result) {
+      return fail('No se pudo congelar aqui: una pista bloqueada o una transicion choca con el tiempo agregado.');
+    }
+    endHistoryTransaction();
+    pushHistorySnapshot(current);
+    flushSync(() => {
+      setClips(result.clips);
+      setSelectedClipId(result.frameId);
+    });
+    const message = `Cuadro congelado ${result.length.toFixed(1)} s. Lo que sigue se movio para mantener la sincronia.`;
+    ensureToast(message);
+    return { ok: true as const, message, frameId: result.frameId, length: result.length };
+  }
+
+  /** Auto zoom on a screen recording (or removes it), through the same tool the AI uses. */
+  async function autoZoom(clipId: string, strength: number | null) {
+    const env = agentEnvRef.current;
+    if (!env) {
+      return;
+    }
+    if (strength !== null) {
+      ensureToast('Buscando donde cambia la pantalla...');
+    }
+    const result = await runTool('auto_zoom', strength === null ? { clipId, remove: true } : { clipId, strength }, env);
+    const zooms = (result.data as { zooms?: unknown[] | number } | undefined)?.zooms;
+    ensureToast(
+      !result.ok
+        ? 'No fue posible analizar este video.'
+        : strength === null
+          ? 'Zoom automatico quitado.'
+          : Array.isArray(zooms)
+            ? `${zooms.length} zoom${zooms.length === 1 ? '' : 's'} agregado${zooms.length === 1 ? '' : 's'}. Ajustalos con los keyframes de escala y posicion.`
+            : 'No hubo zonas de actividad para hacer zoom (la pantalla casi no cambia o solo hay desplazamiento).',
+    );
   }
 
   /** Moves the selected clips (or `clipId`) by a number of frames. */
@@ -4105,6 +4184,18 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       });
       return id;
     },
+    analyzeActivity: async (clipId) => {
+      const clip = clipsRef.current.find((entry) => entry.id === clipId);
+      return clip?.blob ? analyzeActivity(clip.blob, clip.trimStart, clip.trimEnd) : null;
+    },
+    grabFrame: async (clipId, mediaTime) => {
+      const clip = clipsRef.current.find((entry) => entry.id === clipId);
+      if (!clip?.blob) {
+        throw new Error('That clip has no media.');
+      }
+      const png = await grabVideoFrame(clip.blob, mediaTime);
+      return { blob: png, url: URL.createObjectURL(png), assetId: await registerAsset(png, `congelado-${Math.round(mediaTime * 1000)}.png`) };
+    },
     transcribe: async ({ clipId, language, quality }) => {
       const target = clipId ? clipsRef.current.find((clip) => clip.id === clipId) ?? null : null;
       const result = await transcribeSpeech(target, { ...speechOptions, language: language ?? speechOptions.language, quality: quality ?? speechOptions.quality });
@@ -4461,7 +4552,15 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                 />
               ) : null}
 
-              {activeSidebarSection === 'ai' ? <AiPanel getState={() => agentEnvRef.current?.getState() ?? null} notify={ensureToast} /> : null}
+              {activeSidebarSection === 'ai' ? (
+                <AiPanel
+                  getState={() => agentEnvRef.current?.getState() ?? null}
+                  notify={ensureToast}
+                  pointer={aiPointer}
+                  onPickRegion={() => setPickingRegion(true)}
+                  onClearRegion={() => setAiRegion(null)}
+                />
+              ) : null}
 
               {activeSidebarSection === 'transcript' ? (
                 <TranscriptPanel
@@ -4530,6 +4629,17 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                   <div
                     className="relative flex h-full w-full items-center justify-center overflow-hidden"
                   >
+              <RegionPicker
+                canvasRef={canvasRef}
+                region={activeSidebarSection === 'ai' || pickingRegion ? aiRegion?.region ?? null : null}
+                picking={pickingRegion}
+                onPick={(region) => {
+                  setAiRegion({ region, time: playhead.get() });
+                  setPickingRegion(false);
+                  ensureToast('Zona marcada. Escribe tu pedido en el panel de IA.');
+                }}
+                onCancel={() => setPickingRegion(false)}
+              />
               <canvas
                 ref={canvasRef}
                 aria-label="Previsualizacion del proyecto de video"
@@ -4628,6 +4738,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                           onEndEdit={endHistoryTransaction}
                           onSeek={seekTo}
                           onSplit={() => splitClip(selectedClip.id)}
+                          onFreeze={(seconds) => void freezeFrame(selectedClip.id, seconds)}
+                          onAutoZoom={(strength) => void autoZoom(selectedClip.id, strength)}
                           onCopy={() => copyClip(selectedClip.id)}
                           onDuplicate={duplicateSelectedClips}
                           onDelete={() => deleteClip(selectedClip.id)}
@@ -4720,6 +4832,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
               <button type="button" title="Copiar (Ctrl/Cmd + C)" aria-label="Copiar" className="ui-btn ui-btn-ghost ui-btn-sm ui-icon-btn" onClick={() => selectedClip && copyClip(selectedClip.id)} disabled={!selectedClip}><ToolbarIcon name="copy" /></button>
               <button type="button" title="Pegar (Ctrl/Cmd + V)" aria-label="Pegar" className="ui-btn ui-btn-ghost ui-btn-sm ui-icon-btn" onClick={pasteClip}><ToolbarIcon name="paste" /></button>
               <button type="button" title="Duplicar seleccion" aria-label="Duplicar" className="ui-btn ui-btn-ghost ui-btn-sm ui-icon-btn" onClick={duplicateSelectedClips} disabled={!selectedClip}><ToolbarIcon name="duplicate" /></button>
+              <button type="button" title="Congelar el cuadro del playhead 2 s (Shift + F)" aria-label="Congelar cuadro" className="ui-btn ui-btn-ghost ui-btn-sm px-2 text-[11px]" onClick={() => selectedClip && void freezeFrame(selectedClip.id)} disabled={!selectedClip || selectedClip.kind !== 'video'}>FRZ</button>
               <button type="button" title="Reversa del clip" aria-label="Reversa" aria-pressed={Boolean(selectedClip?.reversed)} className="ui-btn ui-btn-ghost ui-btn-sm px-2 text-[11px]" data-active={Boolean(selectedClip?.reversed)} onClick={() => selectedClip && toggleClipReverse(selectedClip)} disabled={!selectedClip || !isMediaClip(selectedClip)}>REV</button>
               <button type="button" title="Mover a pista superior" aria-label="Mover a pista superior" className="ui-btn ui-btn-ghost ui-btn-sm ui-icon-btn" onClick={() => selectedClip && moveClipToAdjacentTrack(selectedClip.id, -1)} disabled={!selectedClip}><ToolbarIcon name="up" /></button>
               <button type="button" title="Mover a pista inferior" aria-label="Mover a pista inferior" className="ui-btn ui-btn-ghost ui-btn-sm ui-icon-btn" onClick={() => selectedClip && moveClipToAdjacentTrack(selectedClip.id, 1)} disabled={!selectedClip}><ToolbarIcon name="down" /></button>

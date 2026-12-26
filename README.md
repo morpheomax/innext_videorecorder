@@ -31,7 +31,7 @@ Studio Recorder aims to be a lightweight open source alternative for:
 
 - Screen, camera and microphone capture, with system or tab audio where the browser supports it
 - Real-time canvas composition: camera picture-in-picture (shapes, sizes, positions, smooth transitions)
-- 16:9, 9:16 and 1:1 formats
+- 16:9, 9:16, 1:1 and 4:5 formats
 - Recording keeps running in background tabs (worker-driven frame clock)
 - Chunks stream to the origin private file system (OPFS) while recording: bounded memory, and interrupted recordings are recovered on the next visit
 - Seekable WebM output (duration patched), storage quota meter and clear errors when the disk is full
@@ -47,9 +47,12 @@ Studio Recorder aims to be a lightweight open source alternative for:
 - Effects (same pipeline in preview and export, WebGL2 with a CPU fallback): chroma key with spill removal, `.cube` LUTs stored in the project, RGB curves, lift/gamma/gain wheels, sharpen, film grain, glitch/RGB split, pixelate, drop shadow, glow and stroke, with keyframeable parameters; blend modes and adjustment layers
 - Color: brightness, contrast, saturation, temperature, hue, blur, vignette, presets and one-click looks
 - Audio: rubber-band volume line with keyframes, normalize to peak or loudness (BS.1770, -14/-16/-23 LUFS), fade curves, 3-band EQ, compressor, high-pass noise filter and automatic ducking per clip or per track, identical in preview and export
-- Speed from 0.25x to 4x and reverse playback
+- Speed from 0.25x to 4x, reverse playback and freeze frame (holds a frame and pushes what follows on every track)
+- Auto zoom for screen recordings: zooms where the screen changes (clicks, typing) and back out, as editable scale/position keyframes
 - Rich text: fonts, weight, alignment, stroke, shadow, wrapping, typewriter reveal, plus title templates
 - Subtitles: type them, or import/export SRT and VTT
+- Automatic captions from the voice with Whisper running in the browser (Transformers.js, WebGPU or WASM; free and private, only the model is downloaded once), three caption looks (plain, karaoke, word pop), and edit by text: click a word to seek, select words to cut them, remove filler words
+- Motion graphics: animated templates (title, lower third, reel hook, counter, call to action, steps, callout, progress bar), custom scenes of shapes/text/counters, kinetic text per letter/word/line, reel structure and social safe zones; whole videos can be made of motion graphics only
 - Projects saved in the browser with autosave drafts, and portable `.srproj` files (project + media) for backup or moving to another computer
 - Every control explains itself in a tooltip; `?` opens the keyboard shortcuts in the studio and the editor
 
@@ -70,9 +73,15 @@ Studio Recorder is designed around local-first processing.
 - You can delete all local data from the app
 - Visitor analytics (Google Tag Manager `GTM-PDV9CBT7` + GA4 `G-LGBM8WMVJ6`, configured in `src/site.ts`) load only after the visitor accepts the consent notice (Consent Mode v2, ad storage always denied), and only on the production host. Force it elsewhere with `localStorage.setItem('sr-analytics-force', '1')`.
 
-## Editing with AI agents
+## Editing with AI (Claude or ChatGPT)
 
-While the editor is open, the page exposes `window.studioRecorder` (code in `src/features/agent/`):
+The **IA** panel in the editor offers two ways, both optional:
+
+- **Your chat (free):** copies instructions plus the project summary (and transcript), opens claude.ai or chatgpt.com, and runs the JSON steps the assistant answers with after you review them.
+- **Your API key:** the browser talks straight to Anthropic or OpenAI (no backend) and the model edits with the tools itself; the key stays on the device. Usage is billed to the user's provider account.
+- **Point and ask:** the selected clip, the in/out range and a region drawn on the preview are sent with the request.
+
+While the editor is open, the page also exposes `window.studioRecorder` (code in `src/features/agent/`):
 
 ```js
 studioRecorder.tools;                         // name, description and JSON Schema of each tool
@@ -82,10 +91,9 @@ await studioRecorder.call('get_frame', { time: 2 }); // { image: 'data:image/jpe
 await studioRecorder.run([{ tool: 'remove_range', args: { start: 12, end: 15 } }]);
 ```
 
-- Each edit is one undo step and uses the same model operations as the UI (locked tracks, source limits and overlap rules apply).
-- Tools: read (`get_project`, `list_capabilities`, `get_frame`, `find_silences`), edit (`add_media`, `add_text`, `add_captions`, `split_clip`, `trim_clip`, `move_clip`, `delete_clips`, `remove_range`, `update_clip`, `set_keyframe`, `apply_animation`, `add_effect`, `remove_effect`, `set_transition`, `add_marker`, `add_track`, `normalize_audio`, `set_project`), transport (`seek`, `playback`, `undo`, `redo`) and output (`save_project`, `export_video`).
+- Each edit is one undo step and uses the same model operations as the UI (locked tracks, source limits and overlap rules apply). `list_capabilities` describes templates, effects, transitions and formats.
+- About 45 tools: reading (`get_project`, `get_frame`, `find_silences`, `get_transcript`), speech (`transcribe`, `auto_captions`, `remove_words`, `remove_ranges`), motion graphics (`add_motion`, `add_motion_element`, `update_motion_element`, `set_text_animation`, `add_reel_kit`), editing (`split_clip`, `freeze_frame`, `auto_zoom`, `trim_clip`, `move_clip`, `set_keyframe`, `add_effect`, `set_transition`...), transport and output (`export_video`, `save_project`).
 - With WebMCP (`navigator.modelContext`, experimental) the same tools are registered as `studio_*`.
-- Chat assistants: *Proyectos › Editar con IA* copies instructions plus the project summary and runs the JSON script the assistant answers with.
 
 See `docs/SECURITY.md` for the current privacy and security notes.
 
@@ -145,6 +153,8 @@ npm run check       # astro check (types)
 npm test            # unit tests (Vitest)
 npm run test:e2e    # end-to-end tests (Playwright, fake camera/mic/screen)
 npm run build       # production build in dist/
+npm run test:speech # real local transcription (macOS `say` voice, downloads the Whisper model)
+npm run demos       # rebuilds the demo videos in public/demos (see docs/DEMOS.md)
 ```
 
 The first time, install the e2e browser with `npx playwright install chromium`.
@@ -186,7 +196,9 @@ src/
     audio/         mixer, waveform peaks (worker) and the per-clip audio chain (EQ, compressor, high-pass)
     capture/       screen, camera and microphone
     compositor/    live studio canvas
-    engine/        composition and WebGL effects (shared by preview and export), WebCodecs exporter
+    engine/        composition, motion graphics and WebGL effects (shared by preview and export),
+                   WebCodecs exporter, frame grab (freeze frame), screen activity (auto zoom)
+    speech/        local Whisper worker (Transformers.js) and audio decoding for captions
     export/        ffmpeg.wasm fallback (lazy loaded)
     platform/      capability detection
     recorder/      MediaRecorder pipeline, WebM duration fix
@@ -195,14 +207,18 @@ src/
   features/
     editor/        history, playback (playhead store, shuttle), project hooks
       model/       time/timecode, edit ops, snapping, ranges, markers, keyframes, animation presets,
-                   effects (LUT/curves/wheels), audio (normalize, ducking), subtitles, presets
+                   effects (LUT/curves/wheels), audio (normalize, ducking), subtitles, presets,
+                   motion graphics and templates, transcript/captions, freeze frame, auto zoom
+    agent/         AI tools (JSON Schema), window.studioRecorder bridge, prompts, Claude/OpenAI loops
     shortcuts.ts   keyboard shortcuts (help page, in-app dialog and llms.txt)
   layouts/         SiteLayout: meta tags, Open Graph and JSON-LD
   pages/           home, help guide, privacy, studio, 404, robots.txt and llms.txt endpoints
   site.ts          site metadata, feature list and FAQ (pages + structured data)
-public/            static files (icons, og-image, webmanifest), .htaccess
+public/            static files (icons, og-image, webmanifest), .htaccess, demos/ (videos on the home page)
 scripts/           build-hosting
-tests/e2e/         Playwright specs
+tests/e2e/         Playwright specs (studio, opt-in speech and demos)
+docs/              current docs (index in docs/README.md)
+archive/           history: first static prototype, old docs and a state backup (not built or linted)
 ```
 
 ## Architecture Notes
@@ -217,7 +233,7 @@ tests/e2e/         Playwright specs
 - Clip audio goes through the same node chain (`core/audio/clip-audio-chain.ts`) on the preview `AudioContext` and the export `OfflineAudioContext`; gain envelopes (volume keyframes, fades, crossfades, ducking) come from `clipAudioGain`.
 - The playhead lives in an external store (`useSyncExternalStore`), so playback does not re-render the whole editor.
 
-See `docs/ARCH.md` for the architecture overview.
+See `docs/README.md` for the documentation index.
 
 ## Project Memory
 
@@ -231,16 +247,9 @@ implementation phase:
 
 ## Roadmap
 
-Done: robust recording, local media store, editor fixes, WebCodecs export, keyframes, transitions, color, speed, subtitles, media pool, `.srproj` projects, Apache deployment.
+Done: robust recording, local media store, frame-exact editor, WebCodecs export, keyframes, transitions, effects, audio tools, motion graphics, local auto captions and edit by text, AI panel (free chat or own API key, point and ask), freeze frame, auto zoom, 4:5, demo videos.
 
-Next:
-
-- Move the timeline state to a single store with undo/redo for tracks and settings (today undo covers clips)
-- Keep the playhead outside React state to avoid re-rendering the editor on every frame
-- Split the remaining timeline code out of `StudioEditor.tsx`
-- Chroma key, masks and LUT import (WebGL compositor)
-- Graph editor for keyframe curves
-- Scenes/layouts in the studio
+Next (see `docs/ROADMAP.md`): proxies for 4K, voice denoise (RNNoise), Lottie stickers, FCPXML/EDL export, color scopes, multiple sequences, English UI, text-to-speech, and splitting `StudioEditor.tsx`.
 
 ## Contributing
 
@@ -290,13 +299,9 @@ If a future feature needs network access, it should be:
 - documented
 - disabled by default
 
-## Legacy Prototype
+## Archive
 
-The original static prototype is preserved at:
-
-```text
-legacy/static-prototype-20260517/
-```
+The original static prototype, old planning docs and a state backup are kept in `archive/` for reference. Nothing there is built, linted or deployed.
 
 ## License
 

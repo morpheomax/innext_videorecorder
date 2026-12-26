@@ -1,58 +1,29 @@
-# Roadmap de Implementacion
+# Roadmap
 
-## Stack decidido
-- Astro
-- React
-- TypeScript
-- Tailwind CSS
+Criterio que se mantiene: **gratis para quien usa la herramienta**. Todo corre en el navegador, sin backend; lo que tenga costo (API de Claude u OpenAI) es opcional y lo paga el usuario con su propia key.
 
-## Objetivo del producto
-Construir un estudio web de grabacion y edicion tipo streaming, sin registro y 100% local, para grabar pantalla + camara + audio y luego editar el resultado en un entorno multipista.
+## Hecho (2026-12)
 
-## Sprint 1
-- Base del sitio en Astro
-- Paginas publicas SEO
-- Ruta `/studio`
-- Captura de pantalla
-- Captura de camara
-- Captura de microfono
-- Audio de sistema cuando exista
-- Compositor canvas con preview real
-- Formatos 16:9, 9:16 y 1:1
-- Camara circular, cuadrada o vertical
-- Borde personalizable
-- Posiciones rapidas de camara por botones y hotkeys
-- Grabacion local WebM
+- Motor de motion graphics propio (canvas): plantillas, escenas con formas, texto y contadores, texto cinético por letra, palabra o línea.
+- Estructura de reel y zonas seguras de Reels/TikTok; formato 4:5.
+- Subtítulos automáticos con Whisper local (Transformers.js) y edición por texto (cortar palabras, quitar muletillas).
+- Panel de IA: chat gratis (copiar y pegar con revisión de pasos) o API key propia (Claude u OpenAI); "señalar y pedir" (clip, rango o zona del cuadro).
+- Congelar cuadro y zoom automático en grabaciones de pantalla (por actividad de la imagen).
+- Videos de ejemplo por formato y uno 100% animado, con voz neuronal (Piper).
 
-## Sprint 2
-- Entrada directa al editor al terminar de grabar
-- Timeline multipista
-- Pistas de video, audio, imagen y texto
-- Trim y reordenamiento de clips
-- Volumen, mute y duplicado
-- Importacion de medios externos
-- Export WebM desde editor
+## Siguiente
 
-Estado:
-- implementado en base funcional
-- pendiente pulido fino del timeline y guardado local de proyectos
+1. Proxies para que 4K y 1080p60 se muevan fluidos en la vista previa.
+2. Reducción de ruido de voz (RNNoise en wasm).
+3. Stickers e íconos animados con Lottie (`dotlottie-web`, MIT).
+4. Exportar FCPXML/EDL para DaVinci o Premiere.
+5. Scopes de color (forma de onda, vectorscopio, histograma).
+6. Varias secuencias en un proyecto.
+7. Interfaz en inglés.
+8. Voz en off desde texto en el editor (Piper en el navegador o voces del sistema; las de pago solo opcionales).
+9. Dividir `src/components/editor/StudioEditor.tsx` (más de 5.000 líneas) en hooks y paneles.
 
-## Sprint 3
-- Biblioteca local con IndexedDB
-- Guardado de proyectos
-- Borrado local total
-- Pulido UX y performance
-- Hardening para sesiones reales de tutoriales
+## Descartado
 
-Estado:
-- biblioteca local implementada
-- guardado y carga de proyectos implementados
-- borrado local total implementado
-- pendientes mejoras de performance y refinamiento de UX
-
-## Restricciones permanentes
-- Sin backend
-- Sin cuentas
-- Sin subir archivos a terceros
-- Privacidad total del usuario
-- Deploy estatico compatible con cPanel
+- Remotion (licencia de pago para empresas de más de 3 personas) y GSAP (su licencia restringe constructores visuales que compiten).
+- Backend propio que haga de proxy a la IA (costo por uso para nosotros).
