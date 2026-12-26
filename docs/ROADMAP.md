@@ -13,18 +13,19 @@ Criterio que se mantiene: **gratis para quien usa la herramienta**. Todo corre e
 - Short de historia guiado (`get_story_guide`) y estilos de escena (caricatura, 8-bit, noir).
 - Voz desde texto en el navegador (Piper + fonemas en español propios, sin GPL), herramienta `add_voiceover`.
 - Prototipo de escenas 3D animadas (three.js, carga bajo demanda): mundo estilo caricatura, personajes 2D con expresiones, cámara con tomas, cortes y destellos; herramientas `add_story_scene` y `update_story_scene`.
+- Reducción de ruido de voz en el navegador (RNNoise wasm, `@shiguredo/rnnoise-wasm`, Apache-2.0), herramienta `denoise_voice`.
+- Reel desde texto: la IA del usuario escribe el guion y por cada parte el editor genera voz, busca video de archivo (Wikimedia Commons sin cuenta, Pexels con la key gratuita del usuario), lo recorta y agrega el titular; créditos automáticos. Herramientas `search_stock_video`, `add_stock_video`, `add_reel_beat`, `get_credits`.
 
 ## Siguiente
 
 1. Proxies para que 4K y 1080p60 se muevan fluidos en la vista previa.
-2. Reducción de ruido de voz (RNNoise en wasm).
-3. Stickers e íconos animados con Lottie (`dotlottie-web`, MIT).
-4. Exportar FCPXML/EDL para DaVinci o Premiere.
-5. Scopes de color (forma de onda, vectorscopio, histograma).
-6. Varias secuencias en un proyecto.
-7. Interfaz en inglés.
-8. Más voces para la voz desde texto (mujer, España, Argentina), revisando la licencia de cada una.
-9. Dividir `src/components/editor/StudioEditor.tsx` (más de 5.000 líneas) en hooks y paneles.
+2. Stickers e íconos animados con Lottie (`dotlottie-web`, MIT).
+3. Exportar FCPXML/EDL para DaVinci o Premiere.
+4. Scopes de color (forma de onda, vectorscopio, histograma).
+5. Varias secuencias en un proyecto.
+6. Interfaz en inglés.
+7. Más voces para la voz desde texto (mujer, España, Argentina), revisando la licencia de cada una.
+8. Dividir `src/components/editor/StudioEditor.tsx` (más de 5.000 líneas) en hooks y paneles.
 
 ## Descartado
 

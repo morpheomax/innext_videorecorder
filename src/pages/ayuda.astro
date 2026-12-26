@@ -231,6 +231,7 @@ const allShortcutGroups = [...STUDIO_SHORTCUTS.map((group) => ({ ...group, title
             <li><strong>Ecualizador y dinámica:</strong> graves, medios y agudos, filtro de ruido (pasa altos) y compresor.</li>
             <li><strong>Ducking:</strong> baja la música automáticamente mientras hay voz. Actívalo en un clip desde el inspector o en una pista entera desde su control de volumen.</li>
             <li><strong>Pistas:</strong> cada pista tiene volumen, paneo, silencio y solo.</li>
+            <li><strong>Reducir ruido de la voz:</strong> en el inspector de un clip de video o audio, bajo Normalizar. Quita zumbidos, ventiladores y ruido de fondo con RNNoise, dentro de tu navegador, y deja una copia limpia en una pista de voz (el original queda silenciado, no se borra). La IA lo hace con <code>denoise_voice</code>.</li>
             <li><strong>Salida de audio:</strong> en Chrome y Edge, el selector 🔈 bajo la timeline elige los parlantes o audífonos por los que suena la vista previa. Si los desconectas, vuelve a la salida del sistema. No cambia el video exportado.</li>
           </ul>
           <h3 id="voz-desde-texto">Voz desde texto</h3>
@@ -293,6 +294,9 @@ const allShortcutGroups = [...STUDIO_SHORTCUTS.map((group) => ({ ...group, title
           <p>Claude, ChatGPT u otro asistente pueden editar tu proyecto con las mismas herramientas que usas tú: transcribir y subtitular, cortar palabras o pausas, agregar títulos y motion graphics, aplicar efectos, transiciones y animaciones, normalizar el audio y exportar. Cada cambio que hace la IA se deshace con <kbd>Ctrl/Cmd</kbd> + <kbd>Z</kbd>, igual que uno tuyo. Abre el panel <strong>IA</strong> en la barra lateral, escribe lo que quieres o elige una sugerencia («Subtítulos de reel», «Limpiar la voz», «Estructura de reel»...).</p>
           <h3>Señalar y pedir</h3>
           <p>Para pedir algo sobre una parte concreta, señálala antes de escribir: selecciona un clip, marca entrada y salida (<kbd>I</kbd> / <kbd>O</kbd>) o pulsa <strong>Marcar zona en la vista previa</strong> y arrastra un rectángulo sobre el video. El panel muestra lo señalado y lo envía junto con tu pedido, así basta con escribir «destaca esto», «pon el título aquí» o «quita este tramo».</p>
+          <h3 id="reel-desde-texto">Reel desde texto (sin material propio)</h3>
+          <p>Si tienes la idea pero no los videos, abre <strong>Reel desde texto</strong> en el panel IA, escribe el tema y la duración y pulsa <strong>Preparar pedido</strong>. Tu IA escribe el guion por partes y, por cada una, el editor genera la voz, busca un video de archivo que calce, lo recorta al largo de la frase y agrega el titular del gancho. Al final pone subtítulos palabra por palabra y normaliza el audio.</p>
+          <p>Los videos salen de <strong>Wikimedia Commons</strong> (sin cuenta) y, si pegas tu clave gratuita de <strong>Pexels</strong> en <strong>Medios → Videos de archivo</strong>, también de Pexels. Muchos videos de Commons piden dar crédito: la lista de créditos queda en el mismo panel, con <strong>Copiar créditos</strong> para pegarla en la descripción de tu publicación.</p>
           <h3>Con tu chat (gratis)</h3>
           <ol>
             <li>Pulsa <strong>Copiar y abrir Claude</strong> o <strong>Copiar y abrir ChatGPT</strong> (o <strong>Copiar instrucciones</strong> para otro asistente) y pega el texto en el chat. Funciona con las cuentas gratuitas.</li>

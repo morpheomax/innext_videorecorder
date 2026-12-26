@@ -20,7 +20,9 @@ import { addMarker, MARKER_COLORS, type TimelineMarker } from '../editor/model/m
 import { CAPTION_STYLE, TEXT_TEMPLATES } from '../editor/model/presets';
 import { ELEMENT_ANIMATIONS, ELEMENT_LOOPS, hasTextAnimation, TEXT_ANIMATION_PRESETS, TEXT_ANIMATION_STYLES, TEXT_HIGHLIGHT_MODES, TEXT_LOOP_PRESETS } from '../editor/model/motion';
 import { normalizeScene3D, SCENE3D_FACES, SCENE3D_HATS, SCENE3D_LIGHTS, SCENE3D_PROPS, SCENE3D_STYLES, SCENE3D_WORLDS } from '../editor/model/scene3d';
-import { STORY_GUIDE } from './story-guide';
+import { estimateWordTimings } from '../../core/speech/spanish-phonemes';
+import { REEL_GUIDE, STORY_GUIDE } from './story-guide';
+import type { StockOrientation, StockSearch, StockVideo } from '../../core/stock/stock';
 import { buildReelKit, createMotionClip, createScene3DClip, MOTION_TEMPLATES, type MotionTemplateParams } from '../editor/model/motion-templates';
 import { socialSafeZones } from '../editor/model/format';
 import { extractRange, liftRange, removeRanges } from '../editor/model/range';
@@ -113,6 +115,12 @@ export interface AgentEnv {
   analyzeActivity(clipId: string): Promise<{ samples: ActivitySample[]; aspect: number } | null>;
   /** Spanish text spoken by a local neural voice (Piper): a new audio clip, not placed yet. */
   speak(text: string, options: { speed?: number }): Promise<EditorClip>;
+  /** The audio a clip uses (its trimmed range) without background noise: a new audio clip, not placed. */
+  denoise(clipId: string, strength: number): Promise<EditorClip>;
+  /** Free stock video search (Pexels with the user's own key, Wikimedia Commons without one). */
+  searchStock(search: StockSearch): Promise<StockVideo[]>;
+  /** Downloads a stock video into the media library: a new video clip, not placed. */
+  importStock(video: StockVideo): Promise<EditorClip>;
 }
 
 export interface AgentResult {
@@ -257,6 +265,7 @@ function describeClip(clip: EditorClip, fps: number) {
     ...(clip.blendMode ? { blendMode: clip.blendMode } : {}),
     ...(animated.length > 0 ? { animated } : {}),
     ...(clip.textAnimation ? { textAnimation: clip.textAnimation } : {}),
+    ...(clip.credit ? { credit: clip.credit } : {}),
     ...(clip.motion ? { motion: { template: clip.motion.template, elements: clip.motion.elements.map(describeElement), ...(clip.motion.scene3d && { scene3d: clip.motion.scene3d }) } } : {}),
   };
 }
@@ -455,6 +464,9 @@ function elementIds(existing: MotionElement[], raws: Array<Record<string, unknow
     return id;
   });
 }
+
+/** Stock videos seen in this session, by id (search_stock_video -> add_stock_video). */
+const stockCache = new Map<string, StockVideo>();
 
 const SCENE3D_FIELDS: Record<string, JsonSchema> = {
   world: { type: 'string', enum: SCENE3D_WORLDS.map((world) => world.value) },
@@ -1006,9 +1018,9 @@ export const AGENT_TOOLS: AgentTool[] = [
   {
     name: 'get_story_guide',
     title: 'Guia para un short de historia',
-    description: 'Returns the structure, pacing and staging rules for a 55–70 s animated story short (hook, context, escalation, mystery, pivot with an analogy, payoff) and how to build it with add_story_scene, auto_captions and normalize. Read it before writing a story script.',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-    run: () => ({ ok: true, message: 'Story short guide.', data: STORY_GUIDE }),
+    description: 'Recipes for videos made from text. kind "animated" (default): a 55–70 s animated 3D story short (hook, escalation, pivot, payoff) with add_story_scene. kind "footage": a 15–45 s reel from the user\'s idea with voice-over, stock footage, kinetic text and captions (add_reel_beat). Read it before writing the script.',
+    inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['animated', 'footage'] } }, additionalProperties: false },
+    run: (args) => (args.kind === 'footage' ? { ok: true, message: 'Reel from text guide.', data: REEL_GUIDE } : { ok: true, message: 'Story short guide.', data: STORY_GUIDE }),
   },
   {
     name: 'add_story_scene',
@@ -1244,7 +1256,8 @@ export const AGENT_TOOLS: AgentTool[] = [
       const length = clipEnd({ ...spoken, startTime: 0 });
       const voiceTrack = state.tracks.find((track) => track.id === 'audio-3');
       const voiceFree = voiceTrack && !state.lockedTrackIds.includes(voiceTrack.id) && !state.clips.some((clip) => clip.trackId === voiceTrack.id && clip.startTime < start + length - 1e-6 && clipEnd(clip) > start + 1e-6);
-      const clip: EditorClip = { ...spoken, startTime: start, trackId: '' };
+      // The words are known: captions can be made right away (auto_captions), no transcription needed.
+      const clip: EditorClip = { ...spoken, startTime: start, trackId: '', transcript: { language: 'spanish', model: 'voice-text', words: estimateWordTimings(text, spoken.duration) } };
       clip.trackId = resolveTrack(state, 'audio', args.trackId ?? (voiceFree ? 'audio-3' : undefined), start, length);
       const { clips, placed, adjusted } = placeNew(state, clip);
       env.commit({ clips, select: [placed.id] });
@@ -1253,6 +1266,199 @@ export const AGENT_TOOLS: AgentTool[] = [
         message: `Voice-over (${length.toFixed(1)} s) added on ${placed.trackId} at ${formatTimecode(placed.startTime, state.fps)}${adjusted ? ' (moved to the nearest free spot)' : ''}.`,
         data: { clipId: placed.id, start: placed.startTime, duration: length },
       };
+    },
+  },
+  {
+    name: 'denoise_voice',
+    title: 'Reducir ruido de la voz',
+    description:
+      'Removes background noise (fans, hum, traffic, keyboard) from the voice of a video or audio clip with RNNoise, in the browser. Creates a cleaned audio clip in the same place on a free audio track and mutes the original clip\'s sound (one undo step). Clips at normal speed only.',
+    inputSchema: {
+      type: 'object',
+      properties: { clipId: { type: 'string' }, strength: { type: 'number', minimum: 0.1, maximum: 1, description: 'How much cleaning: 1 full (default), 0.6 gentler and more natural.' } },
+      required: ['clipId'],
+      additionalProperties: false,
+    },
+    run: async (args, env) => {
+      const before = env.getState();
+      const source = findClip(before, args.clipId);
+      if (source.kind !== 'video' && source.kind !== 'audio') {
+        throw new ToolError('Only video and audio clips have a voice to clean.');
+      }
+      if ((source.speed ?? 1) !== 1 || source.reversed) {
+        throw new ToolError('Set the clip to normal speed (not reversed) before cleaning its voice.');
+      }
+      assertUnlocked(before, source.trackId);
+      const cleaned = await env.denoise(source.id, typeof args.strength === 'number' ? args.strength : 1);
+      let state = env.getState();
+      const original = state.clips.find((clip) => clip.id === source.id) ?? source;
+      const length = clipEnd({ ...cleaned, startTime: 0 });
+      const start = original.startTime;
+      const free = (trackId: string) => !state.lockedTrackIds.includes(trackId) && !state.clips.some((clip) => clip.trackId === trackId && clip.startTime < start + length - 1e-6 && clipEnd(clip) > start + 1e-6);
+      const audioTracks = compatibleTracks(state, 'audio').filter((track) => track.id !== original.trackId || original.kind !== 'audio');
+      let trackId = (audioTracks.find((track) => track.id === 'audio-3' && free(track.id)) ?? audioTracks.find((track) => free(track.id)))?.id;
+      if (!trackId) {
+        trackId = env.addTrack('audio');
+        state = env.getState();
+      }
+      const clip: EditorClip = { ...cleaned, startTime: start, trackId, volume: original.volume, ...(original.fadeIn ? { fadeIn: original.fadeIn } : {}), ...(original.fadeOut ? { fadeOut: original.fadeOut } : {}) };
+      const withMuted = state.clips.map((entry) => (entry.id === original.id ? { ...entry, muted: true } : entry));
+      const { clips, placed } = placeNew({ ...state, clips: withMuted }, clip);
+      env.commit({ clips, select: [placed.id] });
+      return { ok: true, message: `Voice cleaned: new audio clip on ${placed.trackId}; the original clip is muted.`, data: { clipId: placed.id, mutedClipId: original.id } };
+    },
+  },
+  {
+    name: 'search_stock_video',
+    title: 'Buscar videos de stock',
+    description:
+      'Searches free stock footage for reels made from text when the user has no footage: Pexels (if the user added their free key; free license, no credit needed) and Wikimedia Commons (no key; Creative Commons, credit usually required). Use short English queries describing the shot ("city street night", "hands typing laptop", "ocean waves aerial"). Returns ids for add_stock_video, with size, duration and license.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        orientation: { type: 'string', enum: ['portrait', 'landscape', 'square'], description: 'Prefer the project format: portrait for 9:16.' },
+        minDuration: { type: 'number', minimum: 0, maximum: 120, description: 'Shortest video wanted, seconds.' },
+        limit: { type: 'integer', minimum: 1, maximum: 15 },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+    readOnly: true,
+    run: async (args, env) => {
+      const found = await env.searchStock({ query: String(args.query), orientation: args.orientation as StockOrientation | undefined, minDuration: args.minDuration as number | undefined, limit: (args.limit as number | undefined) ?? 6 });
+      found.forEach((video) => stockCache.set(video.id, video));
+      return {
+        ok: true,
+        message: found.length ? `${found.length} video(s) found.` : 'No videos found: try other words in English.',
+        data: { videos: found.map((video) => ({ id: video.id, title: video.title, author: video.author, duration: video.duration, width: video.width, height: video.height, license: video.license, creditRequired: video.creditRequired })) },
+      };
+    },
+  },
+  {
+    name: 'add_stock_video',
+    title: 'Agregar video de stock',
+    description:
+      'Downloads a stock video (an id from search_stock_video, or a query to take the best match) and places it on a video track, trimmed to the seconds you need, filling the frame (cover) and muted by default. Use one shot per sentence or beat, 2–5 s each, back to back on the same track; the credit is stored on the clip (get_credits).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'From search_stock_video.' },
+        query: { type: 'string', description: 'Instead of id: search and take the first match.' },
+        orientation: { type: 'string', enum: ['portrait', 'landscape', 'square'] },
+        start: time('Timeline start. Default: playhead.'),
+        duration: { type: 'number', minimum: 0.3, maximum: 600, description: 'Seconds to use. Default: the whole video (max 6 s).' },
+        sourceStart: { type: 'number', minimum: 0, description: 'Second of the stock video where the shot starts. Default 0.' },
+        trackId: { type: 'string' },
+        muted: { type: 'boolean', description: 'Default true (stock audio usually clashes with the voice-over).' },
+      },
+      additionalProperties: false,
+    },
+    run: async (args, env) => {
+      let video = typeof args.id === 'string' ? stockCache.get(args.id) : undefined;
+      if (!video && typeof args.query === 'string' && args.query.trim()) {
+        const state = env.getState();
+        const orientation = (args.orientation as StockOrientation | undefined) ?? (state.format === '9:16' || state.format === '4:5' ? 'portrait' : state.format === '1:1' ? 'square' : 'landscape');
+        const found = await env.searchStock({ query: args.query.trim(), orientation, minDuration: Math.min(10, Number(args.duration ?? 3)), limit: 3 });
+        found.forEach((entry) => stockCache.set(entry.id, entry));
+        video = found[0];
+      }
+      if (!video) {
+        throw new ToolError(typeof args.id === 'string' ? `Unknown stock id "${args.id}": call search_stock_video first.` : 'Pass an id from search_stock_video, or a query.');
+      }
+      const media = await env.importStock(video);
+      const state = env.getState();
+      const sourceDuration = media.duration;
+      const sourceStart = Math.min(Math.max(0, Number(args.sourceStart ?? 0)), Math.max(0, sourceDuration - 0.3));
+      const length = Math.min(Number(args.duration ?? Math.min(6, sourceDuration)), sourceDuration - sourceStart);
+      const start = snapToFrame(args.start === undefined ? state.playhead : seconds(args.start, state.fps, 'start'), state.fps);
+      const clip: EditorClip = { ...media, startTime: start, trimStart: sourceStart, trimEnd: sourceStart + length, fit: 'cover', muted: args.muted !== false, trackId: '' };
+      clip.trackId = resolveTrack(state, 'video', args.trackId, start, length);
+      const { clips, placed, adjusted } = placeNew(state, clip);
+      env.commit({ clips, select: [placed.id] });
+      return {
+        ok: true,
+        message: `Stock video "${video.title}" (${length.toFixed(1)} s) on ${placed.trackId} at ${formatTimecode(placed.startTime, state.fps)}${adjusted ? ' (moved to the nearest free spot)' : ''}.${video.creditRequired ? ' Its license asks for a credit: see get_credits.' : ''}`,
+        data: { clipId: placed.id, start: placed.startTime, duration: length, license: video.license },
+      };
+    },
+  },
+  {
+    name: 'add_reel_beat',
+    title: 'Agregar un tramo de reel (voz + video + titulo)',
+    description:
+      'Builds one beat of a reel made from text, in sync and as one undo step: speaks the sentence with the natural voice (A3), right after the previous beat unless start is given; finds a stock video for the query and trims it to exactly the voice length (slowed down a little if it is shorter) on V1, filling the frame; and, with headline, adds big kinetic text at the top. Call it once per sentence or idea, in order; then auto_captions (look "word-pop") and a closing call to action. Works in scripts (no ids needed).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'What the voice says in this beat (one or two short sentences, Spanish).' },
+        query: { type: 'string', description: 'Stock footage to show, short English words ("woman running beach sunrise").' },
+        headline: { type: 'string', description: 'Optional 2–5 word kinetic title for this beat (the hook or a key idea).' },
+        accentColor: { type: 'string', description: 'Highlight color of the headline. Default #34d399.' },
+        start: time('Default: right after the last voice-over on the voice track (or 0).'),
+        speed: { type: 'number', minimum: 0.5, maximum: 2, description: 'Voice speed, default 1.1 (shorts).' },
+      },
+      required: ['text', 'query'],
+      additionalProperties: false,
+    },
+    run: async (args, env) => {
+      const text = String(args.text ?? '').trim();
+      const query = String(args.query ?? '').trim();
+      if (!text || !query) {
+        throw new ToolError('Pass the text to say and a stock query.');
+      }
+      const first = env.getState();
+      const voiceEnd = first.clips.filter((clip) => clip.trackId === 'audio-3').reduce((max, clip) => Math.max(max, clipEnd(clip)), 0);
+      const start = snapToFrame(args.start === undefined ? voiceEnd : seconds(args.start, first.fps, 'start'), first.fps);
+      const orientation: StockOrientation = first.format === '9:16' || first.format === '4:5' ? 'portrait' : first.format === '1:1' ? 'square' : 'landscape';
+      // Voice and footage are fetched before anything is committed.
+      const spoken = await env.speak(text, { speed: typeof args.speed === 'number' ? args.speed : 1.1 });
+      const length = clipEnd({ ...spoken, startTime: 0 });
+      const found = await env.searchStock({ query, orientation, minDuration: Math.min(8, length), limit: 3 });
+      found.forEach((entry) => stockCache.set(entry.id, entry));
+      if (found.length === 0) {
+        throw new ToolError(`No stock video found for "${query}": try other words in English.`);
+      }
+      const media = await env.importStock(found[0]);
+      let state = env.getState();
+      const voice: EditorClip = { ...spoken, startTime: start, transcript: { language: 'spanish', model: 'voice-text', words: estimateWordTimings(text, spoken.duration) }, trackId: resolveTrack(state, 'audio', state.tracks.some((track) => track.id === 'audio-3') ? 'audio-3' : undefined, start, length) };
+      // Shorter footage plays a bit slower to cover the sentence (never below half speed).
+      const speed = media.duration >= length ? 1 : Math.max(0.5, media.duration / length);
+      const used = Math.min(media.duration, length * speed);
+      const video: EditorClip = { ...media, startTime: start, trimStart: 0, trimEnd: used, speed: speed === 1 ? undefined : speed, fit: 'cover', muted: true, trackId: resolveTrack(state, 'video', state.tracks.some((track) => track.id === 'video-1') ? 'video-1' : undefined, start, length) };
+      let clips = state.clips;
+      const ids: Record<string, string> = {};
+      for (const [role, clip] of [['voice', voice], ['video', video]] as const) {
+        const placed = placeNew({ ...state, clips }, clip);
+        clips = placed.clips;
+        ids[role] = placed.placed.id;
+      }
+      if (typeof args.headline === 'string' && args.headline.trim()) {
+        const title = createMotionClip('hook', { title: args.headline.trim().toUpperCase(), accentColor: args.accentColor as string | undefined }, state.format, { id: env.makeId('motion'), trackId: '', startTime: start, duration: length })!;
+        state = { ...state, clips };
+        title.trackId = resolveTrack(state, 'motion', undefined, start, length, () => env.addTrack('overlay'));
+        state = env.getState();
+        const placed = placeNew({ ...state, clips }, title);
+        clips = placed.clips;
+        ids.headline = placed.placed.id;
+      }
+      env.commit({ clips, select: [ids.video] });
+      return {
+        ok: true,
+        message: `Beat at ${formatTimecode(start, state.fps)}: ${length.toFixed(1)} s of voice over "${found[0].title}"${ids.headline ? ' with a headline' : ''}.${found[0].creditRequired ? ' The footage needs a credit (get_credits).' : ''}`,
+        data: { start, end: start + length, clipIds: ids, footage: { title: found[0].title, license: found[0].license } },
+      };
+    },
+  },
+  {
+    name: 'get_credits',
+    title: 'Creditos de medios de terceros',
+    description: 'Lists the credits of stock media used in the project (author, library, license, link), ready to paste in the video description. Required for Creative Commons media.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    readOnly: true,
+    run: (_args, env) => {
+      const credits = [...new Set(env.getState().clips.flatMap((clip) => (clip.credit ? [clip.credit] : [])))];
+      return { ok: true, message: credits.length ? `${credits.length} credit(s).` : 'No stock media in the project.', data: { credits, text: credits.join('\n') } };
     },
   },
   {
@@ -1514,6 +1720,71 @@ export const AGENT_TOOLS: AgentTool[] = [
       const next = { ...clip, keyframes: applyAnimationPreset(clip, preset.id, Math.min(length, clipDuration(clip)), at) };
       env.commit({ clips: state.clips.map((entry) => (entry.id === clip.id ? next : entry)), select: [clip.id] });
       return { ok: true, message: `Animation "${preset.label}" applied.` };
+    },
+  },
+  {
+    name: 'add_adjustment_layer',
+    title: 'Agregar capa de ajuste',
+    description:
+      'Adds an adjustment layer above everything that shows in a time range: its color adjustments and effects apply to all the layers below it (a finishing pass: film grain, vignette, a color grade, glow, glitch). Effects are [{type, params}] like add_effect; animate them later with set_keyframe (effectId from data.effectIds). Default: the whole project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        start: time('Timeline start. Default 0.'),
+        duration: { type: 'number', minimum: 0.1, maximum: 36000, description: 'Seconds. Default: to the end of the project.' },
+        color: { type: 'object', properties: ADJUSTMENT_FIELDS, additionalProperties: false, description: 'Color adjustments (-1..1), e.g. {"vignette": 0.4, "contrast": 0.1}.' },
+        effects: {
+          type: 'array',
+          items: { type: 'object', properties: { type: { type: 'string', enum: EFFECT_TYPES }, params: { type: 'object', properties: {} } }, required: ['type'], additionalProperties: false },
+        },
+        name: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const start = args.start === undefined ? 0 : snapToFrame(seconds(args.start, state.fps, 'start'), state.fps);
+      const end = state.clips.reduce((latest, clip) => Math.max(latest, clipEnd(clip)), 0);
+      const length = Number(args.duration ?? Math.max(1, end - start));
+      const effects = ((args.effects as Array<{ type: EffectType; params?: Record<string, unknown> }>) ?? []).map((entry) => {
+        const effect = createEffect(entry.type, env.makeId('fx'));
+        const definition = EFFECT_DEFINITIONS.find((item) => item.type === effect.type)!;
+        for (const [key, value] of Object.entries(entry.params ?? {})) {
+          const param = definition.params.find((item) => item.key === key);
+          if (!param) {
+            throw new ToolError(`${effect.type} has no parameter "${key}". Parameters: ${definition.params.map((item) => item.key).join(', ')}.`);
+          }
+          if (param.type === 'range' && typeof value === 'number') {
+            effect.params[key] = Math.min(param.max ?? value, Math.max(param.min ?? value, value));
+          } else if (param.type !== 'range' && typeof value === 'string') {
+            effect.params[key] = value;
+          }
+        }
+        return effect;
+      });
+      const clip: EditorClip = {
+        id: env.makeId('adjust'),
+        name: typeof args.name === 'string' && args.name.trim() ? args.name.trim() : 'Capa de ajuste',
+        kind: 'adjustment',
+        trackId: '',
+        startTime: start,
+        trimStart: 0,
+        trimEnd: length,
+        duration: length,
+        volume: 1,
+        muted: false,
+        opacity: 1,
+        ...(args.color ? { adjustments: args.color as EditorClip['adjustments'] } : {}),
+        ...(effects.length ? { effects } : {}),
+      };
+      clip.trackId = resolveTrack(state, 'adjustment', undefined, start, length, () => env.addTrack('overlay'));
+      const { clips, placed, adjusted } = placeNew(state, clip);
+      env.commit({ clips, select: [placed.id] });
+      return {
+        ok: true,
+        message: `Adjustment layer on ${placed.trackId} from ${formatTimecode(placed.startTime, state.fps)} for ${length.toFixed(2)} s${adjusted ? ' (moved to the nearest free spot)' : ''}.`,
+        data: { clipId: placed.id, effectIds: effects.map((effect) => effect.id) },
+      };
     },
   },
   {

@@ -8,6 +8,10 @@ Los videos de `public/demos/` (los que se ven en la sección **Ejemplos** de la 
 | `demo-9x16` | 9:16 | Reel: gancho, subtítulos karaoke, contador, barra de progreso y llamada a la acción. |
 | `demo-16x9` | 16:9 | Título, pasos animados y subtítulos clásicos. |
 | `demo-1x1` | 1:1 | Feed: gancho, subtítulos palabra por palabra, contador y llamada a la acción. |
+| `demo-story` | 9:16 | Historia animada en 3D (`add_story_scene`): mundo, personajes, cámara con cortes y destellos, voz y subtítulos. |
+| `demo-reel` | 9:16 | Reel solo con texto (`add_reel_beat`): voz Piper en el navegador, video de archivo de Wikimedia Commons recortado a cada frase, titulares y subtítulos. Necesita internet; los créditos quedan en `demo-reel.credits.json` y se muestran en la página de inicio. |
+
+Todos llevan el acabado de un editor de motion: fondo con cuadrícula que se dibuja, empuje lento de cámara en cada escena (keyframes de escala), resplandor en los titulares, golpes de glitch en los cortes y una capa de ajuste final con viñeta y contraste (`add_adjustment_layer`). No llevan grano de película porque multiplica el peso del MP4.
 
 ## Voz natural (Piper, gratis y sin conexión)
 

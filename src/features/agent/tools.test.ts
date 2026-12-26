@@ -53,6 +53,12 @@ function makeEnv(clips: EditorClip[] = []) {
     addTrack: () => 'overlay-2',
     transcribe: async () => null,
     grabFrame: async () => ({ blob: new Blob(['png']), assetId: 'still-1' }),
+    searchStock: async ({ query }: { query: string }) => [
+      { id: `pexels:${query.length}`, provider: 'pexels' as const, title: query, author: 'Ana', pageUrl: 'https://www.pexels.com/video/1/', fileUrl: 'https://videos.pexels.com/1.mp4', width: 1080, height: 1920, duration: 12, license: 'Pexels License', creditRequired: false },
+      { id: 'commons:File:Mar.webm', provider: 'commons' as const, title: 'Mar', author: 'Luis', pageUrl: 'https://commons.wikimedia.org/wiki/File:Mar.webm', fileUrl: 'https://upload.wikimedia.org/mar.webm', width: 1280, height: 720, duration: 8, license: 'CC BY 4.0', creditRequired: true },
+    ],
+    importStock: async (video: { id: string; title: string; duration: number; license: string }) => ({ id: `stock-${++counter}`, name: video.title, kind: 'video', trackId: 'video-1', startTime: 0, trimStart: 0, trimEnd: video.duration, duration: video.duration, volume: 1, muted: false, x: 0.5, y: 0.5, scale: 1, opacity: 1, rotation: 0, credit: `${video.title} (${video.license})` }),
+    denoise: async (clipId: string) => ({ id: `clean-${++counter}`, name: `Voz limpia: ${clipId}`, kind: 'audio', trackId: 'audio-1', startTime: 0, trimStart: 0, trimEnd: 5, duration: 5, volume: 1, muted: false, x: 0.5, y: 0.5, scale: 1, opacity: 1, rotation: 0 }),
     speak: async (text: string) => ({ id: `voice-${++counter}`, name: `Voz: ${text.slice(0, 10)}`, kind: 'audio', trackId: 'audio-1', startTime: 0, trimStart: 0, trimEnd: 3.5, duration: 3.5, volume: 1, muted: false, x: 0.5, y: 0.5, scale: 1, opacity: 1, rotation: 0 }),
     analyzeActivity: async () => ({ aspect: 16 / 9, samples: [{ t: 2, changed: 0.02, x0: 0.7, y0: 0.1, x1: 0.8, y1: 0.2 }, { t: 2.5, changed: 0.02, x0: 0.7, y0: 0.1, x1: 0.8, y1: 0.2 }] }),
   };
@@ -524,5 +530,105 @@ describe('voice-over from text', () => {
     expect(tracks[0]).toBe('audio-3');
     expect(tracks[1]).not.toBe('audio-3');
     expect((await runTool('add_voiceover', { text: '   ' }, env)).ok).toBe(false);
+  });
+});
+
+describe('voice noise reduction', () => {
+  it('adds the cleaned audio in place and mutes the original, as one undo step', async () => {
+    const { env, state, commits } = makeEnv([videoClip('v', 3, 5, { duration: 20, volume: 0.8 })]);
+    const result = await runTool('denoise_voice', { clipId: 'v' }, env);
+    expect(result.ok, result.message).toBe(true);
+    expect(commits).toHaveLength(1);
+    expect(state.clips.find((clip) => clip.id === 'v')?.muted).toBe(true);
+    const clean = state.clips.find((clip) => clip.kind === 'audio')!;
+    expect(clean).toMatchObject({ startTime: 3, trackId: 'audio-3', volume: 0.8 });
+  });
+
+  it('refuses text clips and sped-up clips', async () => {
+    const { env } = makeEnv([videoClip('fast', 0, 5, { duration: 20, speed: 2 })]);
+    expect((await runTool('denoise_voice', { clipId: 'fast' }, env)).ok).toBe(false);
+    await runTool('add_text', { text: 'Hola', start: 0 }, env);
+    const text = env.getState().clips.find((clip) => clip.kind === 'text')!;
+    expect((await runTool('denoise_voice', { clipId: text.id }, env)).ok).toBe(false);
+  });
+});
+
+describe('stock video for reels from text', () => {
+  it('searches, adds a muted cover shot trimmed to the beat, and lists credits', async () => {
+    const { env, state, commits } = makeEnv();
+    const search = await runTool('search_stock_video', { query: 'ocean waves', orientation: 'portrait' }, env);
+    expect(search.ok).toBe(true);
+    const videos = (search.data as { videos: Array<{ id: string }> }).videos;
+    expect(videos).toHaveLength(2);
+    const added = await runTool('add_stock_video', { id: videos[1].id, start: 2, duration: 3, sourceStart: 1 }, env);
+    expect(added.ok, added.message).toBe(true);
+    expect(added.message).toMatch(/credit/);
+    expect(commits).toHaveLength(1);
+    const clip = state.clips.find((entry) => entry.kind === 'video')!;
+    expect(clip).toMatchObject({ startTime: 2, trimStart: 1, trimEnd: 4, fit: 'cover', muted: true });
+    const credits = await runTool('get_credits', {}, env);
+    expect((credits.data as { credits: string[] }).credits).toEqual(['Mar (CC BY 4.0)']);
+  });
+
+  it('takes the best match from a query (scripts) and rejects unknown ids', async () => {
+    const { env, state } = makeEnv();
+    expect((await runTool('add_stock_video', { query: 'city night', start: 0, duration: 2.5 }, env)).ok).toBe(true);
+    expect(state.clips[0].trimEnd).toBe(2.5);
+    expect((await runTool('add_stock_video', { id: 'pexels:nope' }, env)).ok).toBe(false);
+  });
+});
+
+describe('reel beats', () => {
+  it('speaks, finds footage and adds a headline in sync, one undo step per beat', async () => {
+    const { env, state, commits } = makeEnv();
+    const first = await runTool('add_reel_beat', { text: 'El cafe es la bebida mas tomada del mundo.', query: 'coffee', headline: 'cafe' }, env);
+    expect(first.ok, first.message).toBe(true);
+    const second = await runTool('add_reel_beat', { text: 'Pero casi nadie sabe de donde viene.', query: 'coffee farm' }, env);
+    expect(second.ok, second.message).toBe(true);
+    expect(commits).toHaveLength(2);
+    const voices = state.clips.filter((clip) => clip.kind === 'audio').sort((a, b) => a.startTime - b.startTime);
+    expect(voices.map((clip) => [clip.trackId, clip.startTime])).toEqual([['audio-3', 0], ['audio-3', 3.5]]);
+    const videos = state.clips.filter((clip) => clip.kind === 'video').sort((a, b) => a.startTime - b.startTime);
+    expect(videos.map((clip) => [clip.trackId, clip.startTime, clip.trimEnd - clip.trimStart, clip.muted, clip.fit])).toEqual([
+      ['video-1', 0, 3.5, true, 'cover'],
+      ['video-1', 3.5, 3.5, true, 'cover'],
+    ]);
+    const headline = state.clips.find((clip) => clip.kind === 'motion')!;
+    expect(headline.motion?.elements[0].text).toBe('CAFE');
+    expect(headline.trimEnd).toBe(3.5);
+  });
+
+  it('returns the footage recipe', async () => {
+    const { env } = makeEnv();
+    const guide = await runTool('get_story_guide', { kind: 'footage' }, env);
+    expect(JSON.stringify(guide.data)).toContain('add_reel_beat');
+  });
+});
+
+describe('adjustment layers', () => {
+  it('adds a finishing layer over the whole project with color and effects, one commit', async () => {
+    const { env, state, commits } = makeEnv();
+    await runTool('add_reel_beat', { text: 'El cafe es la bebida mas tomada del mundo.', query: 'coffee', headline: 'cafe' }, env);
+    const before = commits.length;
+    const result = await runTool('add_adjustment_layer', { color: { vignette: 0.4 }, effects: [{ type: 'grain', params: { amount: 0.1 } }, { type: 'glitch' }] }, env);
+    expect(result.ok, result.message).toBe(true);
+    expect(commits.length).toBe(before + 1);
+    const layer = state.clips.find((clip) => clip.kind === 'adjustment')!;
+    expect([layer.startTime, layer.duration]).toEqual([0, 3.5]);
+    expect(layer.adjustments?.vignette).toBe(0.4);
+    expect(layer.effects?.map((effect) => effect.type)).toEqual(['grain', 'glitch']);
+    expect(layer.effects?.[0].params.amount).toBe(0.1);
+    expect((result.data as { effectIds: string[] }).effectIds).toHaveLength(2);
+    // Above the headline: the first overlay track listed that is free in that range.
+    const order = state.tracks.map((track) => track.id);
+    const headline = state.clips.find((clip) => clip.kind === 'motion')!;
+    expect(order.indexOf(layer.trackId)).toBeLessThan(order.indexOf(headline.trackId));
+  });
+
+  it('rejects unknown effect parameters without committing', async () => {
+    const { env, commits } = makeEnv();
+    const result = await runTool('add_adjustment_layer', { duration: 2, effects: [{ type: 'grain', params: { nope: 1 } }] }, env);
+    expect(result.ok).toBe(false);
+    expect(commits).toHaveLength(0);
   });
 });

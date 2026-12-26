@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { ensureScene3D, onScene3DReady } from '../../core/engine/scene3d/runtime';
 import { SpeakCancelled, synthesizeSpeech, type SpeakProgress } from '../../core/speech/text-to-speech';
+import { denoiseMedia } from '../../core/audio/denoise';
+import { searchStockVideos, stockCredit } from '../../core/stock/stock';
+import { StockPanel } from './StockPanel';
 import { VoiceoverPanel } from './VoiceoverPanel';
 import { installAgentBridge } from '../../features/agent/bridge';
 import { runTool, type AgentEnv } from '../../features/agent/tools';
@@ -3351,6 +3354,16 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     }
   }
 
+  async function denoiseClip(clipId: string) {
+    const env = agentEnvRef.current;
+    if (!env) {
+      return;
+    }
+    ensureToast('Limpiando la voz...');
+    const result = await runTool('denoise_voice', { clipId }, env);
+    ensureToast(result.ok ? 'Voz limpia: el audio nuevo quedo en su lugar y el original en silencio. Deshaz con Ctrl/Cmd + Z.' : `No fue posible limpiar la voz: ${result.message}`);
+  }
+
   async function autoZoom(clipId: string, strength: number | null) {
     const env = agentEnvRef.current;
     if (!env) {
@@ -4256,6 +4269,30 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       const png = await grabVideoFrame(clip.blob, mediaTime);
       return { blob: png, url: URL.createObjectURL(png), assetId: await registerAsset(png, `congelado-${Math.round(mediaTime * 1000)}.png`) };
     },
+    searchStock: (search) => searchStockVideos(search),
+    importStock: async (video) => {
+      const response = await fetch(video.fileUrl);
+      if (!response.ok) {
+        throw new Error(`No se pudo descargar el video (${response.status}).`);
+      }
+      const blob = await response.blob();
+      const extension = /webm/.test(blob.type || video.fileUrl) ? 'webm' : 'mp4';
+      const name = `${video.provider === 'pexels' ? 'Pexels' : 'Commons'}: ${video.title}`.slice(0, 48);
+      const clip = await createClipFromBlob(new File([blob], `${name}.${extension}`, { type: blob.type || `video/${extension}` }), name, 'video', false, video.duration || undefined);
+      return { ...clip, credit: stockCredit(video) };
+    },
+    denoise: async (clipId, strength) => {
+      const clip = clipsRef.current.find((entry) => entry.id === clipId);
+      if (!clip?.blob) {
+        throw new Error('That clip has no media.');
+      }
+      const result = await denoiseMedia(clip.blob, clip.trimStart, clip.trimEnd, strength);
+      if (!result) {
+        throw new Error('That clip has no audio.');
+      }
+      const name = `Voz limpia: ${clip.name}`.slice(0, 40);
+      return createClipFromBlob(new File([result.blob], `${name}.wav`, { type: 'audio/wav' }), name, 'audio', false, result.duration);
+    },
     speak: async (text, options) => {
       try {
         return await speakToClip(text, options.speed);
@@ -4411,6 +4448,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                   <div className="ui-scroll min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
               {activeSidebarSection === 'media' ? (
                 <div className="space-y-4">
+                  <StockPanel credits={[...new Set(clips.flatMap((clip) => (clip.credit ? [clip.credit] : [])))]} onNotify={ensureToast} />
                   <button
                     type="button"
                     className="flex w-full flex-col items-center gap-1.5 rounded-lg border border-dashed border-white/15 px-4 py-5 text-center transition-colors hover:border-emerald-400/50 hover:bg-emerald-400/[0.04]"
@@ -4820,6 +4858,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                           fps={projectFps}
                           onNotify={ensureToast}
                           onNormalize={isMediaClip(selectedClip) ? (target) => void normalizeClip(selectedClip, target) : undefined}
+                          onDenoise={(selectedClip.kind === 'video' || selectedClip.kind === 'audio') && selectedClip.blob ? () => void denoiseClip(selectedClip.id) : undefined}
                           overlapIn={(() => {
                             const outgoing = overlapBefore(clips, selectedClip);
                             return outgoing ? { type: selectedClip.transitionIn?.type ?? 'dissolve', duration: clipEnd(outgoing) - selectedClip.startTime } : null;

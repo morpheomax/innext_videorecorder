@@ -30,6 +30,11 @@ interface AiPanelProps {
 
 const clock = (value: number) => `${Math.floor(value / 60)}:${(value % 60).toFixed(1).padStart(4, '0')}`;
 
+/** Request for a reel made only from the user's idea (stock footage, voice, kinetic text, captions). */
+export function buildReelRequest(idea: string, seconds: number) {
+  return `Crea un reel vertical de unos ${seconds} segundos solo a partir de esta idea (no tengo material propio): "${idea.trim()}". Primero lee get_story_guide con kind "footage" y sigue esa receta: escribe el guion por tramos, y por cada tramo usa add_reel_beat (voz natural + video de stock que muestre lo que se dice + titular animado en el gancho). Despues agrega subtitulos palabra por palabra, una llamada a la accion al final y dime los creditos de los videos si hacen falta.`;
+}
+
 const SUGGESTIONS = [
   { label: 'Subtitulos de reel', text: 'Transcribe la voz y agrega subtitulos estilo karaoke.' },
   { label: 'Limpiar la voz', text: 'Quita las muletillas y las pausas de mas de un segundo.' },
@@ -71,6 +76,8 @@ function describeArgs(args: Record<string, unknown> | undefined) {
 export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion }: AiPanelProps) {
   const [mode, setMode] = useState<'chat' | 'api'>('chat');
   const [request, setRequest] = useState('');
+  const [reelIdea, setReelIdea] = useState('');
+  const [reelSeconds, setReelSeconds] = useState(30);
   const [answer, setAnswer] = useState('');
   const [steps, setSteps] = useState<ScriptStep[] | null>(null);
   const [chosen, setChosen] = useState<Set<number>>(() => new Set());
@@ -205,6 +212,9 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
       <p id="ai-panel-title" className="text-sm font-semibold text-white">
         Editar con IA
       </p>
+      <p className="rounded-md border border-emerald-400/20 bg-emerald-400/[0.05] px-2 py-1.5 text-[11px] leading-4 text-emerald-100">
+        Usas tu propia IA (tu chat o tu API key): cada uso corre por tu cuenta, nunca por la nuestra. No tenemos servidores de IA ni guardamos tus datos.
+      </p>
       <label className="sr-only" htmlFor="agent-request">
         Que quieres cambiar
       </label>
@@ -246,6 +256,35 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
           {pointer.clips.length === 0 && !pointer.range ? <p className="text-[10px] text-zinc-500">Selecciona un clip o marca entrada y salida (I / O) para señalarlos.</p> : null}
         </div>
       ) : null}
+      <details className="rounded-md border border-sky-400/20 bg-sky-400/[0.04] px-2 py-1.5">
+        <summary className="cursor-pointer text-[12px] font-medium text-sky-100" title="Crea un reel completo solo con tu idea: la IA escribe el guion, pone la voz, busca videos de stock, los corta y agrega textos y subtitulos">
+          Reel desde texto (sin material propio)
+        </summary>
+        <div className="space-y-2 pt-2">
+          <p className="text-[11px] leading-4 text-zinc-400">Escribe tu idea y el contexto. Tu IA arma el reel: guion, voz natural, videos de stock gratis cortados a cada frase, titulares animados y subtitulos.</p>
+          <textarea
+            className="ui-input min-h-[60px] w-full resize-y py-2 text-xs"
+            placeholder="Ej: 3 errores al tomar cafe en la manana, para mi cafeteria en Santiago"
+            value={reelIdea}
+            onChange={(event) => setReelIdea(event.target.value)}
+            aria-label="Idea del reel"
+            title="De que trata el reel, para quien y cualquier dato que quieras incluir"
+          />
+          <div className="grid grid-cols-[1fr_auto] gap-1.5">
+            <select className="ui-select h-8 w-full text-xs" value={reelSeconds} onChange={(event) => setReelSeconds(Number(event.target.value))} aria-label="Duracion del reel" title="Duracion aproximada del reel">
+              {[15, 30, 45, 60].map((value) => (
+                <option key={value} value={value}>
+                  {value} segundos
+                </option>
+              ))}
+            </select>
+            <button type="button" className="ui-btn ui-btn-sm h-8" onClick={() => setRequest(buildReelRequest(reelIdea, reelSeconds))} disabled={!reelIdea.trim()} title="Escribe el pedido para tu IA; luego usa Tu chat o Tu API key">
+              Preparar pedido
+            </button>
+          </div>
+          <p className="text-[10px] leading-4 text-zinc-500">Videos de Wikimedia Commons sin configurar nada, o de Pexels con tu key gratis (Medios → Videos de stock).</p>
+        </div>
+      </details>
       <div className="flex flex-wrap gap-1.5">
         {SUGGESTIONS.map((suggestion) => (
           <button key={suggestion.label} type="button" className="rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-zinc-300 hover:bg-white/[0.06]" onClick={() => setRequest(suggestion.text)} title={suggestion.text}>

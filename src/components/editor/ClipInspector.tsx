@@ -52,6 +52,8 @@ export interface ClipInspectorProps {
   onNotify?: (message: string) => void;
   /** Sets the clip gain for a peak (-1 dB) or loudness (LUFS) target. */
   onNormalize?: (target: LoudnessTarget) => void;
+  /** Cleans background noise from the clip's voice (RNNoise). */
+  onDenoise?: () => void;
   /** Project format (previews of animation styles). */
   format: StudioFormat;
 }
@@ -292,7 +294,7 @@ function TransitionEditor({ label, value, maxDuration, onChange }: { label: stri
   );
 }
 
-export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit, onEndEdit, onSeek, onSplit, onFreeze, onAutoZoom, onCopy, onDuplicate, onDelete, onNudge, onToggleReverse, onTrimEdge, onSlip, onTransition, fps, overlapIn, overlapOut, onNotify, onNormalize, format }: ClipInspectorProps) {
+export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit, onEndEdit, onSeek, onSplit, onFreeze, onAutoZoom, onCopy, onDuplicate, onDelete, onNudge, onToggleReverse, onTrimEdge, onSlip, onTransition, fps, overlapIn, overlapOut, onNotify, onNormalize, onDenoise, format }: ClipInspectorProps) {
   const duration = clipDuration(clip);
   const localTime = clamp(currentTime - clip.startTime, 0, duration);
   const playheadInside = currentTime >= clip.startTime && currentTime <= clip.startTime + duration;
@@ -751,6 +753,11 @@ export function ClipInspector({ clip, tracks, currentTime, onUpdate, onBeginEdit
               Normalizar
             </button>
           </div>
+          {onDenoise ? (
+            <button type="button" className="ui-btn ui-btn-sm h-8 w-full" onClick={onDenoise} title="Quita el ruido de fondo de la voz (ventilador, zumbido, trafico, teclado) con RNNoise, en tu navegador. Crea un audio limpio en su lugar y silencia el original.">
+              Reducir ruido de la voz
+            </button>
+          ) : null}
           <label className="block">
             <span className="ui-label mb-1.5 block">Curva de los fundidos</span>
             <select className="ui-select h-8 w-full text-xs" aria-label="Curva de los fundidos" title="Forma en que sube y baja el volumen en los fundidos" value={audio.fadeCurve ?? 'linear'} onChange={(event) => setAudio({ fadeCurve: event.target.value as AudioFadeCurve })}>

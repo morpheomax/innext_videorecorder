@@ -34,6 +34,7 @@
     "@ffmpeg/ffmpeg": "^0.12.15",
     "@ffmpeg/util": "^0.12.2",
     "@huggingface/transformers": "^4.3.2",
+    "@shiguredo/rnnoise-wasm": "^2025.1.5",
     "@tailwindcss/vite": "^4.3.0",
     "astro": "^7.4.13",
     "mediabunny": "^1.66.5",

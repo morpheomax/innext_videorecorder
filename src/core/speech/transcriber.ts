@@ -27,8 +27,8 @@ export class TranscribeCancelled extends Error {
   }
 }
 
-/** The clip's audio between two media times as 16 kHz mono, or null when it has no audio. */
-export async function decodeSpeechAudio(blob: Blob, from: number, to: number, signal?: AbortSignal): Promise<Float32Array | null> {
+/** The clip's audio between two media times as mono (16 kHz by default), or null when it has no audio. */
+export async function decodeSpeechAudio(blob: Blob, from: number, to: number, signal?: AbortSignal, sampleRate = SAMPLE_RATE): Promise<Float32Array | null> {
   const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
   try {
     const track = await input.getPrimaryAudioTrack();
@@ -70,10 +70,10 @@ export async function decodeSpeechAudio(blob: Blob, from: number, to: number, si
       joined.set(part, offset);
       offset += part.length;
     }
-    if (sourceRate === SAMPLE_RATE) {
+    if (sourceRate === sampleRate) {
       return joined;
     }
-    const context = new OfflineAudioContext(1, Math.max(1, Math.ceil((total / sourceRate) * SAMPLE_RATE)), SAMPLE_RATE);
+    const context = new OfflineAudioContext(1, Math.max(1, Math.ceil((total / sourceRate) * sampleRate)), sampleRate);
     const buffer = context.createBuffer(1, total, sourceRate);
     buffer.copyToChannel(joined, 0);
     const source = context.createBufferSource();

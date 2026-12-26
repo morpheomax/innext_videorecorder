@@ -97,3 +97,80 @@ test('voice-over from text: a Piper voice speaks in the browser and Whisper unde
   external.forEach((host) => expect(host).toMatch(/(^|\.)(huggingface\.co|hf\.co|xethub\.hf\.co)$/));
   await page.screenshot({ path: testInfo.outputPath('voiceover-panel.png') });
 });
+
+test('voice noise reduction cleans a noisy recording so its pauses become silent', async ({ page }, testInfo) => {
+  test.setTimeout(300_000);
+  // A voice with steady background noise (like a fan), mixed here as 16-bit PCM.
+  const clean = testInfo.outputPath('voz-limpia.wav');
+  execFileSync('say', ['-v', 'Eddy (Español (México))', '-o', clean, '--data-format=LEI16@48000', 'Hola. Este audio tiene ruido de fondo. Vamos a limpiarlo. Ahora debería escucharse mejor.']);
+  const { readFileSync, writeFileSync } = await import('node:fs');
+  const wav = readFileSync(clean);
+  const dataAt = wav.indexOf('data') + 8;
+  let seed = 7;
+  const noise = () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff - 0.5;
+  };
+  for (let offset = dataAt; offset + 1 < wav.length; offset += 2) {
+    const value = wav.readInt16LE(offset) + Math.round(noise() * 2600);
+    wav.writeInt16LE(Math.max(-32768, Math.min(32767, value)), offset);
+  }
+  const noisy = testInfo.outputPath('voz-ruido.wav');
+  writeFileSync(noisy, wav);
+
+  await page.goto('/studio/');
+  await page.getByRole('button', { name: 'Editor', exact: true }).first().click();
+  await page.waitForFunction(() => Boolean(window.studioRecorder));
+  await page.locator('input[type=file][accept="video/*,audio/*,image/*"]').setInputFiles(noisy);
+  await expect(page.getByText(/1 archivo cargado/)).toBeVisible({ timeout: 15_000 });
+
+  const result = await page.evaluate(async () => {
+    const api = window.studioRecorder!;
+    const state = api.getState() as { clips: Array<{ id: string; kind: string }> };
+    const source = state.clips.find((clip) => clip.kind === 'audio')!;
+    const before = ((await api.call('find_silences', { clipId: source.id, thresholdDb: -38, minDuration: 0.3 })).data as { silences: unknown[] }).silences;
+    const cleaned = await api.call('denoise_voice', { clipId: source.id });
+    const cleanId = (cleaned.data as { clipId: string } | undefined)?.clipId;
+    const after = cleanId ? ((await api.call('find_silences', { clipId: cleanId, thresholdDb: -38, minDuration: 0.3 })).data as { silences: unknown[] }).silences : [];
+    const next = api.getState() as { clips: Array<{ id: string; muted: boolean }> };
+    return { ok: cleaned.ok, message: cleaned.message, before: before.length, after: after.length, sourceMuted: next.clips.find((clip) => clip.id === source.id)?.muted };
+  });
+  console.log('Denoise:', JSON.stringify(result));
+  expect(result.ok, result.message).toBe(true);
+  expect(result.sourceMuted).toBe(true);
+  expect(result.before).toBe(0);
+  expect(result.after).toBeGreaterThan(1);
+});
+
+test('reel from text: voice, stock footage from Wikimedia Commons and headlines in sync', async ({ page }, testInfo) => {
+  test.setTimeout(900_000);
+  await page.goto('/studio/');
+  await page.getByRole('button', { name: 'Editor', exact: true }).first().click();
+  await page.waitForFunction(() => Boolean(window.studioRecorder));
+  const results = await page.evaluate(async () => {
+    const api = window.studioRecorder!;
+    await api.call('set_project', { format: '9:16' });
+    const beats = [
+      { text: 'El océano produce más de la mitad del oxígeno que respiras.', query: 'ocean waves', headline: 'Tu oxígeno viene del mar' },
+      { text: 'Y lo hacen unas algas tan pequeñas que no puedes verlas.', query: 'plankton microscope' },
+      { text: 'Cuida el mar. Comparte este dato.', query: 'beach sunset' },
+    ];
+    const out = [];
+    for (const beat of beats) {
+      out.push(await api.call('add_reel_beat', beat));
+    }
+    const captions = await api.call('auto_captions', { look: 'word-pop' });
+    const credits = await api.call('get_credits', {});
+    return { beats: out.map((result) => ({ ok: result.ok, message: result.message, data: result.data })), captions: captions.ok ? 'ok' : captions.message, credits: credits.data };
+  });
+  console.log(JSON.stringify(results, null, 1));
+  results.beats.forEach((beat) => expect(beat.ok, beat.message).toBe(true));
+  const ends = results.beats.map((beat) => (beat.data as { start: number; end: number }));
+  expect(ends[1].start).toBeCloseTo(ends[0].end, 1);
+  const { writeFileSync } = await import('node:fs');
+  expect(results.captions).toBe('ok');
+  for (const [index, beat] of ends.entries()) {
+    const frame = await page.evaluate((at) => window.studioRecorder!.call('get_frame', { time: at, maxWidth: 540 }), beat.start + 1.2);
+    writeFileSync(testInfo.outputPath(`reel-${index}.jpg`), Buffer.from(frame.image!.split(',')[1], 'base64'));
+  }
+});

@@ -279,6 +279,8 @@ export interface EditorClip {
   fit?: 'cover' | 'contain';
   /** Marks subtitle clips (imported from or exported to SRT/VTT). */
   caption?: boolean;
+  /** Where third-party media comes from and its license (stock video), for the credits. */
+  credit?: string;
   /** Anchor point relative to the layer box (-0.5..0.5, 0 = center): rotation and scale pivot. */
   anchorX?: number;
   anchorY?: number;

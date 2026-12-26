@@ -25,3 +25,20 @@ export const STORY_GUIDE = {
   ],
   checklist: ['Words spoken in the first second?', 'Something changes on screen at least every 3 seconds?', 'A re-hook about every 10 seconds?', 'Does the last line connect back to the hook?', 'Captions readable and outside the bottom 15% in 9:16?'],
 };
+
+/** A reel made only from the user's idea: voice-over, stock footage, kinetic text and captions. */
+export const REEL_GUIDE = {
+  length: '15–45 seconds; 6–12 beats of one short sentence each (about 2–4 s of voice per beat).',
+  steps: [
+    'set_project format 9:16 (unless the user asked for another format).',
+    'Write the script from the user\'s idea: beat 1 is the hook (a surprising claim or question, said in the first second), then value beats (one idea each, concrete and visual), then the payoff and a call to action. Spanish, spoken style, no hashtags or emojis in the voice text.',
+    'For each beat call add_reel_beat in order with: text (what the voice says), query (2–5 English words describing a shot that literally shows that sentence: subject + action + place, e.g. "barista pouring latte art"), and a headline (2–5 words) only for the hook and 1–2 key beats.',
+    'Vary the shots: close-ups, people, hands, aerials; avoid repeating the same query.',
+    'auto_captions with look "word-pop" (one word at a time) over the voice track A3.',
+    'add_motion with template "cta" at the end (last 2–3 s) with the call to action; optionally add_reel_kit is NOT needed (the hook is already there).',
+    'normalize the voice clips to -14 LUFS if a normalize tool is available.',
+    'get_credits and tell the user to paste the credits in the post description when any footage needs them.',
+    'Finish with get_frame at 2–3 moments to check that texts are readable over the footage.',
+  ],
+  style: 'Professional short-form editing: a cut every 2–4 s, motion in every shot, big bold captions in the middle third, one accent color, no more than one headline on screen at once.',
+};

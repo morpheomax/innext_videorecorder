@@ -7,6 +7,7 @@
 import * as ort from 'onnxruntime-web/wasm';
 import ortMjs from 'onnxruntime-web/ort-wasm-simd-threaded.mjs?url';
 import ortWasm from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
+import { SENTENCE_PAUSE_SECONDS } from './spanish-phonemes';
 import type { SpeakRequest, VoiceInfo, VoiceWorkerMessage } from './voices';
 
 // The ONNX runtime is served by this site (not a third-party CDN).
@@ -15,7 +16,7 @@ ort.env.wasm.numThreads = 1;
 
 const CACHE = 'studio-recorder-voices-v1';
 /** Silence between sentences, seconds. */
-const SENTENCE_PAUSE = 0.28;
+const SENTENCE_PAUSE = SENTENCE_PAUSE_SECONDS;
 
 interface LoadedVoice {
   session: ort.InferenceSession;

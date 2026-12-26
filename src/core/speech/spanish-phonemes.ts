@@ -482,3 +482,39 @@ export function sentencePhonemes(sentence: string): string[] {
 export function spanishPhonemes(text: string): string[][] {
   return splitSentences(text).map(sentencePhonemes);
 }
+
+/** Seconds of silence the voice worker puts between sentences (keep in sync with voice-worker.ts). */
+export const SENTENCE_PAUSE_SECONDS = 0.28;
+
+/**
+ * When each word of a text spoken by the voice is said, for captions: time is shared by the
+ * number of sounds in each word (a comma counts like a short word), with the known pause between
+ * sentences. Times are seconds from the start of the audio.
+ */
+export function estimateWordTimings(text: string, duration: number) {
+  const sentences = splitSentences(text);
+  const words: Array<{ text: string; start: number; end: number }> = [];
+  if (sentences.length === 0 || duration <= 0) {
+    return words;
+  }
+  const speaking = Math.max(0.1, duration - SENTENCE_PAUSE_SECONDS * (sentences.length - 1));
+  const plan = sentences.map((sentence) =>
+    sentence
+      .split(/\s+/)
+      .filter((word) => /[\p{L}\d]/u.test(word))
+      .map((word) => ({ word, weight: Math.max(1, sentencePhonemes(word).filter((symbol) => /\p{L}/u.test(symbol)).length) + (/[,;:]$/.test(word) ? 3 : 0) })),
+  );
+  const total = plan.flat().reduce((sum, entry) => sum + entry.weight, 0);
+  let time = 0;
+  plan.forEach((sentence, index) => {
+    if (index > 0) {
+      time += SENTENCE_PAUSE_SECONDS;
+    }
+    for (const entry of sentence) {
+      const length = (entry.weight / total) * speaking;
+      words.push({ text: entry.word.replace(/^[¿¡"«(]+|[.,;:!?"»)…]+$/g, ''), start: time, end: time + length });
+      time += length;
+    }
+  });
+  return words;
+}

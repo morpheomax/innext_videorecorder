@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeSpanishText, numberToWords, sentencePhonemes, spanishPhonemes, splitSentences } from './spanish-phonemes';
+import { estimateWordTimings, normalizeSpanishText, numberToWords, sentencePhonemes, spanishPhonemes, splitSentences } from './spanish-phonemes';
 
 // Reference phonemes produced by espeak-ng (es-419), the phonemizer Piper voices were trained with.
 const SENTENCES: Array<[string, string[]]> = [
@@ -177,5 +177,14 @@ describe('spanish phonemes', () => {
   it('splits sentences but not decimals, and spells abbreviations', () => {
     expect(splitSentences('Hola. ¿Cómo estás? Mide 12.5 metros!')).toEqual(['Hola.', '¿Cómo estás?', 'Mide 12.5 metros!']);
     expect(sentencePhonemes('MP4').join('')).toBe('ˌemepˈe kwˈatɾo');
+  });
+
+  it('estimates when each word is said, with the pause between sentences', () => {
+    const words = estimateWordTimings('Hola. El océano produce oxígeno.', 3.28);
+    expect(words.map((word) => word.text)).toEqual(['Hola', 'El', 'océano', 'produce', 'oxígeno']);
+    expect(words[0].start).toBe(0);
+    expect(words[1].start - words[0].end).toBeCloseTo(0.28, 5);
+    expect(words.at(-1)!.end).toBeCloseTo(3.28, 5);
+    expect(words[4].end - words[4].start).toBeGreaterThan(words[1].end - words[1].start);
   });
 });
