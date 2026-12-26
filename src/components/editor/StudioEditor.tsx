@@ -18,7 +18,7 @@ import { SidebarSectionIcon, ToolbarIcon, type SidebarSection } from './EditorIc
 import { EditorTopBar } from './EditorTopBar';
 import { ExportDialog, type ExportSettings } from './ExportDialog';
 import { ClipInspector } from './ClipInspector';
-import { AgentScriptPanel } from './AgentScriptPanel';
+import { AiPanel } from './AiPanel';
 import { AudioOutputSelect } from './AudioOutputSelect';
 import { TimelineTrackRow } from './timeline/TimelineTrackRow';
 import { TIMELINE_LABEL_WIDTH, TIMELINE_TOOLS, type DropIndicator, type TimelineTool } from './timeline/timeline-types';
@@ -74,6 +74,11 @@ import { DEFAULT_FPS, formatTimecode, frameOf, normalizeFps, parseTimecode, PROJ
 import { useEditorProjectStorage } from '../../features/editor/use-editor-project-storage';
 import { buildReelKit, createMotionClip } from '../../features/editor/model/motion-templates';
 import { formatDimensions, socialSafeZones } from '../../features/editor/model/format';
+import { buildCaptionClips, captionGroupsFor, findFillers, freeCaptionTrack, isAutoCaption, timelineWords, transcriptForClip, wordRanges, type CaptionLook, type TimelineWord } from '../../features/editor/model/transcript';
+import { removeRanges } from '../../features/editor/model/range';
+import type { SpeechQuality } from '../../core/speech/models';
+import type { TranscribeProgress } from '../../core/speech/transcriber';
+import { AutoCaptionsBox, TranscriptPanel } from './TranscriptPanel';
 import { EDITOR_SHORTCUTS } from '../../features/shortcuts';
 import { ShortcutsDialog } from '../ui/ShortcutsDialog';
 import { clamp, clipDuration, clipEnd, clipSpeed, isGeneratedClip, isMediaClip, isOverlayClip, isVisualClip, sortClips } from '../../features/editor/timeline-utils';
@@ -330,6 +335,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const [projectFormat, setProjectFormat] = useState<StudioFormat>(initialAsset?.format ?? '16:9');
   const [textDraft, setTextDraft] = useState('Nuevo texto');
   const [captionDraft, setCaptionDraft] = useState('Escribe un subtitulo');
+  const [speechJob, setSpeechJob] = useState<{ label: string; progress: number | null; controller: AbortController } | null>(null);
+  const [speechOptions, setSpeechOptions] = useState<{ language: string; quality: SpeechQuality; look: CaptionLook }>({ language: 'spanish', quality: 'fast', look: 'karaoke' });
   const [exportSettings, setExportSettings] = useState<ExportSettings>({ container: 'mp4', resolution: 1080, fps: 30, quality: 'standard' });
   const exportFormat: ExportFormat = exportSettings.container;
   const exportQuality: ExportQuality = exportSettings.quality;
@@ -2807,6 +2814,138 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     ensureToast(`${imported.length} subtitulos importados de ${file.name}.`);
   }
 
+  /**
+   * Transcribes speech locally (Whisper in a worker): the selected media clip's source, or the
+   * source with the most time on the timeline. The transcript is stored on every clip that uses
+   * that source, as one undo step. Returns the number of words, or null when it did not run.
+   */
+  async function transcribeSpeech(target?: EditorClip | null, options = speechOptions): Promise<{ words: number; clipIds: string[] } | null> {
+    if (speechJob) {
+      ensureToast('Ya hay una transcripcion en curso.');
+      return null;
+    }
+    const withAudio = clipsRef.current.filter((clip) => (clip.kind === 'video' || clip.kind === 'audio') && clip.blob && !clip.reversed);
+    let source = target && withAudio.some((clip) => clip.id === target.id) ? target.blob : null;
+    if (!source) {
+      const totals = new Map<Blob, number>();
+      withAudio.filter((clip) => !clip.muted).forEach((clip) => clip.blob && totals.set(clip.blob, (totals.get(clip.blob) ?? 0) + clipDuration(clip)));
+      source = [...totals.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+    }
+    if (!source) {
+      ensureToast('No hay video ni audio con voz para transcribir.');
+      return null;
+    }
+    const users = withAudio.filter((clip) => clip.blob === source);
+    const from = Math.min(...users.map((clip) => clip.trimStart));
+    const to = Math.max(...users.map((clip) => clip.trimEnd));
+    const controller = new AbortController();
+    const label = (progress: TranscribeProgress) =>
+      progress.phase === 'decoding'
+        ? 'Extrayendo el audio...'
+        : progress.phase === 'download'
+          ? `Descargando el modelo (solo la primera vez): ${Math.round(progress.loaded / 1e6)} de ${Math.round(progress.total / 1e6)} MB`
+          : progress.phase === 'loading'
+            ? 'Preparando el modelo...'
+            : `Transcribiendo con ${progress.device === 'webgpu' ? 'la GPU' : 'el procesador'}...`;
+    setSpeechJob({ label: 'Extrayendo el audio...', progress: null, controller });
+    try {
+      const { transcribeMedia, SPEECH_MODELS } = await import('../../core/speech/transcriber');
+      const result = await transcribeMedia(source, from, to, options, (progress) => {
+        setSpeechJob((current) => current && { ...current, label: label(progress), progress: progress.phase === 'download' && progress.total > 0 ? progress.loaded / progress.total : null });
+      }, controller.signal);
+      if (!result) {
+        ensureToast('Este medio no tiene audio que se pueda leer.');
+        return null;
+      }
+      if (result.words.length === 0) {
+        ensureToast('No se reconocio voz en el audio.');
+        return { words: 0, clipIds: [] };
+      }
+      const transcript = { model: SPEECH_MODELS[options.quality].name, language: options.language === 'auto' ? undefined : options.language, words: result.words };
+      const ids = new Set(users.map((clip) => clip.id));
+      endHistoryTransaction();
+      pushHistorySnapshot(clipsRef.current);
+      const next = clipsRef.current.map((clip) => (ids.has(clip.id) ? { ...clip, transcript: transcriptForClip(clip, transcript) } : clip));
+      clipsRef.current = next;
+      setClips(next);
+      ensureToast(`Transcripcion lista: ${result.words.length} palabras.`);
+      return { words: result.words.length, clipIds: [...ids] };
+    } catch (error) {
+      if (controller.signal.aborted) {
+        ensureToast('Transcripcion cancelada.');
+        return null;
+      }
+      ensureToast(`No se pudo transcribir: ${error instanceof Error ? error.message : String(error)}`);
+      throw error;
+    } finally {
+      setSpeechJob(null);
+    }
+  }
+
+  /** Captions from the transcript (transcribing first if needed). Replaces earlier auto captions. */
+  async function addAutoCaptions(look: CaptionLook = speechOptions.look) {
+    if (timelineWords(clipsRef.current).length === 0) {
+      const done = await transcribeSpeech(selectedClip).catch(() => null);
+      if (!done?.words) {
+        return 0;
+      }
+    }
+    const current = clipsRef.current;
+    const groups = captionGroupsFor(current, look, projectFormat);
+    if (groups.length === 0) {
+      ensureToast('La transcripcion no tiene palabras dentro de los clips.');
+      return 0;
+    }
+    const kept = current.filter((clip) => !isAutoCaption(clip) || isTrackLocked(clip.trackId));
+    const start = groups[0].start;
+    const end = groups[groups.length - 1].end;
+    let trackId = freeCaptionTrack(tracks, kept, start, end, Array.from(lockedTrackIds), current.find(isAutoCaption)?.trackId);
+    if (!trackId) {
+      const count = tracks.filter((track) => track.label.startsWith('Subtitulos')).length;
+      const track: EditorTrackDefinition = { id: `overlay-sub-${Date.now()}`, label: count ? `Subtitulos ${count + 1}` : 'Subtitulos', kind: 'overlay' };
+      setTracks((list) => [track, ...list]);
+      trackId = track.id;
+    }
+    const captions = buildCaptionClips(groups, look, projectFormat, trackId, createClipId, projectFps);
+    endHistoryTransaction();
+    pushHistorySnapshot(current);
+    const next = [...kept, ...captions].sort(sortClips);
+    clipsRef.current = next;
+    setClips(next);
+    setActiveSidebarSection('captions');
+    ensureToast(`${captions.length} subtitulos creados desde la voz.`);
+    return captions.length;
+  }
+
+  /** Cuts the time of these transcript words on all unlocked tracks and closes the gaps. */
+  function removeTranscriptWords(words: TimelineWord[], message?: string) {
+    if (words.length === 0) {
+      return false;
+    }
+    const all = timelineWords(clipsRef.current);
+    const trackIds = new Set(tracks.filter((track) => !isTrackLocked(track.id)).map((track) => track.id));
+    const result = removeRanges(clipsRef.current, wordRanges(words, all), trackIds, createClipId, projectFps);
+    if (!result) {
+      ensureToast('Uno de los cortes pasa por una transicion. Quitala o ajusta la seleccion.');
+      return false;
+    }
+    endHistoryTransaction();
+    pushHistorySnapshot(clipsRef.current);
+    clipsRef.current = result.clips;
+    setClips(result.clips);
+    ensureToast(message ?? `${words.length} palabra(s) quitadas (${result.removed.toFixed(1)} s).`);
+    return true;
+  }
+
+  function removeFillerWords() {
+    const fillers = findFillers(timelineWords(clipsRef.current));
+    if (fillers.length === 0) {
+      ensureToast('No se encontraron muletillas.');
+      return;
+    }
+    removeTranscriptWords(fillers, `${fillers.length} muletilla(s) quitadas.`);
+  }
+
   function exportSubtitles(format: 'srt' | 'vtt') {
     const cues = clips
       .filter((clip) => clip.kind === 'text' && clip.caption && clip.text)
@@ -3966,6 +4105,12 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       });
       return id;
     },
+    transcribe: async ({ clipId, language, quality }) => {
+      const target = clipId ? clipsRef.current.find((clip) => clip.id === clipId) ?? null : null;
+      const result = await transcribeSpeech(target, { ...speechOptions, language: language ?? speechOptions.language, quality: quality ?? speechOptions.quality });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return result;
+    },
   };
 
   useEffect(() => installAgentBridge(() => agentEnvRef.current), []);
@@ -3975,11 +4120,14 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     { id: 'audio', label: 'Audio', shortLabel: 'A', hint: 'Musica, locucion y efectos de sonido' },
     { id: 'text', label: 'Texto', shortLabel: 'T', hint: 'Plantillas de titulos y textos libres' },
     { id: 'motion', label: 'Motion', shortLabel: 'Mo', hint: 'Graficos animados: titulos, tercios inferiores, contadores, llamadas a la accion' },
-    { id: 'captions', label: 'Subtitulos', shortLabel: 'CC', hint: 'Escribe, importa o exporta SRT y VTT' },
+    { id: 'captions', label: 'Subtitulos', shortLabel: 'CC', hint: 'Subtitulos automaticos desde la voz, o escribe, importa y exporta SRT y VTT' },
+    { id: 'transcript', label: 'Transcripcion', shortLabel: 'Tx', hint: 'Edita el video como un texto: quita palabras y muletillas' },
     { id: 'transitions', label: 'Transiciones', shortLabel: 'Tr', hint: 'Entradas, salidas y disolvencias' },
     { id: 'effects', label: 'Efectos', shortLabel: 'Fx', hint: 'Looks, efectos y capas de ajuste' },
+    { id: 'ai', label: 'IA', shortLabel: 'IA', hint: 'Edita con Claude o ChatGPT: gratis con tu chat, u opcional con tu API key' },
     { id: 'projects', label: 'Proyectos', shortLabel: 'P', hint: 'Guardados en este navegador' },
   ];
+  const transcriptWords = useMemo(() => timelineWords(clips), [clips]);
   const poolUsage = new Map<string, EditorClip[]>();
   clips.forEach((clip) => {
     const key = poolKeyFor(clip);
@@ -4266,7 +4414,6 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                     </button>
                   </div>
                   <p className="ui-hint">Todo se guarda en este navegador. Exporta un archivo .srproj como respaldo o para moverlo a otro equipo. El borrador se guarda solo mientras trabajas.</p>
-                  <AgentScriptPanel getState={() => agentEnvRef.current?.getState() ?? null} notify={ensureToast} />
                   {projects.length === 0 ? (
                     <div className="rounded-lg border border-dashed border-white/10 bg-slate-950/25 px-4 py-8 text-sm text-slate-400">Aun no hay proyectos guardados en este navegador.</div>
                   ) : (
@@ -4300,6 +4447,35 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                   onImport={(file) => void importSubtitles(file)}
                   onExport={exportSubtitles}
                   onApplyStyleToAll={applyCaptionStyleToAll}
+                  autoCaptions={
+                    <AutoCaptionsBox
+                      options={speechOptions}
+                      onOptionsChange={setSpeechOptions}
+                      job={speechJob}
+                      hasTranscript={transcriptWords.length > 0}
+                      hasAutoCaptions={clips.some(isAutoCaption)}
+                      onRun={() => void addAutoCaptions()}
+                      onCancel={() => speechJob?.controller.abort()}
+                    />
+                  }
+                />
+              ) : null}
+
+              {activeSidebarSection === 'ai' ? <AiPanel getState={() => agentEnvRef.current?.getState() ?? null} notify={ensureToast} /> : null}
+
+              {activeSidebarSection === 'transcript' ? (
+                <TranscriptPanel
+                  words={transcriptWords}
+                  playhead={playhead}
+                  options={speechOptions}
+                  onOptionsChange={setSpeechOptions}
+                  job={speechJob}
+                  onTranscribe={() => void transcribeSpeech(selectedClip).catch(() => undefined)}
+                  onCancel={() => speechJob?.controller.abort()}
+                  onSeek={seekTo}
+                  onRemove={(words) => removeTranscriptWords(words)}
+                  onRemoveFillers={removeFillerWords}
+                  onCopied={() => ensureToast('Texto de la transcripcion copiado.')}
                 />
               ) : null}
 

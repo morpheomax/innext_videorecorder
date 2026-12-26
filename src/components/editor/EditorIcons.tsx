@@ -1,6 +1,6 @@
 import type { EditorClip } from '../../features/editor/types';
 
-export type SidebarSection = 'media' | 'audio' | 'text' | 'motion' | 'captions' | 'transitions' | 'effects' | 'projects';
+export type SidebarSection = 'media' | 'audio' | 'text' | 'motion' | 'captions' | 'transcript' | 'transitions' | 'effects' | 'ai' | 'projects';
 
 export type IconName = 'play' | 'pause' | 'cut' | 'copy' | 'paste' | 'duplicate' | 'rewind-small' | 'forward-small' | 'rewind' | 'forward' | 'select' | 'hand' | 'snap' | 'up' | 'down' | 'close' | 'trash';
 
@@ -58,6 +58,15 @@ export function SidebarSectionIcon({ section }: { section: SidebarSection }) {
           <path d="M13 14h3" />
         </svg>
       );
+    case 'transcript':
+      return (
+        <svg {...commonProps}>
+          <path d="M6 4h9l3 3v13H6z" />
+          <path d="M9 10h6" />
+          <path d="M9 13h6" />
+          <path d="M9 16h3" />
+        </svg>
+      );
     case 'transitions':
       return (
         <svg {...commonProps}>
@@ -70,6 +79,13 @@ export function SidebarSectionIcon({ section }: { section: SidebarSection }) {
       return (
         <svg {...commonProps}>
           <path d="m12 3 2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 15.7 7.2 18l.9-5.4-3.9-3.8 5.4-.8z" />
+        </svg>
+      );
+    case 'ai':
+      return (
+        <svg {...commonProps}>
+          <path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" />
+          <path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z" />
         </svg>
       );
     case 'projects':

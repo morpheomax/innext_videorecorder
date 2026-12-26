@@ -8,6 +8,7 @@ const { current = 'inicio' } = Astro.props;
 const onHome = current === 'inicio';
 const links = [
   { href: onHome ? '#funciones' : '/#funciones', label: 'Funciones' },
+  { href: onHome ? '#ejemplos' : '/#ejemplos', label: 'Ejemplos' },
   { href: onHome ? '#como-funciona' : '/#como-funciona', label: 'Cómo funciona' },
   { href: onHome ? '#preguntas' : '/#preguntas', label: 'Preguntas' },
   { href: '/ayuda/', label: 'Ayuda', id: 'ayuda' },

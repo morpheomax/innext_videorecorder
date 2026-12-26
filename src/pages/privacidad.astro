@@ -7,8 +7,8 @@ import { SITE } from '../site';
 const title = 'Política de privacidad | Studio Recorder';
 const description =
   'Studio Recorder procesa tus grabaciones solo en tu navegador: sin cuentas y sin subir tus videos a ningún servidor. La analítica de visitas solo se activa si la aceptas.';
-const updated = '2026-12-13';
-const updatedLabel = '13 de diciembre de 2026';
+const updated = '2026-12-26';
+const updatedLabel = '26 de diciembre de 2026';
 
 const summary = [
   { title: 'Sin cuentas', text: 'No pedimos nombre, correo ni contraseña.' },
@@ -85,11 +85,21 @@ const breadcrumbSchema = {
         Google trata esos datos según su <a href="https://policies.google.com/privacy" rel="noopener">política de privacidad</a>, y puede procesarlos fuera de tu país. Tienes derecho a acceder, rectificar, suprimir y oponerte al tratamiento de tus datos personales según la Ley 21.719 de Chile y normas equivalentes; para ejercerlo, escríbenos (ver Contacto).
       </p>
 
+      <h2 id="voz">Reconocimiento de voz (subtítulos automáticos)</h2>
+      <p>
+        Si usas <strong>Subtítulos automáticos</strong> o <strong>Transcripción</strong>, el reconocimiento de voz (el modelo Whisper) corre dentro de tu navegador. <strong>Tu audio no sale de tu equipo.</strong> Solo la primera vez, el navegador descarga los archivos del modelo (entre 80 y 230 MB, según la calidad que elijas) desde <strong>Hugging Face</strong> (<code>huggingface.co</code> y su red de distribución). Después quedan guardados en el navegador. Esa descarga no lleva ningún dato tuyo, pero Hugging Face ve tu dirección IP como cualquier sitio que visitas; se rige por su <a href="https://huggingface.co/privacy" rel="noopener">política de privacidad</a>. Si no usas estas funciones, no se descarga nada.
+      </p>
+
+      <h2 id="ia">Edición con IA usando tu API key (opcional)</h2>
+      <p>
+        Si en el panel <strong>IA</strong> usas tu propia API key de Anthropic u OpenAI, el navegador envía directamente a ese proveedor la descripción del proyecto (clips, tiempos y textos), la transcripción si existe y los fotogramas que la IA pida para revisar el resultado; nunca tus archivos de video o audio. Nosotros no recibimos nada de eso ni tu key. La key se guarda en tu navegador solo si marcas «Recordar». Ese uso se rige por la política de privacidad del proveedor que elijas. Con el modo de copiar y pegar, eres tú quien decide qué pegar en tu chat.
+      </p>
+
       <h2>Lo que no hacemos</h2>
       <ul>
         <li>No pedimos registro ni datos personales.</li>
         <li>No usamos píxeles de publicidad ni cookies publicitarias, y sin tu permiso tampoco cookies de medición.</li>
-        <li>Sin tu permiso no cargamos scripts de terceros: los archivos de la aplicación se sirven desde este mismo dominio. Con tu permiso, solo se agregan los de Google Analytics y Google Tag Manager.</li>
+        <li>Sin tu permiso no cargamos scripts de terceros: los archivos de la aplicación se sirven desde este mismo dominio. Con tu permiso, solo se agregan los de Google Analytics y Google Tag Manager. El modelo de voz se descarga de Hugging Face solo cuando pides una transcripción.</li>
         <li>No vendemos información ni compartimos tus archivos, porque nunca los recibimos.</li>
       </ul>
 

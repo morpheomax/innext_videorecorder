@@ -166,15 +166,19 @@ function applyUnitPreset(state: UnitState, preset: TextAnimationPreset, p: numbe
  * State of unit `index` of `count` at `time` seconds into a text that lasts `length` seconds.
  * Units come in one after the other from the start and leave one after the other at the end.
  */
-export function unitStateAt(animation: TextAnimation, index: number, count: number, time: number, length: number): UnitState {
+export function unitStateAt(animation: TextAnimation, index: number, count: number, time: number, length: number, inStart?: number): UnitState {
   const state = restingUnit();
   const { duration, stagger, hasIn, hasOut } = unitTiming(animation, count, length);
   if (hasIn) {
-    applyUnitPreset(state, animation.in!, clamp((time - index * stagger) / duration, 0, 1));
+    // `inStart`: when the word is actually said (captions made from speech).
+    applyUnitPreset(state, animation.in!, clamp((time - (inStart ?? index * stagger)) / duration, 0, 1));
   }
   if (hasOut) {
-    const outStart = length - (duration + stagger * (count - 1));
-    const progress = clamp((time - (outStart + index * stagger)) / duration, 0, 1);
+    // With spoken word times, every word leaves together at the end (never before it is in);
+    // otherwise the units leave one after the other, like they came in.
+    const outStart =
+      inStart !== undefined ? Math.max(length - duration, inStart + duration) : length - (duration + stagger * (count - 1)) + index * stagger;
+    const progress = clamp((time - outStart) / duration, 0, 1);
     applyUnitPreset(state, animation.out!, 1 - progress);
   }
   switch (animation.loop) {
@@ -215,6 +219,17 @@ export function activeWordIndex(words: string[], time: number, length: number) {
     }
   }
   return words.length - 1;
+}
+
+/** Word said at `time` from real word timings: the last one that started (-1 before the first). */
+export function activeTimedWord(times: Array<{ start: number }>, time: number) {
+  let active = -1;
+  times.forEach((word, index) => {
+    if (word.start <= time) {
+      active = index;
+    }
+  });
+  return active;
 }
 
 /** Splits text into graphemes (emoji and accents stay whole). */

@@ -599,11 +599,21 @@ test('an AI agent edits through window.studioRecorder and the script panel', asy
   const frame = await page.evaluate(() => window.studioRecorder!.call('get_frame', { time: 0.5, maxWidth: 320 }));
   expect(frame.image).toMatch(/^data:image\/jpeg;base64,/);
 
-  // A chat assistant's JSON answer, pasted in the Proyectos panel.
-  await page.getByRole('button', { name: 'Proyectos', exact: true }).click();
-  await page.getByLabel('Respuesta JSON de la IA').fill('```json\n[{"tool":"add_text","args":{"text":"Desde el chat","start":2}},{"tool":"add_marker","args":{"time":2.5,"label":"Chat"}}]\n```');
-  await page.getByRole('button', { name: 'Ejecutar script' }).click();
+  // A chat assistant's answer (with prose around the JSON), pasted in the IA panel, reviewed step by step.
+  await page.getByRole('button', { name: 'IA', exact: true }).click();
+  await page
+    .getByLabel('Respuesta JSON de la IA')
+    .fill('Claro, aqui va:\n```json\n[{"tool":"add_text","args":{"text":"Desde el chat","start":2}},{"tool":"add_text","args":{"text":"Paso descartado","start":3}},{"tool":"add_marker","args":{"time":2.5,"label":"Chat"}}]\n```\nSuerte!');
+  await page.getByRole('button', { name: 'Revisar pasos' }).click();
+  await page.getByRole('checkbox', { name: /Incluir paso 2/ }).uncheck();
+  await page.getByRole('button', { name: 'Ejecutar 2 paso(s)' }).click();
   await expect(page.getByLabel('Resultado del script')).toContainText('2. add_marker');
+  const texts = await page.evaluate(() => (window.studioRecorder!.getState()?.clips ?? []).map((clip) => (clip as { text?: string }).text ?? ''));
+  expect(texts).toContain('Desde el chat');
+  expect(texts).not.toContain('Paso descartado');
+  // The optional API mode needs the user's own key before it can run.
+  await page.getByRole('radio', { name: 'Tu API key' }).click();
+  await expect(page.getByRole('button', { name: 'Editar con Claude' })).toBeDisabled();
   await expect(page.getByText('Desde el chat').first()).toBeVisible();
 
   const download = page.waitForEvent('download', { timeout: 90_000 });
@@ -748,4 +758,17 @@ test('motion graphics: templates panel, kinetic text, agent tools and export', a
   const exported = await page.evaluate(() => window.studioRecorder!.call('export_video', { format: 'mp4', resolution: 720 }));
   expect(exported.ok, exported.message).toBe(true);
   expect((await download).suggestedFilename()).toMatch(/\.mp4$/);
+});
+
+test('speech panels: auto captions box and transcript panel without a transcript', async ({ page }) => {
+  await recordClip(page, 2);
+  await openEditor(page);
+  await page.getByRole('button', { name: 'Subtitulos', exact: true }).click();
+  await expect(page.getByText('Subtitulos automaticos', { exact: true })).toBeVisible();
+  await page.getByRole('radio', { name: 'Palabra por palabra' }).click();
+  await expect(page.getByRole('button', { name: 'Generar subtitulos desde la voz' })).toBeVisible();
+  await page.getByRole('button', { name: 'Transcripcion', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Transcribir la voz' })).toBeVisible();
+  const transcript = await page.evaluate(() => window.studioRecorder!.call('get_transcript', {}));
+  expect(transcript.message).toMatch(/transcribe/);
 });

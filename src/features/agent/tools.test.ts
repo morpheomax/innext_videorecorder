@@ -51,6 +51,7 @@ function makeEnv(clips: EditorClip[] = []) {
     captureFrame: async () => 'data:image/jpeg;base64,AAAA',
     getPeaks: async () => null,
     addTrack: () => 'overlay-2',
+    transcribe: async () => null,
   };
   return { env, state, commits };
 }
@@ -326,5 +327,95 @@ describe('reel kit tool', () => {
   it('needs a video on the timeline', async () => {
     const { env } = makeEnv();
     expect((await runTool('add_reel_kit', {}, env)).ok).toBe(false);
+  });
+});
+
+describe('speech tools', () => {
+  const words = [
+    { text: 'Hola', start: 0, end: 0.4 },
+    { text: 'eh', start: 0.8, end: 1 },
+    { text: 'bienvenidos.', start: 1.4, end: 2 },
+    { text: 'Hoy', start: 3, end: 3.3 },
+    { text: 'vemos', start: 3.4, end: 3.8 },
+    { text: 'esto', start: 3.9, end: 4.3 },
+  ];
+  const transcribed = () => [videoClip('a', 0, 10, { transcript: { model: 'whisper-base', words } })];
+
+  it('reads the transcript with timeline times and flags fillers', async () => {
+    const { env } = makeEnv(transcribed());
+    const result = await runTool('get_transcript', {}, env);
+    const data = result.data as { text: string; words: Array<{ text: string; filler?: boolean; index: number }> };
+    expect(data.text).toBe('Hola eh bienvenidos. Hoy vemos esto');
+    expect(data.words.find((word) => word.text === 'eh')?.filler).toBe(true);
+    const empty = await runTool('get_transcript', {}, makeEnv([videoClip('a', 0, 10)]).env);
+    expect(empty.message).toMatch(/transcribe/);
+  });
+
+  it('creates auto captions with word timings and replaces them on a second run', async () => {
+    const { env, state, commits } = makeEnv(transcribed());
+    await runTool('auto_captions', { look: 'word-pop' }, env);
+    const first = state.clips.filter((clip) => clip.caption);
+    expect(first.length).toBeGreaterThanOrEqual(2);
+    expect(first[0].words?.length).toBeGreaterThan(0);
+    expect(first[0].textAnimation?.unit).toBe('word');
+    await runTool('auto_captions', { look: 'plain' }, env);
+    const second = state.clips.filter((clip) => clip.caption);
+    expect(second.length).toBe(first.length);
+    expect(second.every((clip) => !clip.textAnimation)).toBe(true);
+    expect(commits).toHaveLength(2);
+  });
+
+  it('refuses auto captions without a transcript', async () => {
+    const { env } = makeEnv([videoClip('a', 0, 10)]);
+    expect((await runTool('auto_captions', {}, env)).message).toMatch(/transcribe/);
+  });
+
+  it('removes words and fillers in one undo step', async () => {
+    const { env, state, commits } = makeEnv(transcribed());
+    await runTool('remove_words', { words: [{ clipId: 'a', index: 5 }], fillers: true }, env);
+    expect(commits).toHaveLength(1);
+    const rest = (await runTool('get_transcript', {}, env)).data as { text: string };
+    expect(rest.text).toBe('Hola bienvenidos. Hoy vemos');
+    const end = Math.max(...state.clips.map((clip) => clip.startTime + (clip.trimEnd - clip.trimStart)));
+    expect(end).toBeLessThan(10);
+    expect((await runTool('remove_words', { words: [{ clipId: 'a', index: 99 }] }, env)).message).toMatch(/get_transcript/);
+  });
+
+  it('removes several ranges at once', async () => {
+    const { env, state, commits } = makeEnv([videoClip('a', 0, 10)]);
+    await runTool('remove_ranges', { ranges: [{ start: 1, end: 2 }, { start: 4, end: 5 }] }, env);
+    expect(commits).toHaveLength(1);
+    expect(Math.max(...state.clips.map((clip) => clip.startTime + clip.trimEnd - clip.trimStart))).toBeCloseTo(8);
+  });
+
+  it('reports when there is nothing to transcribe', async () => {
+    const { env } = makeEnv([videoClip('a', 0, 10)]);
+    expect((await runTool('transcribe', {}, env)).message).toMatch(/Nothing was transcribed/);
+    expect((await runTool('transcribe', { clipId: 'nope' }, env)).message).toMatch(/No clip/);
+  });
+});
+
+describe('new overlay clips are never hidden', () => {
+  it('puts titles and the reel kit above a full-frame graphic', async () => {
+    const { env, state } = makeEnv([videoClip('v1', 0, 10)]);
+    const tracks: string[] = [];
+    env.addTrack = () => {
+      const id = `overlay-new-${tracks.length}`;
+      tracks.push(id);
+      state.tracks = [{ id, label: 'Overlay', kind: 'overlay' }, ...state.tracks];
+      return id;
+    };
+    // A background on the top overlay track hides every track below it.
+    const topOverlay = state.tracks.find((track) => track.kind === 'overlay')!.id;
+    await runTool('add_motion', { elements: [{ type: 'rect', x: 0.5, y: 0.5, width: 1, height: 1, color: '#000' }], start: 0, duration: 10, trackId: topOverlay }, env);
+    const text = await runTool('add_text', { text: 'Encima', start: 1, duration: 2 }, env);
+    expect(text.ok).toBe(true);
+    const textTrack = state.clips.find((clip) => clip.text === 'Encima')!.trackId;
+    expect(state.tracks.findIndex((track) => track.id === textTrack)).toBeLessThan(state.tracks.findIndex((track) => track.id === topOverlay));
+    const kit = await runTool('add_reel_kit', { hook: 'Gancho' }, env);
+    const kitTracks = (kit.data as { tracks: { titles: string; progress: string } }).tracks;
+    for (const id of [kitTracks.titles, kitTracks.progress]) {
+      expect(state.tracks.findIndex((track) => track.id === id)).toBeLessThan(state.tracks.findIndex((track) => track.id === topOverlay));
+    }
   });
 });

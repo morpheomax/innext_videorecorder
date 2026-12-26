@@ -70,6 +70,17 @@ export function parseScript(input: ScriptStep[] | { steps: ScriptStep[] } | stri
   });
 }
 
+/** The JSON part of a chat answer: a fenced block or the outermost [...] / {...}. */
+export function extractScript(answer: string) {
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(answer);
+  if (fenced) {
+    return fenced[1];
+  }
+  const start = answer.search(/[[{]/);
+  const end = Math.max(answer.lastIndexOf(']'), answer.lastIndexOf('}'));
+  return start >= 0 && end > start ? answer.slice(start, end + 1) : answer;
+}
+
 /** Runs steps in order; stops at the first failure. */
 export async function runScript(steps: ScriptStep[], call: (name: string, args?: Record<string, unknown>) => Promise<AgentResult>): Promise<ScriptReport> {
   const results: ScriptReport['results'] = [];

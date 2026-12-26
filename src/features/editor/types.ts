@@ -213,6 +213,21 @@ export interface MotionScene {
   elements: MotionElement[];
 }
 
+/** A spoken word with its times in seconds. */
+export interface TranscriptWord {
+  text: string;
+  start: number;
+  end: number;
+}
+
+/** Speech recognized in a media clip. Word times are seconds of the source media. */
+export interface ClipTranscript {
+  language?: string;
+  /** Model that made it (whisper-base, whisper-small). */
+  model: string;
+  words: TranscriptWord[];
+}
+
 export interface EditorClip {
   id: string;
   name: string;
@@ -253,6 +268,10 @@ export interface EditorClip {
   textAnimation?: TextAnimation;
   /** Motion graphics (motion clips). */
   motion?: MotionScene;
+  /** Speech recognized in this media clip (auto captions, edit by text). */
+  transcript?: ClipTranscript;
+  /** Captions made from speech: when each word is said, seconds from the clip start (karaoke). */
+  words?: TranscriptWord[];
   /** How media fills the frame before scaling. Defaults to cover on V1, contain elsewhere. */
   fit?: 'cover' | 'contain';
   /** Marks subtitle clips (imported from or exported to SRT/VTT). */

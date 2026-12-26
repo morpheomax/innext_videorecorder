@@ -625,6 +625,7 @@ function drawText(ctx: Canvas2D, layer: RenderLayer, frame: FrameSize, transform
       shadow: style.shadow,
       box: style.box !== false && clip.background !== 'transparent' ? clip.background ?? 'rgba(2, 6, 23, 0.55)' : null,
       animation: clip.textAnimation,
+      wordTimes: clip.words,
       reveal: layer.textReveal,
       time: layer.mediaTime,
       length: Math.max(0.01, clip.trimEnd),

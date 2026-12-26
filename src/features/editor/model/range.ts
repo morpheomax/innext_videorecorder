@@ -1,5 +1,5 @@
 /** In/out range operations: export a range, lift (leave a gap) and extract (close the gap). */
-import { isValidTrackLayout, withEndEdge, withStartEdge } from './edit-ops';
+import { isValidTrackLayout, MIN_CLIP_LENGTH, withEndEdge, withStartEdge } from './edit-ops';
 import { snapToFrame } from './time';
 import { clipEnd, sortClips } from '../timeline-utils';
 import type { EditorClip, EditorTrackId } from '../types';
@@ -59,8 +59,10 @@ export function liftRange(clips: EditorClip[], range: TimeRange, trackIds: Set<E
     if (!trackIds.has(clip.trackId) || !overlaps(clip, range)) {
       return [clip];
     }
-    const [before] = cutClip(clip, range.start, makeId());
-    const [, after] = cutClip(clip, range.end, makeId());
+    // Slivers shorter than a clip can be (a frame of a caption next to a cut) are dropped.
+    const keep = (part: EditorClip | null) => (part && clipEnd(part) - part.startTime >= MIN_CLIP_LENGTH - EPS ? part : null);
+    const before = keep(cutClip(clip, range.start, makeId())[0]);
+    const after = keep(cutClip(clip, range.end, makeId())[1]);
     // The piece before keeps the clip id; the piece after only gets a new one when both remain.
     return [before, after && !before ? { ...after, id: clip.id } : after].filter((part): part is EditorClip => part !== null);
   });
@@ -78,4 +80,32 @@ export function extractRange(clips: EditorClip[], range: TimeRange, trackIds: Se
     trackIds.has(clip.trackId) && clip.startTime >= range.end - EPS ? { ...clip, startTime: snapToFrame(Math.max(0, clip.startTime - length), fps) } : clip,
   );
   return [...trackIds].every((trackId) => isValidTrackLayout(next.filter((clip) => clip.trackId === trackId))) ? next.sort(sortClips) : null;
+}
+
+/**
+ * Removes several ranges, last to first so earlier times stay valid, closing the gaps (ripple)
+ * or leaving them. Overlapping ranges are merged. Null if any cut would split a transition.
+ */
+export function removeRanges(clips: EditorClip[], ranges: TimeRange[], trackIds: Set<EditorTrackId>, makeId: () => string, fps: number, ripple = true) {
+  const merged: TimeRange[] = [];
+  for (const range of [...ranges].filter((entry) => entry.end - entry.start > EPS).sort((a, b) => a.start - b.start)) {
+    const last = merged[merged.length - 1];
+    if (last && range.start <= last.end + EPS) {
+      last.end = Math.max(last.end, range.end);
+    } else {
+      merged.push({ ...range });
+    }
+  }
+  let next: EditorClip[] | null = clips;
+  for (const raw of [...merged].reverse()) {
+    const range = { start: snapToFrame(raw.start, fps), end: snapToFrame(raw.end, fps) };
+    if (range.end - range.start < 1 / fps - EPS) {
+      continue;
+    }
+    next = ripple ? extractRange(next, range, trackIds, makeId, fps) : liftRange(next, range, trackIds, makeId);
+    if (!next) {
+      return null;
+    }
+  }
+  return { clips: next, removed: merged.reduce((total, range) => total + (range.end - range.start), 0), count: merged.length };
 }

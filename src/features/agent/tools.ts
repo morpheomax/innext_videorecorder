@@ -21,7 +21,9 @@ import { CAPTION_STYLE, TEXT_TEMPLATES } from '../editor/model/presets';
 import { ELEMENT_ANIMATIONS, ELEMENT_LOOPS, hasTextAnimation, TEXT_ANIMATION_PRESETS, TEXT_ANIMATION_STYLES, TEXT_HIGHLIGHT_MODES, TEXT_LOOP_PRESETS } from '../editor/model/motion';
 import { buildReelKit, createMotionClip, MOTION_TEMPLATES, type MotionTemplateParams } from '../editor/model/motion-templates';
 import { socialSafeZones } from '../editor/model/format';
-import { extractRange, liftRange } from '../editor/model/range';
+import { extractRange, liftRange, removeRanges } from '../editor/model/range';
+import { buildCaptionClips, CAPTION_LOOKS, captionGroupsFor, findFillers, freeCaptionTrack, isAutoCaption, timelineWords, wordRanges, type CaptionLook, type TimelineWord } from '../editor/model/transcript';
+import { SPEECH_LANGUAGES } from '../../core/speech/models';
 import { formatTimecode, parseTimecode, PROJECT_FPS_OPTIONS, snapToFrame } from '../editor/model/time';
 import { splitClipAt } from '../editor/timeline-ops';
 import { clipDuration, clipEnd, clipSpeed, isGeneratedClip, isMediaClip, isOverlayClip, isVisualClip, sortClips } from '../editor/timeline-utils';
@@ -94,6 +96,11 @@ export interface AgentEnv {
   /** Peak levels (0..1, 50 per second of source media) of a clip's media, or null. */
   getPeaks(clipId: string): Promise<Float32Array | null>;
   addTrack(kind: 'video' | 'audio' | 'overlay'): string;
+  /**
+   * Recognizes speech locally (Whisper) in a clip's source, or the main voice source, and stores
+   * the transcript on the clips (one undo step). Null when there is no audio.
+   */
+  transcribe(options: { clipId?: string; language?: string; quality?: 'fast' | 'accurate' }): Promise<{ words: number; clipIds: string[] } | null>;
 }
 
 export interface AgentResult {
@@ -157,7 +164,35 @@ function assertUnlocked(state: AgentState, trackId: string) {
   }
 }
 
-function resolveTrack(state: AgentState, kind: EditorClip['kind'], requested: unknown, start: number, length: number) {
+/**
+ * Unlocked overlay tracks free between two times that draw above every overlay clip in that
+ * time (tracks are listed top first), so a new title is never hidden under a full-frame graphic.
+ */
+function overlayTracksOnTop(state: AgentState, start: number, end: number, exclude: string[] = []) {
+  const found: string[] = [];
+  for (const track of state.tracks) {
+    if (track.kind !== 'overlay') {
+      continue;
+    }
+    if (state.clips.some((clip) => clip.trackId === track.id && clip.startTime < end - 1e-6 && clipEnd(clip) > start + 1e-6)) {
+      break;
+    }
+    if (!state.lockedTrackIds.includes(track.id) && !exclude.includes(track.id)) {
+      found.push(track.id);
+    }
+  }
+  return found;
+}
+
+/**
+ * Track for a new clip: the requested one, or a free compatible one. Overlay clips (text,
+ * motion) go on a track above whatever is already showing at that time; `addTrack` creates one
+ * on top when there is none.
+ */
+function resolveTrack(state: AgentState, kind: EditorClip['kind'], requested: unknown, start: number, length: number, addTrack?: () => string) {
+  if (requested === undefined && addTrack && trackKindFor(kind) === 'overlay') {
+    return overlayTracksOnTop(state, start, start + Math.max(length, 1e-3))[0] ?? addTrack();
+  }
   const tracks = compatibleTracks(state, kind);
   if (tracks.length === 0) {
     throw new ToolError(`There is no ${trackKindFor(kind)} track. Call add_track first.`);
@@ -206,6 +241,8 @@ function describeClip(clip: EditorClip, fps: number) {
     timecode: `${formatTimecode(clip.startTime, fps)} - ${formatTimecode(clipEnd(clip), fps)}`,
     ...(isMediaClip(clip) ? { sourceIn: round(clip.trimStart), sourceOut: round(clip.trimEnd), sourceDuration: round(clip.duration) } : {}),
     ...(clip.text ? { text: clip.text } : {}),
+    ...(clip.transcript?.words.length ? { transcribedWords: clip.transcript.words.length } : {}),
+    ...(clip.words?.length ? { autoCaption: true } : {}),
     ...(clip.caption ? { caption: true } : {}),
     ...(clipSpeed(clip) !== 1 ? { speed: clipSpeed(clip) } : {}),
     ...(clip.reversed ? { reversed: true } : {}),
@@ -483,6 +520,8 @@ export const AGENT_TOOLS: AgentTool[] = [
         textAnimationPresets: TEXT_ANIMATION_PRESETS.map((entry) => entry.value),
         textLoops: TEXT_LOOP_PRESETS.map((entry) => entry.value),
         textHighlights: TEXT_HIGHLIGHT_MODES.map((entry) => entry.value),
+        captionLooks: CAPTION_LOOKS.map((look) => ({ id: look.id, hint: look.hint })),
+        speech: { languages: SPEECH_LANGUAGES.map((language) => language.value), note: 'transcribe runs Whisper in the browser: free and private. Then get_transcript, auto_captions, remove_words.' },
         socialSafeZones: { '9:16': socialSafeZones('9:16'), note: 'Frame fractions that Reels, TikTok and Shorts cover with their interface in vertical video. Keep text and faces out of them.' },
       },
     }),
@@ -525,6 +564,168 @@ export const AGENT_TOOLS: AgentTool[] = [
         }
       }
       return { ok: true, message: found.length ? `${found.length} silent range(s).` : 'No silences found.', data: { silences: found } };
+    },
+  },
+  {
+    name: 'transcribe',
+    title: 'Transcribir la voz',
+    description:
+      'Recognizes the speech of a video/audio clip with Whisper running locally in the browser (free, private; the first run downloads the model, ~80 MB fast / ~230 MB accurate). Without clipId it uses the source with the most time on the timeline. Then use get_transcript, auto_captions or remove_words. Can take a while on long videos.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        clipId: { type: 'string', description: 'A video or audio clip; every clip of the same source gets the transcript.' },
+        language: { type: 'string', enum: SPEECH_LANGUAGES.map((language) => language.value), description: 'Spoken language. Default spanish. "auto" detects it (less reliable).' },
+        quality: { type: 'string', enum: ['fast', 'accurate'], description: 'fast = whisper-base (default), accurate = whisper-small.' },
+      },
+      additionalProperties: false,
+    },
+    run: async (args, env) => {
+      if (args.clipId) {
+        const clip = findClip(env.getState(), args.clipId);
+        if (clip.kind !== 'video' && clip.kind !== 'audio') {
+          throw new ToolError(`Clip "${clip.id}" is ${clip.kind}: only video and audio clips have speech.`);
+        }
+      }
+      const result = await env.transcribe({ clipId: args.clipId as string | undefined, language: (args.language as string | undefined) ?? 'spanish', quality: (args.quality as 'fast' | 'accurate' | undefined) ?? 'fast' });
+      if (!result) {
+        throw new ToolError('Nothing was transcribed: no clip with readable audio (or another transcription is running).');
+      }
+      return { ok: true, message: result.words ? `Transcribed ${result.words} words; stored on ${result.clipIds.length} clip(s). Read them with get_transcript.` : 'No speech was recognized.', data: result };
+    },
+  },
+  {
+    name: 'get_transcript',
+    title: 'Leer la transcripcion',
+    description:
+      'Returns the transcribed words on the timeline (after transcribe): text, start/end in timeline seconds, the clip and word index (to pass to remove_words) and filler=true for hesitations (eh, em, "este" between pauses). Also the plain text. Use it to find where things are said, cut mistakes, or pick highlights for a short.',
+    inputSchema: { type: 'object', properties: { start: time('From this timeline time.'), end: time('Up to this timeline time.') }, additionalProperties: false },
+    readOnly: true,
+    run: (args, env) => {
+      const state = env.getState();
+      const from = args.start === undefined ? 0 : seconds(args.start, state.fps, 'start');
+      const to = args.end === undefined ? Infinity : seconds(args.end, state.fps, 'end');
+      const all = timelineWords(state.clips);
+      if (all.length === 0) {
+        return { ok: true, message: 'There is no transcript yet. Call transcribe first.', data: { words: [], text: '' } };
+      }
+      const fillers = new Set(findFillers(all).map((word) => `${word.clipId}:${word.index}`));
+      const words = all.filter((word) => word.end > from && word.start < to);
+      return {
+        ok: true,
+        message: `${words.length} word(s)${fillers.size ? `, ${fillers.size} filler(s) in the whole transcript` : ''}.`,
+        data: {
+          text: words.map((word) => word.text).join(' '),
+          words: words.map((word) => ({ text: word.text, start: round(word.start), end: round(word.end), clipId: word.clipId, index: word.index, ...(fillers.has(`${word.clipId}:${word.index}`) ? { filler: true } : {}) })),
+        },
+      };
+    },
+  },
+  {
+    name: 'auto_captions',
+    title: 'Subtitulos automaticos',
+    description:
+      'Creates captions from the transcript (call transcribe first), timed word by word. look: plain (sentence on a dark box), karaoke (big text, a colored box follows the spoken word) or word-pop (each word pops in when said, reel style). Replaces earlier auto captions. In 9:16 they sit above the app buttons. Change their style later with update_clip / set_text_animation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        look: { type: 'string', enum: CAPTION_LOOKS.map((look) => look.id), description: 'Default karaoke.' },
+        maxChars: { type: 'integer', minimum: 8, maximum: 90, description: 'Most characters per caption.' },
+      },
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const look = (args.look as CaptionLook | undefined) ?? 'karaoke';
+      if (timelineWords(state.clips).length === 0) {
+        throw new ToolError('There is no transcript yet. Call transcribe first.');
+      }
+      const groups = captionGroupsFor(state.clips, look, state.format, args.maxChars as number | undefined);
+      if (groups.length === 0) {
+        throw new ToolError('The transcript has no words inside the clips on the timeline.');
+      }
+      const kept = state.clips.filter((clip) => !isAutoCaption(clip) || state.lockedTrackIds.includes(clip.trackId));
+      const start = groups[0].start;
+      const end = groups[groups.length - 1].end;
+      const trackId = freeCaptionTrack(state.tracks, kept, start, end, state.lockedTrackIds, state.clips.find(isAutoCaption)?.trackId) ?? env.addTrack('overlay');
+      const captions = buildCaptionClips(groups, look, state.format, trackId, () => env.makeId('cap'), state.fps);
+      env.commit({ clips: [...kept, ...captions].sort(sortClips), select: captions.slice(0, 1).map((clip) => clip.id) });
+      return { ok: true, message: `${captions.length} caption(s) (${look}) on ${trackId}.`, data: { clipIds: captions.map((clip) => clip.id), trackId } };
+    },
+  },
+  {
+    name: 'remove_words',
+    title: 'Quitar palabras',
+    description:
+      'Edit by text: cuts the time of transcript words from all unlocked tracks and closes the gaps (cuts land in the silence between words). Pass words from get_transcript ({clipId, index}) and/or fillers=true to remove every filler word. One undo step.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        words: { type: 'array', items: { type: 'object', properties: { clipId: { type: 'string' }, index: { type: 'integer', minimum: 0 } }, required: ['clipId', 'index'], additionalProperties: false } },
+        fillers: { type: 'boolean', description: 'Also remove every filler word.' },
+      },
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const all = timelineWords(state.clips);
+      if (all.length === 0) {
+        throw new ToolError('There is no transcript yet. Call transcribe first.');
+      }
+      const byKey = new Map(all.map((word) => [`${word.clipId}:${word.index}`, word]));
+      const chosen = new Map<string, TimelineWord>();
+      for (const entry of (args.words as Array<{ clipId: string; index: number }> | undefined) ?? []) {
+        const word = byKey.get(`${entry.clipId}:${entry.index}`);
+        if (!word) {
+          throw new ToolError(`Word ${entry.index} of clip "${entry.clipId}" is not on the timeline. Read get_transcript again (cuts change it).`);
+        }
+        chosen.set(`${word.clipId}:${word.index}`, word);
+      }
+      if (args.fillers) {
+        findFillers(all).forEach((word) => chosen.set(`${word.clipId}:${word.index}`, word));
+      }
+      if (chosen.size === 0) {
+        return { ok: true, message: args.fillers ? 'No filler words found.' : 'No words given.' };
+      }
+      const trackIds = new Set(state.tracks.filter((track) => !state.lockedTrackIds.includes(track.id)).map((track) => track.id));
+      const result = removeRanges(state.clips, wordRanges([...chosen.values()], all), trackIds, () => env.makeId('clip'), state.fps);
+      if (!result) {
+        throw new ToolError('A cut would go through a transition. Remove the transition first.');
+      }
+      env.commit({ clips: result.clips });
+      return { ok: true, message: `Removed ${chosen.size} word(s): ${result.count} cut(s), ${round(result.removed)} s shorter.` };
+    },
+  },
+  {
+    name: 'remove_ranges',
+    title: 'Quitar varios tramos',
+    description: 'Like remove_range for several timeline ranges at once (e.g. every pause from find_silences, or sentences found with get_transcript), applied from last to first so the times you pass stay valid. One undo step.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ranges: { type: 'array', minItems: 1, items: { type: 'object', properties: { start: time('Range start.'), end: time('Range end.') }, required: ['start', 'end'], additionalProperties: false } },
+        closeGap: { type: 'boolean', description: 'Default true.' },
+      },
+      required: ['ranges'],
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const ranges = (args.ranges as Array<{ start: number | string; end: number | string }>).map((range) => {
+        const start = seconds(range.start, state.fps, 'start');
+        const end = seconds(range.end, state.fps, 'end');
+        if (end <= start) {
+          throw new ToolError('Each range must end after it starts.');
+        }
+        return { start, end };
+      });
+      const trackIds = new Set(state.tracks.filter((track) => !state.lockedTrackIds.includes(track.id)).map((track) => track.id));
+      const result = removeRanges(state.clips, ranges, trackIds, () => env.makeId('clip'), state.fps, args.closeGap !== false);
+      if (!result) {
+        throw new ToolError('A range cuts through a transition. Move it outside the overlap.');
+      }
+      env.commit({ clips: result.clips });
+      return { ok: true, message: `Removed ${result.count} range(s), ${round(result.removed)} s${args.closeGap === false ? ' (gaps left)' : ''}.` };
     },
   },
   {
@@ -611,7 +812,7 @@ export const AGENT_TOOLS: AgentTool[] = [
         ...(args.fontSize !== undefined ? { fontSize: Number(args.fontSize) } : {}),
         ...(args.color !== undefined ? { color: String(args.color) } : {}),
       };
-      clip.trackId = resolveTrack(state, 'text', args.trackId, start, length);
+      clip.trackId = resolveTrack(state, 'text', args.trackId, start, length, () => env.addTrack('overlay'));
       const { clips, placed, adjusted } = placeNew(state, clip);
       env.commit({ clips, select: [placed.id] });
       return { ok: true, message: `Text added on ${placed.trackId} at ${formatTimecode(placed.startTime, state.fps)}${adjusted ? ' (moved to the nearest free spot)' : ''}.`, data: { clipId: placed.id } };
@@ -636,7 +837,10 @@ export const AGENT_TOOLS: AgentTool[] = [
     run: (args, env) => {
       const state = env.getState();
       const items = args.captions as Array<{ text: string; start: number | string; end: number | string }>;
-      const trackId = resolveTrack(state, 'text', undefined, seconds(items[0].start, state.fps, 'start'), 0.1);
+      const first = seconds(items[0].start, state.fps, 'start');
+      const last = Math.max(...items.map((item) => seconds(item.end, state.fps, 'end')));
+      // Captions stay on one track (they must not overlap); the first ones go above what is showing.
+      const trackId = state.clips.find((clip) => clip.caption && !state.lockedTrackIds.includes(clip.trackId))?.trackId ?? resolveTrack(state, 'text', undefined, first, Math.max(0.1, last - first), () => env.addTrack('overlay'));
       let clips = state.clips;
       const ids: string[] = [];
       for (const item of items) {
@@ -710,7 +914,7 @@ export const AGENT_TOOLS: AgentTool[] = [
       if (typeof args.name === 'string' && args.name.trim()) {
         clip.name = args.name.trim();
       }
-      clip.trackId = resolveTrack(state, 'motion', args.trackId, start, length);
+      clip.trackId = resolveTrack(state, 'motion', args.trackId, start, length, () => env.addTrack('overlay'));
       const { clips, placed, adjusted } = placeNew(state, clip);
       env.commit({ clips, select: [placed.id] });
       return {
@@ -785,11 +989,11 @@ export const AGENT_TOOLS: AgentTool[] = [
         throw new ToolError('Put the video on the timeline first: the structure fits its length.');
       }
       const kit = buildReelKit(state.format, length, { hook: args.hook as string | undefined, cta: args.cta as string | undefined, accentColor: args.accentColor as string | undefined }, () => env.makeId('motion'));
-      const freeTrack = (ranges: EditorClip[], exclude: string[]) =>
-        state.tracks.find((track) => track.kind === 'overlay' && !exclude.includes(track.id) && !state.lockedTrackIds.includes(track.id) && !state.clips.some((clip) => clip.trackId === track.id && ranges.some((range) => clip.startTime < clipEnd(range) - 1e-6 && clipEnd(clip) > range.startTime + 1e-6)))?.id;
-      const titlesTrack = freeTrack(kit.titles, []) ?? env.addTrack('overlay');
+      // Above anything already showing (e.g. a full-frame background), or on new tracks on top.
+      const span = (clips: EditorClip[]) => [Math.min(...clips.map((clip) => clip.startTime)), Math.max(...clips.map(clipEnd))] as const;
+      const titlesTrack = overlayTracksOnTop(state, ...span(kit.titles))[0] ?? env.addTrack('overlay');
       state = env.getState();
-      const progressTrack = freeTrack([kit.progress], [titlesTrack]) ?? env.addTrack('overlay');
+      const progressTrack = overlayTracksOnTop(state, ...span([kit.progress]), [titlesTrack])[0] ?? env.addTrack('overlay');
       state = env.getState();
       const added = [...kit.titles.map((clip) => ({ ...clip, trackId: titlesTrack })), { ...kit.progress, trackId: progressTrack }];
       env.commit({ clips: [...state.clips, ...added].sort(sortClips), select: [added[0].id] });

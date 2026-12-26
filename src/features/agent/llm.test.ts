@@ -1,0 +1,115 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { EDITOR_TRACKS } from '../editor/tracks';
+import type { EditorClip } from '../editor/types';
+import { extractScript, parseScript } from './bridge';
+import { buildTaskMessage, transcriptDigest, type AgentEvent } from './llm';
+import { buildAgentPrompt } from './prompt';
+import type { AgentResult, AgentState } from './tools';
+
+const create = vi.fn();
+vi.mock('@anthropic-ai/sdk', () => ({
+  default: class {
+    beta = { messages: { create } };
+  },
+}));
+
+function state(clips: EditorClip[] = []): AgentState {
+  return { name: 'P', format: '9:16', fps: 30, playhead: 0, duration: 10, isPlaying: false, clips, tracks: [...EDITOR_TRACKS], lockedTrackIds: [], markers: [], inPoint: null, outPoint: null, media: [], selectedClipIds: [] };
+}
+
+const spoken: EditorClip = {
+  id: 'a', name: 'a', kind: 'video', trackId: 'video-1', startTime: 0, trimStart: 0, trimEnd: 10, duration: 10, volume: 1, muted: false,
+  transcript: { model: 'whisper-base', words: [{ text: 'Hola', start: 0.5, end: 0.9 }, { text: 'mundo.', start: 1, end: 1.4 }, { text: 'Chao', start: 3, end: 3.3 }] },
+};
+
+afterEach(() => {
+  create.mockReset();
+  vi.unstubAllGlobals();
+});
+
+describe('prompts', () => {
+  it('pulls the JSON out of a chat answer with prose around it', () => {
+    expect(parseScript(extractScript('Claro:\n```json\n[{"tool":"add_marker","args":{"time":1}}]\n```\nListo'))).toEqual([{ tool: 'add_marker', args: { time: 1 } }]);
+    expect(parseScript(extractScript('Aqui: [{"tool":"add_marker","args":{"time":2}}] eso es todo'))[0].args).toEqual({ time: 2 });
+  });
+
+  it('includes the transcript with times in the task and the copy/paste prompt', () => {
+    expect(transcriptDigest(state([spoken]))).toBe('[0.5] Hola mundo.\n[3.0] Chao');
+    const task = buildTaskMessage(state([spoken]), 'quita la pausa');
+    expect(task).toContain('Request: quita la pausa');
+    expect(task).toContain('"transcribedWords":3');
+    expect(task).not.toContain('"words"');
+    const prompt = buildAgentPrompt(state([spoken]), 'x');
+    expect(prompt).toContain('[0.5] Hola mundo.');
+    expect(prompt).not.toContain('"tool":"get_project"');
+    expect(prompt).toContain('"tool":"remove_ranges"');
+  });
+});
+
+describe('Claude agent loop', () => {
+  it('runs tool calls, sends all results back in one message with images, and stops at end_turn', async () => {
+    create
+      .mockResolvedValueOnce({
+        stop_reason: 'tool_use',
+        content: [
+          { type: 'text', text: 'Voy.' },
+          { type: 'tool_use', id: 't1', name: 'add_marker', input: { time: 1 } },
+          { type: 'tool_use', id: 't2', name: 'get_frame', input: { time: 1 } },
+        ],
+      })
+      .mockResolvedValueOnce({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'Listo.' }] });
+    const calls: string[] = [];
+    const callTool = async (name: string): Promise<AgentResult> => {
+      calls.push(name);
+      return name === 'get_frame' ? { ok: true, message: 'frame', image: 'data:image/jpeg;base64,QUJD' } : { ok: true, message: 'ok' };
+    };
+    const events: AgentEvent[] = [];
+    const { runClaudeAgent } = await import('./llm-claude');
+    const steps = await runClaudeAgent({ provider: 'claude', apiKey: 'k', model: 'claude-opus-5-5' }, 'task', callTool, (event) => events.push(event), new AbortController().signal);
+    expect(steps).toBe(2);
+    expect(calls).toEqual(['add_marker', 'get_frame']);
+    const second = create.mock.calls[1][0];
+    expect(second.model).toBe('claude-opus-5-5');
+    expect(second.cache_control).toEqual({ type: 'ephemeral' });
+    // The history array keeps growing after the call: the tool results are its third entry.
+    const last = second.messages[2];
+    expect(last.role).toBe('user');
+    expect(last.content).toHaveLength(2);
+    expect(last.content[1].content[1]).toEqual({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'QUJD' } });
+    expect(second.messages[1].content).toHaveLength(3);
+    expect(events.map((event) => event.type)).toEqual(['text', 'tool', 'tool', 'text', 'done']);
+  });
+
+  it('reports refusals and marks failed tools as errors', async () => {
+    create.mockResolvedValueOnce({ stop_reason: 'refusal', content: [] });
+    const { runClaudeAgent } = await import('./llm-claude');
+    await expect(runClaudeAgent({ provider: 'claude', apiKey: 'k', model: 'm' }, 't', async () => ({ ok: true, message: '' }), () => undefined, new AbortController().signal)).rejects.toThrow(/rechazo/);
+
+    create.mockResolvedValueOnce({ stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'x', name: 'split_clip', input: {} }] }).mockResolvedValueOnce({ stop_reason: 'end_turn', content: [] });
+    await runClaudeAgent({ provider: 'claude', apiKey: 'k', model: 'm' }, 't', async () => ({ ok: false, message: 'bad' }), () => undefined, new AbortController().signal);
+    const results = create.mock.calls[2][0].messages[2].content;
+    expect(results[0].is_error).toBe(true);
+  });
+});
+
+describe('OpenAI agent loop', () => {
+  it('runs function calls and sends frames as an image message', async () => {
+    const replies = [
+      { choices: [{ finish_reason: 'tool_calls', message: { content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'get_frame', arguments: '{"time":1}' } }] } }] },
+      { choices: [{ finish_reason: 'stop', message: { content: 'Hecho.' } }] },
+    ];
+    const bodies: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: { body: string }) => {
+        bodies.push(JSON.parse(init.body));
+        return { ok: true, status: 200, json: async () => replies.shift() };
+      }),
+    );
+    const { runOpenAiAgent } = await import('./llm-openai');
+    const steps = await runOpenAiAgent({ provider: 'openai', apiKey: 'k', model: 'gpt-5' }, 'task', async () => ({ ok: true, message: 'f', image: 'data:image/jpeg;base64,QUJD' }), () => undefined, new AbortController().signal);
+    expect(steps).toBe(1);
+    const roles = bodies[1].messages.map((message) => message.role);
+    expect(roles).toEqual(['system', 'user', 'assistant', 'tool', 'user']);
+  });
+});

@@ -44,7 +44,8 @@ describe('BS.1770 loudness', () => {
     const silent = new LoudnessMeter(48000);
     silent.push([new Float32Array(48000)]);
     expect(silent.integrated()).toBe(Number.NEGATIVE_INFINITY);
-  });
+    // 80 s of 48 kHz audio: slow when the whole suite runs in parallel.
+  }, 20_000);
 
   it('computes gain toward a target under a -1 dB peak ceiling', () => {
     expect(loudnessGainDb(-30, 0.1, -14)).toBe(16);

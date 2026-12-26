@@ -138,9 +138,11 @@ interface CaptionsPanelProps {
   onImport: (file: File) => void;
   onExport: (format: 'srt' | 'vtt') => void;
   onApplyStyleToAll: (source: EditorClip) => void;
+  /** Auto captions box, shown first. */
+  autoCaptions?: React.ReactNode;
 }
 
-export function CaptionsPanel({ draft, onDraftChange, onAdd, captions, selected, onSelect, onImport, onExport, onApplyStyleToAll }: CaptionsPanelProps) {
+export function CaptionsPanel({ draft, onDraftChange, onAdd, captions, selected, onSelect, onImport, onExport, onApplyStyleToAll, autoCaptions }: CaptionsPanelProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const selectedCaption = selected?.caption ? selected : null;
 
@@ -159,6 +161,7 @@ export function CaptionsPanel({ draft, onDraftChange, onAdd, captions, selected,
           event.target.value = '';
         }}
       />
+      {autoCaptions}
       <div className="grid grid-cols-2 gap-2">
         <button type="button" className="ui-btn col-span-2" onClick={() => inputRef.current?.click()} title="Carga un archivo de subtitulos .srt o .vtt y crea un clip por cada linea">
           <Icon name="upload" />

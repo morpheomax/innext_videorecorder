@@ -35,7 +35,16 @@ const editorFeatures = [
   { icon: 'keyframe', title: 'Animación', text: 'Keyframes con curvas bezier, presets de entrada y salida, máscaras, recorte y desenfoque de movimiento.' },
   { icon: 'fx', title: 'Efectos con GPU', text: 'Croma, LUT .cube, curvas RGB, ruedas de color, nitidez, grano, glitch, sombra, resplandor y capas de ajuste.' },
   { icon: 'wave', title: 'Audio profesional', text: 'Línea de volumen, normalizar a −14 LUFS, ecualizador, compresor, filtro de ruido y ducking automático.' },
-  { icon: 'text', title: 'Textos y subtítulos', text: 'Plantillas de títulos, efecto máquina de escribir y subtítulos que importas y exportas en SRT o VTT.' },
+  { icon: 'text', title: 'Subtítulos automáticos', text: 'Reconoce tu voz en el navegador, gratis y sin subir el audio, y crea subtítulos clásicos, karaoke o palabra por palabra. También SRT y VTT.' },
+  { icon: 'doc', title: 'Edita por texto', text: 'Lee la transcripción, haz clic en una palabra para ir a ese momento, borra frases y quita las muletillas de una vez.' },
+  { icon: 'motion', title: 'Motion graphics', text: 'Títulos animados, tercios inferiores, contadores, llamadas a la acción, barra de progreso y texto cinético estilo reels.' },
+  { icon: 'spark', title: 'Edita con IA', text: 'Pídele cambios a Claude o ChatGPT: gratis copiando y pegando con tu chat, u opcional con tu propia API key.' },
+];
+
+const demos = [
+  { slug: 'demo-9x16', format: '9:16', label: 'Reel o TikTok', text: 'Gancho animado, subtítulos karaoke que siguen la voz, contador, barra de progreso y llamada a la acción.', aspect: 'aspect-[9/16]' },
+  { slug: 'demo-16x9', format: '16:9', label: 'YouTube o clase', text: 'Título, pasos animados, subtítulos clásicos desde la voz y botón final.', aspect: 'aspect-video' },
+  { slug: 'demo-1x1', format: '1:1', label: 'Publicación de feed', text: 'Gancho con texto cinético, subtítulos palabra por palabra, contador y llamada a la acción.', aspect: 'aspect-square' },
 ];
 
 const useCases = ['Cursos y clases online', 'Tutoriales de software', 'Demos de producto', 'Onboarding y capacitación', 'Respuestas de soporte', 'Videos verticales para redes', 'Presentaciones grabadas', 'Reportes para tu equipo'];
@@ -50,6 +59,9 @@ const icons: Record<string, string> = {
   fx: '<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3"/>',
   wave: '<path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 11v2M21 12h0"/>',
   text: '<path d="M5 6h14M12 6v13M9 19h6"/>',
+  doc: '<path d="M6 3h9l3 3v15H6z"/><path d="M9 10h6M9 13h6M9 16h3"/>',
+  motion: '<path d="M4 17c3-8 6-8 8-4s5 4 8-4"/><circle cx="6" cy="7" r="1.6"/>',
+  spark: '<path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7-4.7-1.8 4.7-1.8z"/><path d="M18 15l.8 2.2 2.2.8-2.2.8L18 21l-.8-2.2-2.2-.8 2.2-.8z"/>',
 };
 
 const faqSchema = {
@@ -61,6 +73,17 @@ const faqSchema = {
   })),
 };
 
+const site = Astro.site?.href.replace(/\/$/, '') ?? '';
+const videoSchemas = demos.map((demo) => ({
+  '@type': 'VideoObject',
+  name: `Ejemplo ${demo.format}: ${demo.label} hecho con Studio Recorder`,
+  description: demo.text,
+  thumbnailUrl: `${site}/demos/${demo.slug}.jpg`,
+  contentUrl: `${site}/demos/${demo.slug}.mp4`,
+  uploadDate: '2026-12-26',
+  inLanguage: 'es',
+}));
+
 const howToSchema = {
   '@type': 'HowTo',
   name: 'Cómo grabar la pantalla y la cámara y editar el video con Studio Recorder',
@@ -70,7 +93,7 @@ const howToSchema = {
 };
 ---
 
-<SiteLayout title={title} description={description} schema={[faqSchema, howToSchema]}>
+<SiteLayout title={title} description={description} schema={[faqSchema, howToSchema, ...videoSchemas]}>
   <SiteHeader current="inicio" />
 
   <main>
@@ -222,6 +245,40 @@ const howToSchema = {
           ¿Quieres el detalle de cada herramienta y todos los atajos? <a href="/ayuda/" class="text-sky-300 underline-offset-4 hover:underline">Lee la guía de uso</a>.
         </p>
       </div>
+    </section>
+
+    <!-- Demos -->
+    <section id="ejemplos" class="shell scroll-mt-20 py-20" aria-labelledby="ejemplos-title">
+      <div class="max-w-2xl">
+        <p class="eyebrow text-rose-300">Ejemplos</p>
+        <h2 id="ejemplos-title" class="section-title mt-3">Lo que puedes crear, en cada formato</h2>
+        <p class="mt-4 text-lg leading-8 text-slate-300">
+          Estos tres videos se hicieron completos en el editor, con sus propias herramientas: una voz, subtítulos automáticos reconocidos en el navegador, motion graphics y exportación a MP4. Sin otros programas.
+        </p>
+      </div>
+      <div class="mt-12 grid items-end gap-6 md:grid-cols-[0.62fr_1.6fr_1fr]">
+        {demos.map((demo) => (
+          <figure class="glass rounded-[24px] p-3">
+            <video
+              class={`w-full rounded-[16px] bg-black ${demo.aspect}`}
+              src={`/demos/${demo.slug}.mp4`}
+              poster={`/demos/${demo.slug}.jpg`}
+              controls
+              playsinline
+              preload="none"
+              aria-label={`Ejemplo ${demo.format}: ${demo.label}`}
+            ></video>
+            <figcaption class="px-2 pb-1 pt-4">
+              <span class="text-xs font-semibold uppercase tracking-[0.2em] text-slate-400">{demo.format}</span>
+              <span class="mt-1 block text-lg font-semibold text-white">{demo.label}</span>
+              <span class="mt-1 block text-sm leading-6 text-slate-400">{demo.text}</span>
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+      <p class="mt-8 text-sm text-slate-400">
+        <a href="/studio/" class="text-sky-300 underline-offset-4 hover:underline">Crea el tuyo gratis</a> o mira en la <a href="/ayuda/#motion" class="text-sky-300 underline-offset-4 hover:underline">guía</a> cómo se arma cada parte.
+      </p>
     </section>
 
     <!-- Use cases -->

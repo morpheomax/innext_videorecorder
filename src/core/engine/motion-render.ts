@@ -2,7 +2,7 @@
  * Motion engine drawing: kinetic text and motion graphic scenes. Used by composition.ts, so the
  * preview and the export draw exactly the same frames. Timing comes from model/motion.ts.
  */
-import { activeWordIndex, counterText, elementStateAt, hasTextAnimation, progressFill, splitGraphemes, unitStateAt } from '../../features/editor/model/motion';
+import { activeTimedWord, activeWordIndex, counterText, elementStateAt, hasTextAnimation, progressFill, splitGraphemes, unitStateAt } from '../../features/editor/model/motion';
 import { clamp } from '../../features/editor/timeline-utils';
 import type { EditorClip, MotionElement, TextAnimation } from '../../features/editor/types';
 import type { Canvas2D, FrameSize } from './composition';
@@ -32,6 +32,8 @@ export interface TextSpec {
   animation?: TextAnimation;
   /** Fraction of characters shown (typewriter keyframes). */
   reveal?: number;
+  /** When each word is said (captions from speech), seconds like `time`. Used when the count matches. */
+  wordTimes?: Array<{ start: number; end: number }>;
   /** Seconds into the text and its length, for the animation. */
   time: number;
   length: number;
@@ -182,12 +184,14 @@ export function drawTextBlock(ctx: Canvas2D, spec: TextSpec): KineticLayout {
   const innerWidth = spec.alignWidth ?? layout.boxWidth - layout.padding * 2;
   const firstY = -((layout.lines.length - 1) * layout.lineHeight) / 2;
   const lineStart = (width: number) => (spec.align === 'left' ? -innerWidth / 2 : spec.align === 'right' ? innerWidth / 2 - width : -width / 2);
-  const active = animation && animation.highlight && animation.highlight !== 'none' ? activeWordIndex(layout.words, spec.time, spec.length) : -1;
+  const timed = spec.wordTimes && spec.wordTimes.length === layout.words.length ? spec.wordTimes : null;
+  const active = animation && animation.highlight && animation.highlight !== 'none' ? (timed ? activeTimedWord(timed, spec.time) : activeWordIndex(layout.words, spec.time, spec.length)) : -1;
   const baseFilter = String(ctx.filter ?? 'none');
 
   // Unit states first: the box follows the most visible unit.
   let index = 0;
-  const states = layout.lines.map((line) => line.units.map(() => (animation ? unitStateAt(animation, index++, unitCount, spec.time, spec.length) : null)));
+  const wordUnits = animation?.unit === 'word' || animation?.unit === undefined;
+  const states = layout.lines.map((line) => line.units.map((unit) => (animation ? unitStateAt(animation, index++, unitCount, spec.time, spec.length, timed && wordUnits ? timed[unit.wordIndex]?.start : undefined) : null)));
   const envelope = animation ? Math.max(0, ...states.flat().map((state) => state?.alpha ?? 0)) : 1;
 
   if (spec.box && envelope > 0.001) {

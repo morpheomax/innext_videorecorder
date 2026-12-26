@@ -21,6 +21,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@astrojs/react": "^7.1.9",
     "@astrojs/sitemap": "^3.7.6",
     "@dnd-kit/core": "^6.3.1",
@@ -29,6 +30,7 @@
     "@ffmpeg/core": "^0.12.10",
     "@ffmpeg/ffmpeg": "^0.12.15",
     "@ffmpeg/util": "^0.12.2",
+    "@huggingface/transformers": "^4.3.2",
     "@tailwindcss/vite": "^4.3.0",
     "astro": "^7.4.13",
     "mediabunny": "^1.66.5",
