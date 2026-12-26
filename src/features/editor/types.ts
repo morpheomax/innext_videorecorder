@@ -1,3 +1,4 @@
+import type { Scene3D } from './model/scene3d';
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
 
 export type EditorTrackId = string;
@@ -211,6 +212,8 @@ export interface MotionScene {
   /** Template it was made from (for the UI and agents). */
   template?: string;
   elements: MotionElement[];
+  /** A 3D world drawn behind the elements (three.js): 2D characters in a 3D world. */
+  scene3d?: Scene3D;
 }
 
 /** A spoken word with its times in seconds. */

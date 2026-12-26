@@ -53,6 +53,7 @@ Studio Recorder aims to be a lightweight open source alternative for:
 - Subtitles: type them, or import/export SRT and VTT
 - Automatic captions from the voice with Whisper running in the browser (Transformers.js, WebGPU or WASM; free and private, only the model is downloaded once), three caption looks (plain, karaoke, word pop), and edit by text: click a word to seek, select words to cut them, remove filler words
 - Motion graphics: animated templates (title, lower third, reel hook, counter, call to action, steps, callout, progress bar), custom scenes of shapes/text/counters, kinetic text per letter/word/line, reel structure and social safe zones; whole videos can be made of motion graphics only
+- Animated 3D story scenes (three.js, loaded on demand): a toon world with ink outlines (town, park, room), props, 2D cartoon characters that walk and change expression, and a keyframed camera with glides, cuts, white flashes, push-in holds and shakes
 - Projects saved in the browser with autosave drafts, and portable `.srproj` files (project + media) for backup or moving to another computer
 - Every control explains itself in a tooltip; `?` opens the keyboard shortcuts in the studio and the editor
 
@@ -92,7 +93,7 @@ await studioRecorder.run([{ tool: 'remove_range', args: { start: 12, end: 15 } }
 ```
 
 - Each edit is one undo step and uses the same model operations as the UI (locked tracks, source limits and overlap rules apply). `list_capabilities` describes templates, effects, transitions and formats.
-- About 45 tools: reading (`get_project`, `get_frame`, `find_silences`, `get_transcript`), speech (`transcribe`, `auto_captions`, `remove_words`, `remove_ranges`), motion graphics (`add_motion`, `add_motion_element`, `update_motion_element`, `set_text_animation`, `add_reel_kit`), editing (`split_clip`, `freeze_frame`, `auto_zoom`, `trim_clip`, `move_clip`, `set_keyframe`, `add_effect`, `set_transition`...), transport and output (`export_video`, `save_project`).
+- About 45 tools: reading (`get_project`, `get_frame`, `find_silences`, `get_transcript`), speech (`transcribe`, `auto_captions`, `remove_words`, `remove_ranges`), motion graphics (`add_motion`, `add_motion_element`, `update_motion_element`, `set_text_animation`, `add_reel_kit`), animated 3D story scenes (`add_story_scene`, `update_story_scene`), editing (`split_clip`, `freeze_frame`, `auto_zoom`, `trim_clip`, `move_clip`, `set_keyframe`, `add_effect`, `set_transition`...), transport and output (`export_video`, `save_project`).
 - With WebMCP (`navigator.modelContext`, experimental) the same tools are registered as `studio_*`.
 
 See `docs/SECURITY.md` for the current privacy and security notes.

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { ensureScene3D, onScene3DReady } from '../../core/engine/scene3d/runtime';
 import { installAgentBridge } from '../../features/agent/bridge';
 import { runTool, type AgentEnv } from '../../features/agent/tools';
 import { analyzeActivity } from '../../core/engine/activity';
@@ -75,7 +76,7 @@ import {
 import { collectSnapTargets, snapRange } from '../../features/editor/model/snap';
 import { DEFAULT_FPS, formatTimecode, frameOf, normalizeFps, parseTimecode, PROJECT_FPS_OPTIONS, snapToFrame, type ProjectFps } from '../../features/editor/model/time';
 import { useEditorProjectStorage } from '../../features/editor/use-editor-project-storage';
-import { buildReelKit, createMotionClip } from '../../features/editor/model/motion-templates';
+import { buildReelKit, createMotionClip, createScene3DClip } from '../../features/editor/model/motion-templates';
 import { formatDimensions, socialSafeZones } from '../../features/editor/model/format';
 import { buildCaptionClips, captionGroupsFor, findFillers, freeCaptionTrack, isAutoCaption, timelineWords, transcriptForClip, wordRanges, type CaptionLook, type TimelineWord } from '../../features/editor/model/transcript';
 import { removeRanges } from '../../features/editor/model/range';
@@ -1027,6 +1028,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   // While paused there is no animation loop: repaint after every commit (selection, guides,
   // track mute...) and when media frames arrive (see renderPreviewRef in media listeners).
   renderPreviewRef.current = renderPreview;
+  // three.js loads on demand: draw again when a 3D scene's renderer arrives.
+  useEffect(() => onScene3DReady(() => renderPreviewRef.current()), []);
   useEffect(() => {
     syncMediaPlayback();
     renderPreview();
@@ -2750,6 +2753,15 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     ensureToast(`${clip.name} agregado en el playhead. Edita textos y colores en el inspector.`);
   }
 
+  function addScene3DClip() {
+    const startTime = playhead.get();
+    const draft = createScene3DClip(projectFormat, { id: createClipId(), trackId: '', startTime });
+    const placement = overlayTrackOnTop(startTime, clipDuration(draft));
+    const clip = { ...draft, trackId: placement.trackId };
+    commitOverlayClips([clip], placement.tracks);
+    ensureToast('Escena 3D agregada en el playhead. Pidele cambios a la IA: mundo, luz, personajes y camara.');
+  }
+
   /** Hook at the start, call to action at the end and a progress bar over the whole video. */
   function addReelKit() {
     const length = clips.filter((clip) => !isOverlayClip(clip)).reduce((max, clip) => Math.max(max, clipEnd(clip)), 0);
@@ -4154,6 +4166,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     captureFrame: async (time, maxWidth) => {
       flushSync(() => seekTo(time));
       await waitForPreviewFrame(time);
+      if (clipsRef.current.some((clip) => clip.motion?.scene3d)) {
+        await ensureScene3D();
+      }
       const canvas = canvasRef.current;
       if (!canvas) {
         throw new Error('The preview is not available.');
@@ -4465,6 +4480,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                 <MotionPanel
                   format={projectFormat}
                   onAdd={addMotionClip}
+                  onScene3D={addScene3DClip}
                   onReelKit={addReelKit}
                   clips={clips.filter((clip) => clip.kind === 'motion')}
                   selectedId={selectedClipId}

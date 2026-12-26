@@ -19,7 +19,9 @@ import { LOUDNESS_TARGETS } from '../editor/model/loudness';
 import { addMarker, MARKER_COLORS, type TimelineMarker } from '../editor/model/markers';
 import { CAPTION_STYLE, TEXT_TEMPLATES } from '../editor/model/presets';
 import { ELEMENT_ANIMATIONS, ELEMENT_LOOPS, hasTextAnimation, TEXT_ANIMATION_PRESETS, TEXT_ANIMATION_STYLES, TEXT_HIGHLIGHT_MODES, TEXT_LOOP_PRESETS } from '../editor/model/motion';
-import { buildReelKit, createMotionClip, MOTION_TEMPLATES, type MotionTemplateParams } from '../editor/model/motion-templates';
+import { normalizeScene3D, SCENE3D_FACES, SCENE3D_HATS, SCENE3D_LIGHTS, SCENE3D_PROPS, SCENE3D_STYLES, SCENE3D_WORLDS } from '../editor/model/scene3d';
+import { STORY_GUIDE } from './story-guide';
+import { buildReelKit, createMotionClip, createScene3DClip, MOTION_TEMPLATES, type MotionTemplateParams } from '../editor/model/motion-templates';
 import { socialSafeZones } from '../editor/model/format';
 import { extractRange, liftRange, removeRanges } from '../editor/model/range';
 import { buildCaptionClips, CAPTION_LOOKS, captionGroupsFor, findFillers, freeCaptionTrack, isAutoCaption, timelineWords, wordRanges, type CaptionLook, type TimelineWord } from '../editor/model/transcript';
@@ -253,7 +255,7 @@ function describeClip(clip: EditorClip, fps: number) {
     ...(clip.blendMode ? { blendMode: clip.blendMode } : {}),
     ...(animated.length > 0 ? { animated } : {}),
     ...(clip.textAnimation ? { textAnimation: clip.textAnimation } : {}),
-    ...(clip.motion ? { motion: { template: clip.motion.template, elements: clip.motion.elements.map(describeElement) } } : {}),
+    ...(clip.motion ? { motion: { template: clip.motion.template, elements: clip.motion.elements.map(describeElement), ...(clip.motion.scene3d && { scene3d: clip.motion.scene3d }) } } : {}),
   };
 }
 
@@ -452,6 +454,84 @@ function elementIds(existing: MotionElement[], raws: Array<Record<string, unknow
   });
 }
 
+const SCENE3D_FIELDS: Record<string, JsonSchema> = {
+  world: { type: 'string', enum: SCENE3D_WORLDS.map((world) => world.value) },
+  light: { type: 'string', enum: SCENE3D_LIGHTS },
+  style: { type: 'string', enum: SCENE3D_STYLES.map((style) => style.value), description: 'toon (default cartoon), pixel (8-bit), noir (black and white).' },
+  seed: { type: 'number', description: 'Varies the generated houses and trees.' },
+  props: {
+    type: 'array',
+    items: {
+      type: 'object',
+      properties: {
+        type: { type: 'string', enum: SCENE3D_PROPS },
+        x: { type: 'number' },
+        z: { type: 'number' },
+        rotation: { type: 'number', description: 'Degrees.' },
+        color: { type: 'string' },
+        scale: { type: 'number' },
+        text: { type: 'string', description: 'sign: up to 12 characters.' },
+      },
+      required: ['type', 'x', 'z'],
+    },
+  },
+  characters: {
+    type: 'array',
+    items: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        x: { type: 'number' },
+        z: { type: 'number' },
+        color: { type: 'string', description: 'Shirt.' },
+        skin: { type: 'string' },
+        hair: { type: 'string' },
+        hat: { type: 'string', enum: SCENE3D_HATS },
+        height: { type: 'number', description: 'Meters, default 1.7.' },
+        face: { type: 'string', enum: SCENE3D_FACES },
+        moves: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { t: { type: 'number' }, x: { type: 'number' }, z: { type: 'number' } },
+            required: ['t', 'x', 'z'],
+          },
+          description: 'Walk to x/z, arriving at t.',
+        },
+        faces: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { t: { type: 'number' }, face: { type: 'string', enum: SCENE3D_FACES } },
+            required: ['t', 'face'],
+          },
+          description: '"talking" moves the mouth.',
+        },
+        start: { type: 'number' },
+        end: { type: 'number' },
+      },
+      required: ['id', 'x', 'z'],
+    },
+  },
+  camera: {
+    type: 'array',
+    items: {
+      type: 'object',
+      properties: {
+        t: { type: 'number' },
+        position: { type: 'array', items: { type: 'number' }, minItems: 3 },
+        target: { type: 'array', items: { type: 'number' }, minItems: 3 },
+        fov: { type: 'number' },
+        roll: { type: 'number' },
+        cut: { type: 'boolean' },
+      },
+      required: ['t', 'position', 'target'],
+    },
+  },
+  flashes: { type: 'array', items: { type: 'number' }, description: 'White flash times (cut transitions).' },
+  shakes: { type: 'array', items: { type: 'number' }, description: 'Camera shake times (impacts).' },
+};
+
 function findMotionClip(state: AgentState, clipId: unknown) {
   const clip = findClip(state, clipId);
   if (clip.kind !== 'motion' || !clip.motion) {
@@ -508,6 +588,7 @@ export const AGENT_TOOLS: AgentTool[] = [
         markerColors: MARKER_COLORS,
         fps: PROJECT_FPS_OPTIONS,
         formats: ['16:9', '9:16', '1:1', '4:5'],
+        scene3d: { worlds: SCENE3D_WORLDS.map((world) => world.value), lights: SCENE3D_LIGHTS, styles: SCENE3D_STYLES.map((style) => style.value), props: SCENE3D_PROPS, faces: SCENE3D_FACES, hats: SCENE3D_HATS },
         motionTemplates: MOTION_TEMPLATES.map((template) => ({ id: template.id, label: template.label, hint: template.hint, duration: template.duration, defaults: template.defaults })),
         motionElementTypes: ['rect', 'ellipse', 'text', 'counter', 'progress'],
         motionElementAnimations: ELEMENT_ANIMATIONS.map((entry) => entry.value),
@@ -918,6 +999,80 @@ export const AGENT_TOOLS: AgentTool[] = [
         message: `Motion graphics added on ${placed.trackId} at ${formatTimecode(placed.startTime, state.fps)}${adjusted ? ' (moved to the nearest free spot)' : ''}.`,
         data: { clipId: placed.id, elements: placed.motion!.elements.map(describeElement) },
       };
+    },
+  },
+  {
+    name: 'get_story_guide',
+    title: 'Guia para un short de historia',
+    description: 'Returns the structure, pacing and staging rules for a 55–70 s animated story short (hook, context, escalation, mystery, pivot with an analogy, payoff) and how to build it with add_story_scene, auto_captions and normalize. Read it before writing a story script.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    run: () => ({ ok: true, message: 'Story short guide.', data: STORY_GUIDE }),
+  },
+  {
+    name: 'add_story_scene',
+    title: 'Agregar escena 3D animada',
+    description:
+      'Adds an animated 3D story scene (toon style with ink outlines): a generated world (town, park, room, empty) with props, 2D cartoon characters that walk and change expression, and a keyframed camera. Units are meters: y is up, the ground is y = 0, the street of "town" runs along x at z = 0 with houses behind (negative z); characters ~1.7 m tall. Times are seconds from the clip start. Camera style that works for shorts: a wide establishing shot, glides (smootherstep) to a close shot at eye level (y ~1.5), cut to another angle with a white flash, slight roll on tension. Holds creep in automatically. Kinetic texts or captions go on top with add_motion_element / add_captions. Without scene, adds a sample scene. Check frames with get_frame.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        scene: { type: 'object', properties: SCENE3D_FIELDS, required: ['world', 'characters', 'camera'] },
+        start: time('Timeline start. Default: playhead.'),
+        duration: { type: 'number', minimum: 0.5, maximum: 600, description: 'Seconds. Default 5.' },
+        trackId: { type: 'string' },
+        name: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const start = snapToFrame(
+        args.start === undefined ? state.playhead : seconds(args.start, state.fps, 'start'),
+        state.fps,
+      );
+      const length = Number(args.duration ?? 5);
+      const name = typeof args.name === 'string' && args.name.trim() ? args.name.trim() : undefined;
+      const clip = createScene3DClip(
+        state.format,
+        { id: env.makeId('motion'), trackId: '', startTime: start, duration: length, name },
+        args.scene ? normalizeScene3D(args.scene) : undefined,
+      );
+      const scene = clip.motion!.scene3d!;
+      clip.trackId = resolveTrack(state, 'motion', args.trackId, start, length, () => env.addTrack('overlay'));
+      const { clips, placed, adjusted } = placeNew(state, clip);
+      env.commit({ clips, select: [placed.id] });
+      return {
+        ok: true,
+        message: `3D scene added on ${placed.trackId} at ${formatTimecode(placed.startTime, state.fps)}${adjusted ? ' (moved to the nearest free spot)' : ''}.`,
+        data: { clipId: placed.id, scene },
+      };
+    },
+  },
+  {
+    name: 'update_story_scene',
+    title: 'Editar una escena 3D',
+    description:
+      'Replaces parts of the 3D scene of a motion clip: send only the top-level fields that change (world, light, seed, props, characters, camera, flashes, shakes); each one you send replaces the old list. The current scene is in get_project clips[].motion.scene3d.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        clipId: { type: 'string' },
+        set: { type: 'object', description: 'Same fields as add_story_scene.scene.', properties: SCENE3D_FIELDS },
+      },
+      required: ['clipId', 'set'],
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const clip = findMotionClip(state, args.clipId);
+      assertUnlocked(state, clip.trackId);
+      if (!clip.motion.scene3d) {
+        throw new ToolError(`Clip "${clip.id}" has no 3D scene. Use add_story_scene to create one.`);
+      }
+      const scene = normalizeScene3D({ ...clip.motion.scene3d, ...(args.set as object) });
+      const next: EditorClip = { ...clip, motion: { ...clip.motion, scene3d: scene } };
+      env.commit({ clips: state.clips.map((entry) => (entry.id === clip.id ? next : entry)), select: [clip.id] });
+      return { ok: true, message: '3D scene updated.', data: { scene } };
     },
   },
   {

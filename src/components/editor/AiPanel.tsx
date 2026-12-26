@@ -36,6 +36,7 @@ const SUGGESTIONS = [
   { label: 'Estructura de reel', text: 'Agrega un gancho al inicio, una llamada a la accion al final y una barra de progreso.' },
   { label: 'Titulo animado', text: 'Agrega al inicio un titulo animado con el tema del video.' },
   { label: 'Video animado', text: 'Crea un video animado de 15 segundos solo con motion graphics: 4 escenas con formas, texto cinetico y un contador, unidas con transiciones, y un cierre con llamada a la accion.' },
+  { label: 'Short de historia', text: 'Lee la guia de shorts de historia y escribe un guion de 60 segundos sobre un dato curioso de historia. Muestramelo por escenas y crea una escena 3D por cada parte, con cortes, destellos y personajes que reaccionan. Despues grabo mi voz leyendo el guion.' },
   { label: 'Mejores momentos', text: 'Deja solo los 30 segundos mas interesantes de lo que se dice, para un short.' },
 ];
 

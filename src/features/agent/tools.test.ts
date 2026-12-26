@@ -459,3 +459,46 @@ describe('auto zoom', () => {
     expect(commits).toHaveLength(2);
   });
 });
+
+describe('3D story scenes', () => {
+  it('adds the sample scene, or a cleaned scene, as one undo step', async () => {
+    const { env, state, commits } = makeEnv();
+    const sample = await runTool('add_story_scene', { start: 2 }, env);
+    expect(sample.ok, sample.message).toBe(true);
+    const custom = await runTool(
+      'add_story_scene',
+      { start: 8, duration: 6, scene: { world: 'park', light: 'night', style: 'pixel', characters: [{ id: 'eva', x: 0, z: 0, face: 'happy' }], camera: [{ t: 0, position: [0, 2, 8], target: [0, 1, 0] }] } },
+      env,
+    );
+    expect(custom.ok, custom.message).toBe(true);
+    expect(commits).toHaveLength(2);
+    const scenes = state.clips.filter((clip) => clip.motion?.scene3d);
+    expect(scenes.map((clip) => clip.startTime)).toEqual([2, 8]);
+    expect(scenes[0].motion?.scene3d?.world).toBe('town');
+    expect(scenes[1].motion?.scene3d).toMatchObject({ world: 'park', light: 'night', style: 'pixel' });
+    expect(scenes[1].trimEnd).toBe(6);
+  });
+
+  it('restyles and changes a scene with update_story_scene, and get_project shows it', async () => {
+    const { env, state } = makeEnv();
+    const { data } = await runTool('add_story_scene', {}, env);
+    const clipId = (data as { clipId: string }).clipId;
+    const updated = await runTool('update_story_scene', { clipId, set: { style: 'noir', flashes: [1] } }, env);
+    expect(updated.ok, updated.message).toBe(true);
+    const scene = state.clips.find((clip) => clip.id === clipId)!.motion!.scene3d!;
+    expect(scene.style).toBe('noir');
+    expect(scene.flashes).toEqual([1]);
+    expect(scene.characters).toHaveLength(2);
+    const project = await runTool('get_project', {}, env);
+    expect(JSON.stringify(project.data)).toContain('"style":"noir"');
+  });
+
+  it('refuses clips without a scene and returns the story guide', async () => {
+    const { env } = makeEnv();
+    const { data } = await runTool('add_motion', { template: 'cta' }, env);
+    expect((await runTool('update_story_scene', { clipId: (data as { clipId: string }).clipId, set: {} }, env)).ok).toBe(false);
+    const guide = await runTool('get_story_guide', {}, env);
+    expect(guide.ok).toBe(true);
+    expect((guide.data as { structure: unknown[] }).structure.length).toBeGreaterThan(4);
+  });
+});

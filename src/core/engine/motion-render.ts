@@ -6,6 +6,8 @@ import { activeTimedWord, activeWordIndex, counterText, elementStateAt, hasTextA
 import { clamp } from '../../features/editor/timeline-utils';
 import type { EditorClip, MotionElement, TextAnimation } from '../../features/editor/types';
 import type { Canvas2D, FrameSize } from './composition';
+import { flashAt, pixelBlock, type Scene3D } from '../../features/editor/model/scene3d';
+import { renderScene3D } from './scene3d/runtime';
 
 const DEFAULT_FONT = 'Inter, system-ui, sans-serif';
 /** Same metrics as plain text clips, so selection boxes match. */
@@ -385,15 +387,78 @@ function drawElement(ctx: Canvas2D, element: MotionElement, frame: FrameSize, ti
   ctx.restore();
 }
 
+let pixelCanvas: OffscreenCanvas | HTMLCanvasElement | null = null;
+
+/** The 3D world for the scene style: cartoon as rendered, 8-bit through a tiny canvas, noir in grey. */
+function drawWorld(ctx: Canvas2D, world: Scene3D, time: number, frame: FrameSize) {
+  if (world.style === 'pixel') {
+    const block = pixelBlock(frame.width);
+    const width = Math.max(2, Math.round(frame.width / block));
+    const height = Math.max(2, Math.round(frame.height / block));
+    const image = renderScene3D(world, time, width, height);
+    if (!image) {
+      return;
+    }
+    pixelCanvas ??= typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(width, height) : document.createElement('canvas');
+    if (pixelCanvas.width !== width || pixelCanvas.height !== height) {
+      pixelCanvas.width = width;
+      pixelCanvas.height = height;
+    }
+    const small = pixelCanvas.getContext('2d') as Canvas2D | null;
+    if (!small) {
+      return;
+    }
+    small.drawImage(image, 0, 0, width, height);
+    // A short palette: 6 levels per channel.
+    const pixels = small.getImageData(0, 0, width, height);
+    const data = pixels.data;
+    for (let i = 0; i < data.length; i += 4) {
+      data[i] = Math.round(data[i] / 51) * 51;
+      data[i + 1] = Math.round(data[i + 1] / 51) * 51;
+      data[i + 2] = Math.round(data[i + 2] / 51) * 51;
+    }
+    small.putImageData(pixels, 0, 0);
+    const smoothing = ctx.imageSmoothingEnabled;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(pixelCanvas, 0, 0, frame.width, frame.height);
+    ctx.imageSmoothingEnabled = smoothing;
+    return;
+  }
+  const image = renderScene3D(world, time, frame.width, frame.height);
+  if (!image) {
+    return;
+  }
+  if (world.style === 'noir') {
+    const filter = ctx.filter;
+    ctx.filter = `${filter && filter !== 'none' ? `${filter} ` : ''}grayscale(1) contrast(1.35) brightness(0.95)`;
+    ctx.drawImage(image, 0, 0, frame.width, frame.height);
+    ctx.filter = filter;
+    return;
+  }
+  ctx.drawImage(image, 0, 0, frame.width, frame.height);
+}
+
 /** Draws a motion clip's scene with the clip transform (position, scale, rotation, anchor). */
 export function drawMotionScene(ctx: Canvas2D, clip: EditorClip, mediaTime: number, frame: FrameSize, transform: SceneTransform, anchorX: number, anchorY: number) {
   const elements = clip.motion?.elements ?? [];
-  if (elements.length === 0) {
+  const world = clip.motion?.scene3d;
+  if (elements.length === 0 && !world) {
     return;
   }
   const { time, length } = sceneClock(clip, mediaTime);
   ctx.save();
   applySceneTransform(ctx, frame, transform, anchorX, anchorY);
+  if (world) {
+    drawWorld(ctx, world, time, frame);
+    const flash = flashAt(world, time);
+    if (flash > 0) {
+      ctx.save();
+      ctx.globalAlpha = flash;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, frame.width, frame.height);
+      ctx.restore();
+    }
+  }
   for (const element of elements) {
     drawElement(ctx, element, frame, time, length);
   }
@@ -403,13 +468,20 @@ export function drawMotionScene(ctx: Canvas2D, clip: EditorClip, mediaTime: numb
 /** Box around every element of the scene, in frame pixels (rotation ignored). */
 export function motionSceneBounds(ctx: Canvas2D, clip: EditorClip, frame: FrameSize, transform: SceneTransform, anchorX: number, anchorY: number) {
   const elements = clip.motion?.elements ?? [];
-  if (elements.length === 0) {
+  const world = clip.motion?.scene3d;
+  if (elements.length === 0 && !world) {
     return null;
   }
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
+  if (world) {
+    minX = 0;
+    minY = 0;
+    maxX = frame.width;
+    maxY = frame.height;
+  }
   for (const element of elements) {
     let width = element.width * frame.width;
     let height = element.height * frame.height;

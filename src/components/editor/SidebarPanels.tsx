@@ -84,7 +84,7 @@ export function TextPanel({ draft, onDraftChange, onAdd, clips, selectedId, onSe
 // ----- Captions -----
 
 /** Motion graphics templates; each card plays its animation on hover. */
-export function MotionPanel({ format, onAdd, onReelKit, clips, selectedId, onSelect }: { format: StudioFormat; onAdd: (templateId: string) => void; onReelKit: () => void; clips: EditorClip[]; selectedId: string | null; onSelect: (clip: EditorClip) => void }) {
+export function MotionPanel({ format, onAdd, onReelKit, onScene3D, clips, selectedId, onSelect }: { format: StudioFormat; onAdd: (templateId: string) => void; onReelKit: () => void; onScene3D: () => void; clips: EditorClip[]; selectedId: string | null; onSelect: (clip: EditorClip) => void }) {
   const [hovered, setHovered] = useState<string | null>(null);
   const previews = useMemo(
     () => MOTION_TEMPLATES.map((template) => ({ template, clip: createMotionClip(template.id, {}, format, { id: `preview-${template.id}`, trackId: 'overlay-1', startTime: 0 }) })).filter((entry): entry is { template: (typeof MOTION_TEMPLATES)[number]; clip: EditorClip } => entry.clip !== null),
@@ -98,6 +98,13 @@ export function MotionPanel({ format, onAdd, onReelKit, clips, selectedId, onSel
         <p className="ui-hint">Gancho en los primeros segundos, llamada a la accion al final y barra de progreso durante todo el video.{format === '9:16' ? ' Activa las guias para ver las zonas que tapa la interfaz de Reels y TikTok.' : ''}</p>
         <button type="button" className="ui-btn ui-btn-primary w-full" onClick={onReelKit} title="Agrega gancho, llamada a la accion y barra de progreso ajustados a la duracion de tu video">
           Agregar estructura de reel
+        </button>
+      </div>
+      <div className="space-y-2 rounded-lg border border-sky-400/20 bg-sky-400/[0.04] p-3">
+        <p className="text-[13px] font-medium text-zinc-100">Escena 3D animada</p>
+        <p className="ui-hint">Un pueblo en 3D con personajes dibujados que caminan y cambian de expresion, y una camara que se mueve sola. Pidele a la IA que la cambie: mundo, luz, personajes y tomas.</p>
+        <button type="button" className="ui-btn w-full" onClick={onScene3D} title="Agrega una escena 3D de ejemplo de 5 segundos en el playhead">
+          Agregar escena 3D
         </button>
       </div>
       <div className="space-y-2">

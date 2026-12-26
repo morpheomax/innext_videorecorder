@@ -866,3 +866,64 @@ test('auto zoom analyses a real recording and adds editable zoom keyframes', asy
   expect(result.ok, result.message).toBe(true);
   console.log(`auto zoom: ${result.message}`);
 });
+
+test('3D scene: panel button, agent tools, frames with the world drawn, and export', async ({ page }, testInfo) => {
+  await recordClip(page, 2);
+  await openEditor(page);
+
+  await page.getByRole('button', { name: 'Motion', exact: true }).click();
+  await page.getByRole('button', { name: 'Agregar escena 3D' }).click();
+  await expect(page.getByText(/Escena 3D agregada/)).toBeVisible();
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
+
+  await page.waitForFunction(() => Boolean(window.studioRecorder));
+  const results = await page.evaluate(async () => {
+    const api = window.studioRecorder!;
+    const added = await api.call('add_story_scene', { start: 0, duration: 4.5 });
+    const clipId = (added.data as { clipId: string }).clipId;
+    const updated = await api.call('update_story_scene', { clipId, set: { light: 'golden', shakes: [3.6] } });
+    const bad = await api.call('update_story_scene', { clipId: 'nope', set: {} });
+    const state = api.getState() as { clips: Array<{ id: string; motion?: { scene3d?: { light: string } } }> };
+    return { added: added.ok, updated: updated.ok, bad: bad.ok, light: state.clips.find((clip) => clip.id === clipId)?.motion?.scene3d?.light };
+  });
+  expect(results).toEqual({ added: true, updated: true, bad: false, light: 'golden' });
+
+  for (const time of [0.2, 1.5, 2.6, 3.42, 4.2]) {
+    const frame = await page.evaluate((at) => window.studioRecorder!.call('get_frame', { time: at, maxWidth: 960 }), time);
+    expect(frame.image).toMatch(/^data:image\/jpeg;base64,/);
+    const bytes = Buffer.from(frame.image!.split(',')[1], 'base64');
+    // A drawn world is a detailed picture, not a flat frame.
+    expect(bytes.length).toBeGreaterThan(20_000);
+    writeFileSync(testInfo.outputPath(`scene3d-${time}.jpg`), bytes);
+  }
+
+  const download = page.waitForEvent('download', { timeout: 120_000 });
+  const exported = await page.evaluate(() => window.studioRecorder!.call('export_video', { format: 'mp4', resolution: 720 }));
+  expect(exported.ok, exported.message).toBe(true);
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/\.mp4$/);
+  await file.saveAs(testInfo.outputPath('scene3d.mp4'));
+
+  // Vertical format: the same scene fills the 9:16 frame.
+  const vertical = await page.evaluate(async () => {
+    const api = window.studioRecorder!;
+    await api.call('set_project', { format: '9:16' });
+    // The scene is placed for the new format with a fresh sample (portrait camera).
+    await api.call('add_story_scene', { start: 10, duration: 4.5 });
+    return api.call('get_frame', { time: 12.6, maxWidth: 720 });
+  });
+  writeFileSync(testInfo.outputPath('scene3d-vertical.jpg'), Buffer.from(vertical.image!.split(',')[1], 'base64'));
+
+  // One-click restyle: 8-bit and noir.
+  for (const style of ['pixel', 'noir']) {
+    const frame = await page.evaluate(async (look) => {
+      const api = window.studioRecorder!;
+      const state = api.getState() as { clips: Array<{ id: string; start: number; motion?: { scene3d?: unknown } }> };
+      const clip = state.clips.find((entry) => entry.motion?.scene3d && entry.start === 10)!;
+      const result = await api.call('update_story_scene', { clipId: clip.id, set: { style: look } });
+      if (!result.ok) throw new Error(result.message);
+      return api.call('get_frame', { time: 12.6, maxWidth: 720 });
+    }, style);
+    writeFileSync(testInfo.outputPath(`scene3d-${style}.jpg`), Buffer.from(frame.image!.split(',')[1], 'base64'));
+  }
+});

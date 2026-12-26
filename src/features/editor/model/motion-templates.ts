@@ -3,6 +3,7 @@
  * ordinary motion elements for the project's format, so the result can be edited afterwards
  * (texts, colors, timing) in the inspector or by an agent.
  */
+import { sampleScene3D, type Scene3D } from './scene3d';
 import type { StudioFormat } from '../../../core/compositor/stream-compositor';
 import type { EditorClip, MotionElement } from '../types';
 import { formatDimensions } from './format';
@@ -228,6 +229,29 @@ export function createMotionClip(templateId: string, params: MotionTemplateParam
     opacity: 1,
     rotation: 0,
     motion: { template: templateId, elements },
+  };
+}
+
+/** A motion clip that draws a 3D story scene (the sample scene when none is given). */
+export function createScene3DClip(format: StudioFormat, base: { id: string; trackId: string; startTime: number; duration?: number; name?: string }, scene?: Scene3D): EditorClip {
+  const length = Math.max(0.5, base.duration ?? 5);
+  return {
+    id: base.id,
+    name: base.name ?? 'Escena 3D',
+    kind: 'motion',
+    trackId: base.trackId,
+    startTime: base.startTime,
+    trimStart: 0,
+    trimEnd: length,
+    duration: length,
+    volume: 1,
+    muted: false,
+    x: 0.5,
+    y: 0.5,
+    scale: 1,
+    opacity: 1,
+    rotation: 0,
+    motion: { elements: [], scene3d: scene ?? sampleScene3D(format === '9:16' || format === '4:5') },
   };
 }
 

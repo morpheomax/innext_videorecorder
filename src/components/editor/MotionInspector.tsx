@@ -6,6 +6,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
 import { ELEMENT_ANIMATIONS, ELEMENT_LOOPS, hasTextAnimation, TEXT_ANIMATION_PRESETS, TEXT_ANIMATION_STYLES, TEXT_HIGHLIGHT_MODES, TEXT_LOOP_PRESETS } from '../../features/editor/model/motion';
 import { motionTemplate } from '../../features/editor/model/motion-templates';
+import { SCENE3D_LIGHT_LABELS, SCENE3D_LIGHTS, SCENE3D_STYLES, SCENE3D_WORLDS, type Scene3D } from '../../features/editor/model/scene3d';
 import type { EditorClip, MotionElement, MotionElementAnimation, MotionElementLoop, TextAnimation, TextAnimationPreset, TextAnimationUnit, TextHighlightMode, TextLoopPreset } from '../../features/editor/types';
 import { Icon } from '../ui/Icon';
 import { ClipPreviewCanvas } from './MotionPreview';
@@ -284,6 +285,21 @@ function ElementEditor({ element, onChange, onRemove, onBeginEdit, onEndEdit, fo
   );
 }
 
+/** World, light and look of a 3D scene. Characters and shots are edited by the AI (update_story_scene). */
+function Scene3DFields({ world, onChange }: { world: Scene3D; onChange: (patch: Partial<Scene3D>) => void }) {
+  return (
+    <div className="space-y-2 rounded-md border border-sky-400/20 bg-sky-400/[0.04] p-2">
+      <p className="text-[12px] font-medium text-zinc-100">Escena 3D</p>
+      <div className="grid grid-cols-2 gap-2">
+        <SelectField label="Mundo" value={world.world} options={SCENE3D_WORLDS} onChange={(value) => onChange({ world: value })} title="Donde ocurre la escena" />
+        <SelectField label="Luz" value={world.light} options={SCENE3D_LIGHTS.map((value) => ({ value, label: SCENE3D_LIGHT_LABELS[value] }))} onChange={(value) => onChange({ light: value })} title="Hora del dia: cambia el cielo, el sol y las sombras" />
+      </div>
+      <SelectField label="Estilo" value={world.style ?? 'toon'} options={SCENE3D_STYLES} onChange={(value) => onChange({ style: value === 'toon' ? undefined : value })} title="Cambia el aspecto de toda la escena: caricatura, pixeles 8-bit o blanco y negro" />
+      <p className="ui-hint">Personajes, objetos y tomas de camara: pideselos a la IA (panel IA).</p>
+    </div>
+  );
+}
+
 export function MotionSceneSection({ clip, onUpdate, onBeginEdit, onEndEdit, format }: { clip: EditorClip; onUpdate: (patch: Partial<EditorClip>, options?: { commitHistory?: boolean }) => void; onBeginEdit: () => void; onEndEdit: () => void; format: StudioFormat }) {
   const scene = clip.motion ?? { elements: [] };
   const template = scene.template ? motionTemplate(scene.template) : null;
@@ -291,7 +307,8 @@ export function MotionSceneSection({ clip, onUpdate, onBeginEdit, onEndEdit, for
   return (
     <Panel title="Motion graphics" hint="Cada elemento tiene su texto, color y animacion. Para mover o escalar todo el grafico, arrastralo en la vista previa o usa Transformar.">
       {template ? <p className="text-xs text-zinc-400">Plantilla: {template.label}</p> : null}
-      {scene.elements.length === 0 ? <p className="ui-hint">Este grafico no tiene elementos.</p> : null}
+      {scene.scene3d ? <Scene3DFields world={scene.scene3d} onChange={(patch) => onUpdate({ motion: { ...scene, scene3d: { ...scene.scene3d!, ...patch } } })} /> : null}
+      {scene.elements.length === 0 && !scene.scene3d ? <p className="ui-hint">Este grafico no tiene elementos.</p> : null}
       <div className="space-y-1.5">
         {scene.elements.map((element) => (
           <ElementEditor
