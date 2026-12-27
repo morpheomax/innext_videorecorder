@@ -14,7 +14,7 @@ Criterio que se mantiene: **gratis para quien usa la herramienta**. Todo corre e
 - Voz desde texto en el navegador (Piper + fonemas en español propios, sin GPL), herramienta `add_voiceover`.
 - Prototipo de escenas 3D animadas (three.js, carga bajo demanda): mundo estilo caricatura, personajes 2D con expresiones, cámara con tomas, cortes y destellos; herramientas `add_story_scene` y `update_story_scene`.
 - Reducción de ruido de voz en el navegador (RNNoise wasm, `@shiguredo/rnnoise-wasm`, Apache-2.0), herramienta `denoise_voice`.
-- Reel desde texto: la IA del usuario escribe el guion y por cada parte el editor genera voz, busca video de archivo (Wikimedia Commons sin cuenta, Pexels con la key gratuita del usuario), lo recorta y agrega el titular; créditos automáticos. Herramientas `search_stock_video`, `add_stock_video`, `add_reel_beat`, `get_credits`.
+- Reel desde texto: la IA del usuario escribe el guion y por cada parte el editor genera voz, busca video de archivo (Wikimedia Commons y NASA sin cuenta; Pixabay o Pexels con la key gratuita del usuario; Pexels pausó las keys nuevas a fines de 2026), lo recorta y agrega el titular; créditos automáticos. Herramientas `search_stock_video`, `add_stock_video`, `add_reel_beat`, `get_credits`.
 - Capa de ajuste para la IA (`add_adjustment_layer`) y demos con acabado de motion design (historia 3D y reel desde texto incluidos).
 - Exportar la timeline a FCPXML 1.10 (todas las pistas) y EDL CMX 3600 (pista principal), con descarga opcional de los medios; herramienta `export_timeline`.
 - Scopes de color (forma de onda, vectorscopio, histograma RGB) con aviso de blancos quemados y negros aplastados.
@@ -22,12 +22,13 @@ Criterio que se mantiene: **gratis para quien usa la herramienta**. Todo corre e
 - 21 estilos de video (collage, futurista, neón, retro VHS, vaporwave, editorial, cómic, documental, 8-bit, etc.): paleta, tipografía, animaciones, transiciones, subtítulos, fondo animado y acabado; galería en el panel Motion, selector en Reel desde texto, herramientas `list_video_styles` y `apply_video_style`.
 - Stickers animados: los 881 emoji animados de Noto (Google, CC BY 4.0, crédito automático) y animaciones Lottie importadas (.json), como elementos de motion; lottie-web (MIT, build liviano sin expresiones) cargado bajo demanda. Herramientas `find_stickers` y `add_sticker`.
 - Proxies de vista previa: los videos 4K, 1440p y 1080p de más de 40 fps reciben una copia 720p hecha en el navegador (mediabunny, keyframe cada 0,5 s para buscar rápido), guardada junto al medio; la exportación usa el original. Botón Proxy en la vista previa y herramienta `set_proxies`.
+- Varias secuencias por proyecto (pestañas sobre la timeline): duplicar la abierta en el mismo formato o en otro (9:16, 1:1, 4:5, 16:9) o empezar una vacía; cada una con su formato e historial de deshacer; se guardan con el proyecto y en el .srproj. Herramientas `list_sequences`, `create_sequence`, `open_sequence`, `rename_sequence`, `delete_sequence`.
+- Videos de archivo sin Pexels: Pexels pausó las keys nuevas, así que se suman Pixabay (key gratuita del usuario, búsquedas guardadas 24 h como piden sus términos) y la biblioteca de la NASA (sin key).
 
 ## Siguiente
 
-1. Varias secuencias en un proyecto.
-2. Interfaz en inglés.
-3. Dividir `src/components/editor/StudioEditor.tsx` (más de 5.000 líneas) en hooks y paneles.
+1. Interfaz en inglés.
+2. Dividir `src/components/editor/StudioEditor.tsx` (más de 5.000 líneas) en hooks y paneles.
 
 ## Descartado
 

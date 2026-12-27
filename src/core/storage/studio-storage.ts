@@ -1,6 +1,7 @@
 import type { EditorClip, EditorClipKind, EditorTrackDefinition } from '../../features/editor/types';
 import type { TimelineMarker } from '../../features/editor/model/markers';
 import type { StudioFormat } from '../compositor/stream-compositor';
+import { storedSequenceAssetIds, type StoredSequence } from '../../features/editor/model/sequences';
 import { getMeta, openDatabase, requestToPromise, setMeta, STORES, transactionDone } from './db';
 import { mediaStore, type AssetRecord } from './media-store';
 
@@ -60,6 +61,11 @@ export interface ProjectRecord {
   /** Set on autosave drafts: the saved project this draft belongs to (if any). */
   draftOf?: string | null;
   clips: Array<Omit<EditorClip, 'url' | 'blob'>>;
+  /**
+   * Every sequence of the project, in tab order. The open one has no `data`: it is the
+   * fields above. Absent in projects with a single sequence.
+   */
+  sequences?: StoredSequence[];
 }
 
 export interface ProjectSnapshot {
@@ -76,8 +82,12 @@ const MIGRATION_KEY = 'migrated-v1-blobs';
 /** Unreferenced assets younger than this are kept (e.g. imported in an unsaved session). */
 const ORPHAN_GRACE_MS = 24 * 60 * 60 * 1000;
 
-function projectAssetIds(project: Pick<ProjectRecord, 'clips' | 'poolAssets'>) {
-  const ids = [...project.clips.map((clip) => clip.assetId), ...(project.poolAssets ?? []).map((asset) => asset.assetId)];
+function projectAssetIds(project: Pick<ProjectRecord, 'clips' | 'poolAssets' | 'sequences'>) {
+  const ids = [
+    ...project.clips.map((clip) => clip.assetId),
+    ...(project.poolAssets ?? []).map((asset) => asset.assetId),
+    ...storedSequenceAssetIds(project.sequences),
+  ];
   return new Set(ids.filter((id): id is string => Boolean(id)));
 }
 

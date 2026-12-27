@@ -54,7 +54,7 @@ Studio Recorder aims to be a lightweight open source alternative for:
 - Automatic captions from the voice with Whisper running in the browser (Transformers.js, WebGPU or WASM; free and private, only the model is downloaded once), three caption looks (plain, karaoke, word pop), and edit by text: click a word to seek, select words to cut them, remove filler words
 - Voice-over from text: a natural Spanish neural voice (Piper `es_MX-claude-high`, Apache-2.0) generated in the browser with ONNX Runtime; our own rule-based Spanish phonemizer (no espeak-ng/GPL code), the voice model (~63 MB) is downloaded once
 - Voice noise reduction in the browser (RNNoise wasm); the clean copy goes to a voice track and the original is muted
-- Reels from text: the user's own AI writes the script; per beat the editor speaks it, finds stock footage (Wikimedia Commons without an account, Pexels with the user's free key, both fetched directly from the browser), trims it to the line and adds the headline; credits are collected for the post description
+- Reels from text: the user's own AI writes the script; per beat the editor speaks it, finds stock footage (Wikimedia Commons and the NASA library without an account, Pixabay or Pexels with the user's own free key, all fetched directly from the browser; Pexels paused new keys in late 2026), trims it to the line and adds the headline; credits are collected for the post description
 - Timeline export for other editors: FCPXML 1.10 (all tracks, trims, speed, volume, titles) and CMX 3600 EDL (main video track), optionally with the media files named as the timeline references them
 - Color scopes: luma waveform, vectorscope with skin-tone line and RGB histogram of the preview frame, with clipping warnings
 - 21 whole-video styles (collage, futuristic, neon, retro VHS, vaporwave, editorial, comic, documentary, 8-bit...): palette, type, animations, transitions, captions, animated background and finishing pass in one click or one AI call
@@ -100,7 +100,7 @@ await studioRecorder.run([{ tool: 'remove_range', args: { start: 12, end: 15 } }
 ```
 
 - Each edit is one undo step and uses the same model operations as the UI (locked tracks, source limits and overlap rules apply). `list_capabilities` describes templates, effects, transitions and formats.
-- About 50 tools: reading (`get_project`, `get_frame`, `find_silences`, `get_transcript`), speech (`transcribe`, `auto_captions`, `remove_words`, `remove_ranges`), motion graphics (`add_motion`, `add_motion_element`, `update_motion_element`, `set_text_animation`, `add_reel_kit`), animated 3D story scenes (`add_story_scene`, `update_story_scene`, `get_story_guide`), voice-over (`add_voiceover`, four voices), video styles (`list_video_styles`, `apply_video_style`), noise reduction (`denoise_voice`), reels from text with stock footage (`add_reel_beat`, `search_stock_video`, `add_stock_video`, `get_credits`), editing (`split_clip`, `freeze_frame`, `auto_zoom`, `trim_clip`, `move_clip`, `set_keyframe`, `add_effect`, `add_adjustment_layer`, `set_transition`...), transport and output (`export_video`, `export_timeline`, `save_project`).
+- About 50 tools: reading (`get_project`, `get_frame`, `find_silences`, `get_transcript`), speech (`transcribe`, `auto_captions`, `remove_words`, `remove_ranges`), motion graphics (`add_motion`, `add_motion_element`, `update_motion_element`, `set_text_animation`, `add_reel_kit`), animated 3D story scenes (`add_story_scene`, `update_story_scene`, `get_story_guide`), voice-over (`add_voiceover`, four voices), video styles (`list_video_styles`, `apply_video_style`), noise reduction (`denoise_voice`), reels from text with stock footage (`add_reel_beat`, `search_stock_video`, `add_stock_video`, `get_credits`), sequences (`list_sequences`, `create_sequence`, `open_sequence`, `rename_sequence`, `delete_sequence`), editing (`split_clip`, `freeze_frame`, `auto_zoom`, `trim_clip`, `move_clip`, `set_keyframe`, `add_effect`, `add_adjustment_layer`, `set_transition`...), transport and output (`export_video`, `export_timeline`, `save_project`).
 - With WebMCP (`navigator.modelContext`, experimental) the same tools are registered as `studio_*`.
 
 See `docs/SECURITY.md` for the current privacy and security notes.
@@ -255,9 +255,9 @@ implementation phase:
 
 ## Roadmap
 
-Done: robust recording, local media store, frame-exact editor, WebCodecs export, keyframes, transitions, effects, audio tools, motion graphics, local auto captions and edit by text, AI panel (free chat or own API key, point and ask), freeze frame, auto zoom, 4:5, demo videos, 3D story scenes, voice-over from text, noise reduction, reels from text with stock footage, 21 video styles, FCPXML/EDL export, color scopes, preview proxies, animated stickers (Noto emoji and Lottie).
+Done: robust recording, local media store, frame-exact editor, WebCodecs export, keyframes, transitions, effects, audio tools, motion graphics, local auto captions and edit by text, AI panel (free chat or own API key, point and ask), freeze frame, auto zoom, 4:5, demo videos, 3D story scenes, voice-over from text, noise reduction, reels from text with stock footage, 21 video styles, FCPXML/EDL export, color scopes, preview proxies, animated stickers (Noto emoji and Lottie), multiple sequences per project.
 
-Next (see `docs/ROADMAP.md`): multiple sequences, English UI, and splitting `StudioEditor.tsx`.
+Next (see `docs/ROADMAP.md`): English UI and splitting `StudioEditor.tsx`.
 
 ## Contributing
 

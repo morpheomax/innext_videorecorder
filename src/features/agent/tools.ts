@@ -68,6 +68,17 @@ export interface AgentState {
   outPoint: number | null;
   media: AgentMedia[];
   selectedClipIds: string[];
+  /** Every sequence (timeline) of the project, in tab order; the open one is `active`. */
+  sequences?: AgentSequence[];
+}
+
+export interface AgentSequence {
+  id: string;
+  name: string;
+  active: boolean;
+  format: StudioFormat;
+  duration: number;
+  clips: number;
 }
 
 export interface AgentChanges {
@@ -110,6 +121,14 @@ export interface AgentEnv {
   /** Lottie JSON of an animated Noto emoji (fetched from Google's font CDN). */
   loadSticker(code: string): Promise<string>;
   setProject(patch: { name?: string; format?: StudioFormat; fps?: number }): void;
+  /** Sequence management (not undoable: each sequence keeps its own undo history). */
+  sequences: {
+    create(options: { name?: string; from: 'current' | 'empty'; format?: StudioFormat }): AgentSequence | null;
+    /** Opens a sequence by id or name; null when there is none. */
+    open(ref: string): AgentSequence | null;
+    rename(ref: string, name: string): AgentSequence | null;
+    remove(ref: string): boolean;
+  };
   /** JPEG data URL of the composed frame at a timeline time. */
   captureFrame(time: number, maxWidth: number): Promise<string>;
   /** Peak levels (0..1, 50 per second of source media) of a clip's media, or null. */
@@ -129,7 +148,7 @@ export interface AgentEnv {
   speak(text: string, options: { speed?: number; voice?: string }): Promise<EditorClip>;
   /** The audio a clip uses (its trimmed range) without background noise: a new audio clip, not placed. */
   denoise(clipId: string, strength: number): Promise<EditorClip>;
-  /** Free stock video search (Pexels with the user's own key, Wikimedia Commons without one). */
+  /** Free stock video search (Pixabay or Pexels with the user's own key; Wikimedia Commons and NASA without one). */
   searchStock(search: StockSearch): Promise<StockVideo[]>;
   /** Downloads a stock video into the media library: a new video clip, not placed. */
   importStock(video: StockVideo): Promise<EditorClip>;
@@ -327,6 +346,7 @@ export function describeProject(state: AgentState) {
     range: state.inPoint !== null || state.outPoint !== null ? { in: state.inPoint, out: state.outPoint } : null,
     media: state.media,
     selectedClipIds: state.selectedClipIds,
+    ...(state.sequences && state.sequences.length > 1 ? { sequences: state.sequences.map((sequence) => ({ ...sequence, duration: round(sequence.duration) })) } : {}),
     notes: 'Tracks are listed top to bottom: upper tracks draw over lower ones. Times are seconds on the timeline. x/y are 0..1 of the frame (0.5 = center).',
   };
 }
@@ -1537,7 +1557,7 @@ export const AGENT_TOOLS: AgentTool[] = [
     name: 'search_stock_video',
     title: 'Buscar videos de stock',
     description:
-      'Searches free stock footage for reels made from text when the user has no footage: Pexels (if the user added their free key; free license, no credit needed) and Wikimedia Commons (no key; Creative Commons, credit usually required). Use short English queries describing the shot ("city street night", "hands typing laptop", "ocean waves aerial"). Returns ids for add_stock_video, with size, duration and license.',
+      'Searches free stock footage for reels made from text when the user has no footage: Pixabay or Pexels (if the user added their own free key; free license, no credit needed), Wikimedia Commons (no key; Creative Commons, credit usually required) and the NASA library (no key; space, science and Earth footage; duration 0 means unknown, checked on download). Use short English queries describing the shot ("city street night", "hands typing laptop", "ocean waves aerial"). Returns ids for add_stock_video, with size, duration and license.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2215,6 +2235,91 @@ export const AGENT_TOOLS: AgentTool[] = [
     description: 'Saves the project in this browser (with its media), optionally under a new name.',
     inputSchema: { type: 'object', properties: { name: { type: 'string' } }, additionalProperties: false },
     run: async (args, env) => ({ ok: true, message: await env.saveProject(args.name as string | undefined) }),
+  },
+  {
+    name: 'list_sequences',
+    title: 'Ver secuencias',
+    description:
+      'Lists the sequences (separate timelines) of the project: id, name, format, length, clips and which one is open. Every other tool, export_video included, works on the open sequence only.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    readOnly: true,
+    run: (_args, env) => {
+      const state = env.getState();
+      const sequences = state.sequences ?? [{ id: 'seq-main', name: state.name, active: true, format: state.format, duration: state.duration, clips: state.clips.length }];
+      return { ok: true, message: `${sequences.length} sequence(s); open: "${sequences.find((sequence) => sequence.active)?.name}".`, data: { sequences } };
+    },
+  },
+  {
+    name: 'create_sequence',
+    title: 'Crear secuencia',
+    description:
+      'Makes a new sequence in the project and opens it. from "current" (default) copies the open sequence with its clips, effects, captions and mix; from "empty" starts a blank timeline. Pass format to make, for example, the 9:16 Shorts cut of a 16:9 video: main-track video fills the new frame, then reposition titles or use auto_zoom. Sequences are not undo steps: delete_sequence removes one.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Up to 60 characters. Default: from the open sequence.' },
+        from: { type: 'string', enum: ['current', 'empty'] },
+        format: { type: 'string', enum: ['16:9', '9:16', '1:1', '4:5'] },
+      },
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const created = env.sequences.create({ name: typeof args.name === 'string' ? args.name : undefined, from: args.from === 'empty' ? 'empty' : 'current', format: args.format as StudioFormat | undefined });
+      if (!created) {
+        throw new ToolError('No more sequences fit in this project (limit reached).');
+      }
+      return { ok: true, message: `Sequence "${created.name}" (${created.format}, ${created.clips} clips) created and open.`, data: created };
+    },
+  },
+  {
+    name: 'open_sequence',
+    title: 'Abrir secuencia',
+    description: 'Opens another sequence of the project (by id or name). Its timeline, format and undo history come back; the one that was open is kept as it was.',
+    inputSchema: { type: 'object', properties: { sequence: { type: 'string', description: 'Id or name from list_sequences.' } }, required: ['sequence'], additionalProperties: false },
+    run: (args, env) => {
+      const opened = env.sequences.open(String(args.sequence));
+      if (!opened) {
+        throw new ToolError(`No sequence "${String(args.sequence)}": call list_sequences.`);
+      }
+      return { ok: true, message: `Sequence "${opened.name}" open (${opened.format}, ${opened.clips} clips).`, data: opened };
+    },
+  },
+  {
+    name: 'rename_sequence',
+    title: 'Renombrar secuencia',
+    description: 'Renames a sequence (the open one if sequence is not given).',
+    inputSchema: {
+      type: 'object',
+      properties: { sequence: { type: 'string', description: 'Id or name. Default: the open sequence.' }, name: { type: 'string', description: 'Up to 60 characters.' } },
+      required: ['name'],
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const ref = typeof args.sequence === 'string' ? args.sequence : (state.sequences?.find((sequence) => sequence.active)?.id ?? 'seq-main');
+      const renamed = env.sequences.rename(ref, String(args.name));
+      if (!renamed) {
+        throw new ToolError(`No sequence "${ref}": call list_sequences.`);
+      }
+      return { ok: true, message: `Sequence renamed to "${renamed.name}".`, data: renamed };
+    },
+  },
+  {
+    name: 'delete_sequence',
+    title: 'Eliminar secuencia',
+    description: 'Deletes a sequence and its timeline (media stays in the library). The last sequence cannot be deleted; if the open one is deleted, the next one opens. Not undoable.',
+    inputSchema: { type: 'object', properties: { sequence: { type: 'string', description: 'Id or name from list_sequences.' } }, required: ['sequence'], additionalProperties: false },
+    run: (args, env) => {
+      const sequences = env.getState().sequences ?? [];
+      if (sequences.length <= 1) {
+        throw new ToolError('The project has a single sequence: it cannot be deleted.');
+      }
+      const target = sequences.find((sequence) => sequence.id === args.sequence) ?? sequences.find((sequence) => sequence.name.toLowerCase() === String(args.sequence).trim().toLowerCase());
+      if (!target || !env.sequences.remove(target.id)) {
+        throw new ToolError(`No sequence "${String(args.sequence)}": call list_sequences.`);
+      }
+      return { ok: true, message: `Sequence "${target.name}" deleted.` };
+    },
   },
   {
     name: 'set_proxies',

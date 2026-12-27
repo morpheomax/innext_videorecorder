@@ -192,7 +192,25 @@ export function useEditorHistory({
     releaseDropped(dropped, nextClips ?? getCurrentClips());
   }
 
+  /** Hands over the undo/redo stacks (switching sequences) and leaves this history empty. */
+  function takeHistory() {
+    const taken = { undo: undoHistoryRef.current, redo: redoHistoryRef.current };
+    undoHistoryRef.current = [];
+    redoHistoryRef.current = [];
+    historyTransactionRef.current = false;
+    return taken;
+  }
+
+  /** Restores stacks taken with `takeHistory` (the current ones must be empty or already taken). */
+  function putHistory(history: { undo: HistorySnapshot[]; redo: HistorySnapshot[] } | undefined) {
+    undoHistoryRef.current = history ? [...history.undo] : [];
+    redoHistoryRef.current = history ? [...history.redo] : [];
+    historyTransactionRef.current = false;
+  }
+
   return {
+    takeHistory,
+    putHistory,
     beginHistoryTransaction,
     endHistoryTransaction,
     pushHistorySnapshot,

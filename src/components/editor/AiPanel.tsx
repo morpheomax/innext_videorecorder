@@ -294,7 +294,7 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
               Preparar pedido
             </button>
           </div>
-          <p className="text-[10px] leading-4 text-zinc-500">Videos de Wikimedia Commons sin configurar nada, o de Pexels con tu key gratis (Medios → Videos de stock).</p>
+          <p className="text-[10px] leading-4 text-zinc-500">Videos de Wikimedia Commons y la NASA sin configurar nada, o de Pixabay con tu key gratis (Medios → Videos de stock).</p>
         </div>
       </details>
       <div className="flex flex-wrap gap-1.5">

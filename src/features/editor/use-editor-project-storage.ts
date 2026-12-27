@@ -6,6 +6,7 @@ import type { StudioFormat } from '../../core/compositor/stream-compositor';
 import { EDITOR_TRACKS } from './tracks';
 import { isGeneratedClip } from './timeline-utils';
 import { draftIdFor, isDraftProject } from './project-drafts';
+import { remapSequenceAssets } from './model/sequences';
 import type { EditorClip, EditorTrackDefinition } from './types';
 
 interface UseEditorProjectStorageOptions {
@@ -46,6 +47,12 @@ interface UseEditorProjectStorageOptions {
   collectPoolAssets: (clips: EditorClip[]) => Promise<Array<{ record: PoolAssetRecord; blob: Blob }>>;
   /** Replaces the media pool with a loaded project's media. */
   restorePool: (records: PoolAssetRecord[], files: Map<string, Blob>) => void;
+  /** Stores media of the sequences that are not open (before a save or .srproj). */
+  persistSequences: () => Promise<void>;
+  /** Clips of the sequences that are not open. */
+  stashedClips: () => EditorClip[];
+  /** Restores the project's sequence list (or a single sequence). */
+  restoreSequences: (project: ProjectRecord, files: Map<string, Blob>) => void;
   notify: (message: string) => void;
 }
 
@@ -83,6 +90,9 @@ export function useEditorProjectStorage({
   ensureClipAssets,
   collectPoolAssets,
   restorePool,
+  persistSequences,
+  stashedClips,
+  restoreSequences,
   notify,
 }: UseEditorProjectStorageOptions) {
   /** Saves the project; `presetName` skips the name prompt (used by the AI tools). Resolves true when saved. */
@@ -104,6 +114,7 @@ export function useEditorProjectStorage({
       setSavingProject(true);
       setProjectName(name);
       const persistedClips = await ensureClipAssets(clips);
+      await persistSequences();
       const pool = await collectPoolAssets(persistedClips);
       const record = { ...createRecord(projectId, name, existingProject?.createdAt), clips: persistedClips.map(({ url: _url, blob: _blob, ...clip }) => clip), poolAssets: pool.map((entry) => entry.record) };
       await studioStorage.saveProject(record);
@@ -164,6 +175,7 @@ export function useEditorProjectStorage({
       setSnapEnabled(snapshot.project.snapEnabled ?? true);
       setCollapsedTrackIds(new Set(snapshot.project.collapsedTrackIds ?? []));
       restorePool(snapshot.project.poolAssets ?? [], snapshot.files);
+      restoreSequences(snapshot.project, snapshot.files);
       setClips(nextClips);
       setSelectedClipId(nextClips[0]?.id ?? null);
       clearHistory(nextClips);
@@ -188,11 +200,13 @@ export function useEditorProjectStorage({
     try {
       setSavingProject(true);
       const persistedClips = await ensureClipAssets(clips);
+      await persistSequences();
       const name = projectName.trim() || 'Proyecto';
       const pool = await collectPoolAssets(persistedClips);
       const record = { ...createRecord(currentProjectId ?? `project-${Date.now()}`, name), clips: persistedClips.map(({ url: _url, blob: _blob, ...clip }) => clip), poolAssets: pool.map((entry) => entry.record) };
       const assets = new Map<string, ArchiveAsset>();
-      persistedClips.forEach((clip) => {
+      // The other sequences of the project travel with their media too.
+      [...persistedClips, ...stashedClips()].forEach((clip) => {
         if (clip.assetId && clip.blob && !assets.has(clip.assetId)) {
           assets.set(clip.assetId, { assetId: clip.assetId, name: clip.name, mimeType: clip.blob.type || 'application/octet-stream', blob: clip.blob });
         }
@@ -235,6 +249,7 @@ export function useEditorProjectStorage({
         draftOf: undefined,
         updatedAt: now,
         clips: project.clips.map((clip) => ({ ...clip, assetId: clip.assetId ? (idMap.get(clip.assetId) ?? clip.assetId) : undefined })),
+        sequences: remapSequenceAssets(project.sequences, (assetId) => idMap.get(assetId)),
         poolAssets: project.poolAssets?.flatMap((asset) => (idMap.has(asset.assetId) ? [{ ...asset, assetId: idMap.get(asset.assetId)! }] : [])),
       };
       await studioStorage.saveProject(record);

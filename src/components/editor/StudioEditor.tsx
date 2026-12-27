@@ -8,8 +8,24 @@ import { stickerElement } from '../../features/editor/model/stickers';
 import { fetchNotoSticker } from '../../core/media/sticker-fetch';
 import { SpeakCancelled, synthesizeSpeech, type SpeakProgress } from '../../core/speech/text-to-speech';
 import { denoiseMedia } from '../../core/audio/denoise';
-import { searchStockVideos, stockCredit } from '../../core/stock/stock';
+import { downloadStockFile, searchStockVideos, STOCK_LIBRARY_NAMES, stockCredit } from '../../core/stock/stock';
 import { StockPanel } from './StockPanel';
+import { SequenceTabs, type NewSequenceMode } from './SequenceTabs';
+import {
+  createSequenceId,
+  duplicateSequenceData,
+  emptySequenceData,
+  findSequence,
+  hydrateSequences,
+  initialSequences,
+  MAX_SEQUENCES,
+  sequenceEnd,
+  serializeSequences,
+  stashedSequenceUrls,
+  uniqueSequenceName,
+  type EditorSequence,
+  type SequenceData,
+} from '../../features/editor/model/sequences';
 import { VoiceoverPanel } from './VoiceoverPanel';
 import { installAgentBridge } from '../../features/agent/bridge';
 import { runTool, type AgentEnv } from '../../features/agent/tools';
@@ -399,6 +415,11 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const [assetPeaks, setAssetPeaks] = useState<Map<string, Float32Array | null>>(new Map());
   const [tracks, setTracks] = useState<EditorTrackDefinition[]>(() => [...EDITOR_TRACKS]);
   const tracksRef = useRef(tracks);
+  const [sequences, setSequences] = useState<EditorSequence[]>(initialSequences);
+  const sequencesRef = useRef(sequences);
+  sequencesRef.current = sequences;
+  const projectFormatRef = useRef(projectFormat);
+  projectFormatRef.current = projectFormat;
   tracksRef.current = tracks;
   const [collapsedTrackIds, setCollapsedTrackIds] = useState<Set<EditorTrackId>>(() => new Set());
   const [trackVolumes, setTrackVolumes] = useState<Record<string, number>>({});
@@ -531,6 +552,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     refreshProjects,
   } = useEditorProjects(ensureToast);
   const {
+    takeHistory,
+    putHistory,
     beginHistoryTransaction,
     endHistoryTransaction,
     pushHistorySnapshot,
@@ -547,7 +570,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     getCurrentTracks: () => tracksRef.current,
     getCurrentMarkers: () => markersRef.current,
     onClipsDetached: releaseClipNodes,
-    onUrlReleased: (url) => URL.revokeObjectURL(url),
+    // Another sequence of the project (or its history) may still show this media.
+    onUrlReleased: (url) => !stashedSequenceUrls(sequencesRef.current).has(url) && URL.revokeObjectURL(url),
     onSelectionRestore: (historyClips) => setSelectedClipId((current) => (historyClips.some((clip) => clip.id === current) ? current : historyClips[0]?.id ?? null)),
     notify: ensureToast,
   });
@@ -671,6 +695,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     ensureClipAssets,
     collectPoolAssets,
     restorePool,
+    persistSequences: persistStashedSequences,
+    stashedClips: stashedSequenceClips,
+    restoreSequences,
     notify: ensureToast,
   });
 
@@ -799,7 +826,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   }, [latestDraft, clips.length, initialAsset]);
 
   useEffect(() => {
-    if (clips.length === 0) {
+    if (clips.length === 0 && sequences.length <= 1) {
       return;
     }
 
@@ -817,7 +844,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         autoSaveTimerRef.current = null;
       }
     };
-  }, [clips, tracks, markers, inPoint, outPoint, projectName, projectFormat, projectFps, trackVolumes, trackPans, trackDucking, mutedTrackIds, soloTrackIds, lockedTrackIds, collapsedTrackIds, snapEnabled]);
+  }, [clips, tracks, markers, inPoint, outPoint, projectName, projectFormat, projectFps, trackVolumes, trackPans, trackDucking, mutedTrackIds, soloTrackIds, lockedTrackIds, collapsedTrackIds, snapEnabled, sequences]);
 
   useEffect(() => {
     const onFullscreenChange = () => {
@@ -1305,7 +1332,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       if (
         clip.url &&
         !remainingClips.some((candidate) => candidate.id !== clip.id && candidate.url === clip.url) &&
-        !isUrlInHistory(clip.url)
+        !isUrlInHistory(clip.url) &&
+        !stashedSequenceUrls(sequencesRef.current).has(clip.url)
       ) {
         URL.revokeObjectURL(clip.url);
       }
@@ -3972,6 +4000,199 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     setSidebarExpanded(true);
   }
 
+  function cleanClipForStorage(clip: EditorClip) {
+    return { ...clip, url: undefined, blob: undefined, text: clip.text ? sanitizeText(clip.text) : clip.text };
+  }
+
+  /** The open timeline as sequence data (to stash it when another sequence opens). */
+  function captureSequenceData(): SequenceData {
+    return {
+      format: projectFormat,
+      fps: projectFps,
+      markers: markersRef.current,
+      inPoint,
+      outPoint,
+      tracks: tracksRef.current,
+      trackVolumes,
+      trackPans,
+      trackDucking,
+      mutedTrackIds: Array.from(mutedTrackIds),
+      soloTrackIds: Array.from(soloTrackIds),
+      lockedTrackIds: Array.from(lockedTrackIds),
+      collapsedTrackIds: Array.from(collapsedTrackIds),
+      clips: clipsRef.current,
+    };
+  }
+
+  function applySequenceData(data: SequenceData) {
+    const nextTracks = data.tracks.length ? data.tracks : [...EDITOR_TRACKS];
+    setProjectFormat(data.format);
+    projectFormatRef.current = data.format;
+    setProjectFps(normalizeFps(data.fps));
+    setMarkers(data.markers);
+    markersRef.current = data.markers;
+    setInPoint(data.inPoint);
+    setOutPoint(data.outPoint);
+    setMarkerPopover(null);
+    setTracks(nextTracks);
+    tracksRef.current = nextTracks;
+    setTrackVolumes(data.trackVolumes);
+    setTrackPans(data.trackPans);
+    setTrackDucking(data.trackDucking);
+    setMutedTrackIds(new Set(data.mutedTrackIds));
+    setSoloTrackIds(new Set(data.soloTrackIds));
+    setLockedTrackIds(new Set(data.lockedTrackIds));
+    setCollapsedTrackIds(new Set(data.collapsedTrackIds));
+    setClips(data.clips);
+    clipsRef.current = data.clips;
+    setSelectedClipIds(new Set());
+    setSelectedClipId(data.clips[0]?.id ?? null);
+  }
+
+  /**
+   * Opens `targetId` from `list` (the current list, maybe with a new sequence): the open
+   * timeline and its undo history are stashed, the target's come back.
+   */
+  function openSequenceFrom(list: EditorSequence[], targetId: string, message?: string) {
+    const target = list.find((sequence) => sequence.id === targetId);
+    if (!target?.data) {
+      return false;
+    }
+    endHistoryTransaction();
+    pauseAllMedia();
+    const current = captureSequenceData();
+    const history = takeHistory();
+    releaseClipNodes(clipsRef.current);
+    const next: EditorSequence[] = list.map((sequence) =>
+      sequence.id === targetId ? { id: sequence.id, name: sequence.name, data: null } : !sequence.data ? { ...sequence, data: current, history } : sequence,
+    );
+    // The ref first: URL guards must already see the stashed timeline.
+    sequencesRef.current = next;
+    flushSync(() => {
+      setIsPlaying(false);
+      setSequences(next);
+      applySequenceData(target.data!);
+    });
+    putHistory(target.history);
+    flushSync(() => seekTo(Math.min(playhead.get(), sequenceEnd(target.data!.clips))));
+    ensureToast(message ?? `Secuencia "${target.name}" abierta.`);
+    return true;
+  }
+
+  function openSequence(ref: string) {
+    const target = findSequence(sequencesRef.current, ref);
+    if (!target) {
+      return null;
+    }
+    if (target.data) {
+      openSequenceFrom(sequencesRef.current, target.id);
+    }
+    return target;
+  }
+
+  /** A new sequence (a copy of the open one, maybe in another format, or empty), opened at once. */
+  function createSequence(mode: NewSequenceMode, name?: string) {
+    const list = sequencesRef.current;
+    if (list.length >= MAX_SEQUENCES) {
+      ensureToast(`Maximo ${MAX_SEQUENCES} secuencias por proyecto.`);
+      return null;
+    }
+    const current = captureSequenceData();
+    const activeName = list.find((sequence) => !sequence.data)?.name ?? 'Secuencia';
+    const data = mode.kind === 'duplicate' ? duplicateSequenceData(current, mode.format) : emptySequenceData(current);
+    const fallback = mode.kind === 'duplicate' ? (mode.format && mode.format !== current.format ? `${activeName} ${mode.format}` : `${activeName} (copia)`) : undefined;
+    const entry: EditorSequence = { id: createSequenceId(), name: uniqueSequenceName(list, name ?? fallback), data };
+    openSequenceFrom([...list, entry], entry.id, `Secuencia "${entry.name}" creada${data.format !== current.format ? ` en ${data.format}` : ''}.`);
+    return entry;
+  }
+
+  function renameSequence(id: string, name: string) {
+    const list = sequencesRef.current;
+    const target = list.find((sequence) => sequence.id === id);
+    const others = list.filter((sequence) => sequence.id !== id);
+    if (!target || !name.trim()) {
+      return null;
+    }
+    const finalName = uniqueSequenceName(others, name);
+    const next = list.map((sequence) => (sequence.id === id ? { ...sequence, name: finalName } : sequence));
+    sequencesRef.current = next;
+    flushSync(() => setSequences(next));
+    return finalName;
+  }
+
+  /** Removes a sequence (opening a neighbour first if it is the open one). Not undoable. */
+  function deleteSequence(id: string) {
+    const list = sequencesRef.current;
+    const index = list.findIndex((sequence) => sequence.id === id);
+    if (index === -1 || list.length <= 1) {
+      return false;
+    }
+    if (!list[index].data) {
+      openSequenceFrom(list, (list[index + 1] ?? list[index - 1]).id);
+    }
+    const name = list[index].name;
+    // Object URLs of the removed timeline are left alone: the media pool may still show them.
+    const next = sequencesRef.current.filter((sequence) => sequence.id !== id);
+    sequencesRef.current = next;
+    flushSync(() => setSequences(next));
+    ensureToast(`Secuencia "${name}" eliminada.`);
+    return true;
+  }
+
+  /** The sequence list for the AI tools (the open one from the live refs). */
+  function describeSequences() {
+    return sequencesRef.current.map((sequence) => {
+      const sequenceClips = sequence.data?.clips ?? clipsRef.current;
+      return {
+        id: sequence.id,
+        name: sequence.name,
+        active: !sequence.data,
+        format: sequence.data?.format ?? projectFormatRef.current,
+        duration: sequenceEnd(sequenceClips),
+        clips: sequenceClips.length,
+      };
+    });
+  }
+
+  /** Clips of the sequences that are not open (for saving and .srproj files). */
+  function stashedSequenceClips() {
+    return sequencesRef.current.flatMap((sequence) => sequence.data?.clips ?? []);
+  }
+
+  /** Stores media of stashed sequences that is not in the media store yet. */
+  async function persistStashedSequences() {
+    const list = sequencesRef.current;
+    let changed = false;
+    const next: EditorSequence[] = [];
+    for (const sequence of list) {
+      if (!sequence.data || sequence.data.clips.every((clip) => clip.assetId || !clip.blob)) {
+        next.push(sequence);
+        continue;
+      }
+      next.push({ ...sequence, data: { ...sequence.data, clips: await ensureClipAssets(sequence.data.clips) } });
+      changed = true;
+    }
+    if (changed) {
+      sequencesRef.current = next;
+      setSequences(next);
+    }
+  }
+
+  function restoreSequences(project: ProjectRecord, files: Map<string, Blob>) {
+    const urls = new Map<Blob, string>();
+    const restored = hydrateSequences(project.sequences, files, (blob) => {
+      let url = urls.get(blob);
+      if (!url) {
+        url = URL.createObjectURL(blob);
+        urls.set(blob, url);
+      }
+      return url;
+    });
+    const next = restored ?? initialSequences();
+    sequencesRef.current = next;
+    setSequences(next);
+  }
+
   function createProjectRecord(id: string, name: string, createdAt = new Date().toISOString()): ProjectRecord {
     return {
       id,
@@ -3993,12 +4214,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       lockedTrackIds: Array.from(lockedTrackIds),
       snapEnabled,
       collapsedTrackIds: Array.from(collapsedTrackIds),
-      clips: clips.map((clip) => ({
-        ...clip,
-        url: undefined,
-        blob: undefined,
-        text: clip.text ? sanitizeText(clip.text) : clip.text,
-      })),
+      clips: clips.map(cleanClipForStorage),
+      sequences: sequencesRef.current.length > 1 ? serializeSequences(sequencesRef.current, cleanClipForStorage) : undefined,
       poolAssets: mediaPool.flatMap((entry) => (entry.template.assetId ? [poolAssetRecord(entry, entry.template.assetId)] : [])),
     };
   }
@@ -4086,7 +4303,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   }
 
   async function autoSaveProject() {
-    if (clips.length === 0 || savingProject) {
+    if ((clips.length === 0 && stashedSequenceClips().length === 0) || savingProject) {
       return;
     }
 
@@ -4300,6 +4517,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
             : [],
         ),
         selectedClipIds: selectedClipIds.size > 0 ? Array.from(selectedClipIds) : selectedClipId ? [selectedClipId] : [],
+        sequences: describeSequences(),
       };
     },
     commit: (changes) => {
@@ -4399,6 +4617,27 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       }
       return `Project saved as "${finalName}" in this browser.`;
     },
+    sequences: {
+      create: ({ name, from, format }) => {
+        const created = createSequence(from === 'empty' ? { kind: 'empty' } : { kind: 'duplicate', format }, name);
+        return created ? (describeSequences().find((sequence) => sequence.id === created.id) ?? null) : null;
+      },
+      open: (ref) => {
+        const target = openSequence(ref);
+        return target ? (describeSequences().find((sequence) => sequence.id === target.id) ?? null) : null;
+      },
+      rename: (ref, name) => {
+        const target = findSequence(sequencesRef.current, ref);
+        if (!target || !renameSequence(target.id, name)) {
+          return null;
+        }
+        return describeSequences().find((sequence) => sequence.id === target.id) ?? null;
+      },
+      remove: (ref) => {
+        const target = findSequence(sequencesRef.current, ref);
+        return target ? deleteSequence(target.id) : false;
+      },
+    },
     setProject: (patch) => {
       flushSync(() => {
         if (patch.name !== undefined) {
@@ -4477,13 +4716,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     },
     searchStock: (search) => searchStockVideos(search),
     importStock: async (video) => {
-      const response = await fetch(video.fileUrl);
-      if (!response.ok) {
-        throw new Error(`No se pudo descargar el video (${response.status}).`);
-      }
-      const blob = await response.blob();
+      const blob = await downloadStockFile(video);
       const extension = /webm/.test(blob.type || video.fileUrl) ? 'webm' : 'mp4';
-      const name = `${video.provider === 'pexels' ? 'Pexels' : 'Commons'}: ${video.title}`.slice(0, 48);
+      const name = `${STOCK_LIBRARY_NAMES[video.provider].split(' ')[0]}: ${video.title}`.slice(0, 48);
       const clip = await createClipFromBlob(new File([blob], `${name}.${extension}`, { type: blob.type || `video/${extension}` }), name, 'video', false, video.duration || undefined);
       return { ...clip, credit: stockCredit(video) };
     },
@@ -5132,6 +5367,21 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
           className="shrink-0 overflow-hidden border-t border-white/[0.07] bg-[#0e1013] transition-[height] duration-150"
           style={{ height: timelineCollapsed ? 44 : timelineHeight }}
         >
+          {!timelineCollapsed ? (
+            <SequenceTabs
+              sequences={sequences.map((sequence) => ({
+                id: sequence.id,
+                name: sequence.name,
+                active: !sequence.data,
+                format: sequence.data?.format ?? projectFormat,
+                duration: sequence.data ? sequenceEnd(sequence.data.clips) : totalDuration,
+              }))}
+              onOpen={(id) => openSequenceFrom(sequencesRef.current, id)}
+              onCreate={(mode) => createSequence(mode)}
+              onRename={(id, name) => renameSequence(id, name)}
+              onDelete={(id) => deleteSequence(id)}
+            />
+          ) : null}
           {!timelineCollapsed ? <div className="ui-scroll flex h-11 items-center gap-2 overflow-x-auto border-b border-white/[0.07] px-3">
             <h3 className="mr-1 shrink-0 text-[13px] font-semibold text-white">Timeline</h3>
             <label className="sr-only" htmlFor="timeline-time-input">Ir a tiempo</label>
@@ -5221,7 +5471,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
             </div>
           </div> : <div className="flex h-11 items-center justify-between border-b border-white/[0.07] px-3"><h3 className="text-[13px] font-semibold text-white">Timeline</h3><button type="button" className="ui-btn ui-btn-sm" onClick={() => setTimelineCollapsed(false)} title="Muestra la timeline completa">Expandir</button></div>}
 
-          <div ref={timelineScrollRef} className="ui-scroll h-[calc(100%-2.75rem)] select-none overflow-auto px-3 pb-2">
+          <div ref={timelineScrollRef} className={['ui-scroll select-none overflow-auto px-3 pb-2', timelineCollapsed ? 'h-[calc(100%-2.75rem)]' : 'h-[calc(100%-4.75rem)]'].join(' ')}>
             <div ref={timelineContentRef} className={['relative', timelineCollapsed ? 'min-h-[48px]' : 'min-h-[420px]'].join(' ')} style={{ width: timelineWidth }}>
               <TimelineRuler
                 rulerRef={timelineRulerRef}

@@ -1184,3 +1184,44 @@ test('animated stickers: a Noto emoji from the gallery and an imported Lottie fi
   }, readFileSync(videoPath).toString('base64'));
   expect(await colorShare(page, exportedFrame, 'blue')).toBeGreaterThan(0.018);
 });
+
+test('sequences: a 9:16 cut edited apart from the main timeline survives a .srproj round trip', async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  await recordClip(page, 3);
+  await openEditor(page);
+  const tabs = page.getByTestId('sequence-tabs');
+  await tabs.getByRole('button', { name: '+ Secuencia' }).click();
+  await page.getByRole('menuitem', { name: 'Duplicar como 9:16 (Shorts, Reels)' }).click();
+  await expect(tabs.getByRole('tab', { selected: true })).toHaveAccessibleName('Principal 9:16');
+
+  // The cut gets its own edit: two clips there, one in the main sequence.
+  const clipId = await page.evaluate(() => (window.studioRecorder!.getState()!.clips as unknown as Array<{ id: string }>)[0].id);
+  const split = await page.evaluate((id) => window.studioRecorder!.call('split_clip', { clipId: id, time: 1.5 }), clipId);
+  expect(split.ok, split.message).toBe(true);
+  await expect(page.locator('button[aria-label="Recortar inicio"]')).toHaveCount(2);
+  await tabs.getByRole('tab', { name: 'Principal', exact: true }).click();
+  await expect(page.locator('button[aria-label="Recortar inicio"]')).toHaveCount(1);
+  const state = await page.evaluate(() => window.studioRecorder!.getState() as unknown as { format: string; sequences: Array<{ name: string; format: string; clips: number; active: boolean }> });
+  expect(state.format).toBe('16:9');
+  expect(state.sequences.map((sequence) => [sequence.format, sequence.clips, sequence.active])).toEqual([['16:9', 1, true], ['9:16', 2, false]]);
+
+  await page.getByRole('button', { name: 'Proyectos', exact: true }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Exportar .srproj' }).click();
+  const archive = testInfo.outputPath('sequences.srproj');
+  await (await download).saveAs(archive);
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Editor', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Proyectos', exact: true }).click();
+  await page.locator('input[type=file][accept*=".srproj"]').setInputFiles(archive);
+  await expect(page.locator('button[aria-label="Recortar inicio"]')).toHaveCount(1, { timeout: 15_000 });
+  const reopened = page.getByTestId('sequence-tabs');
+  await expect(reopened.getByRole('tab')).toHaveCount(2);
+  await reopened.getByRole('tab', { name: 'Principal 9:16', exact: true }).click();
+  await expect(page.locator('button[aria-label="Recortar inicio"]')).toHaveCount(2);
+  // The cut's media came back with it: its frame draws.
+  const frame = await page.evaluate(() => window.studioRecorder!.call('get_frame', { time: 0.5, maxWidth: 320 }));
+  expect(frame.ok, frame.message).toBe(true);
+  expect(await page.evaluate(() => window.studioRecorder!.getState()!.format)).toBe('9:16');
+});

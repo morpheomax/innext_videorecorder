@@ -3,7 +3,7 @@ import { EDITOR_TRACKS } from '../editor/tracks';
 import type { EditorClip } from '../editor/types';
 import { parseScript, runScript } from './bridge';
 import { validateArgs } from './schema';
-import { AGENT_TOOLS, findSilentRanges, runTool, type AgentEnv, type AgentState } from './tools';
+import { AGENT_TOOLS, describeProject, findSilentRanges, runTool, type AgentEnv, type AgentState } from './tools';
 
 function videoClip(id: string, start: number, length: number, extra: Partial<EditorClip> = {}): EditorClip {
   return { id, name: id, kind: 'video', trackId: 'video-1', startTime: start, trimStart: 0, trimEnd: length, duration: 60, volume: 1, muted: false, ...extra };
@@ -29,8 +29,50 @@ function makeEnv(clips: EditorClip[] = []) {
   };
   const commits: number[] = [];
   const downloads: string[] = [];
+  // Sequences: the open one lives in `state`, the others keep their format and clips here.
+  const sequenceList: Array<{ id: string; name: string; format: AgentState['format']; clips: EditorClip[] }> = [{ id: 'seq-main', name: 'Principal', format: '16:9', clips: [] }];
+  let openId = 'seq-main';
+  const describeSequences = () =>
+    sequenceList.map((entry) => ({ id: entry.id, name: entry.name, active: entry.id === openId, format: entry.id === openId ? state.format : entry.format, duration: 0, clips: (entry.id === openId ? state.clips : entry.clips).length }));
+  const switchTo = (id: string) => {
+    const current = sequenceList.find((entry) => entry.id === openId)!;
+    current.format = state.format;
+    current.clips = state.clips;
+    const target = sequenceList.find((entry) => entry.id === id)!;
+    openId = id;
+    state.format = target.format;
+    state.clips = target.clips;
+  };
+  const findEntry = (ref: string) => sequenceList.find((entry) => entry.id === ref || entry.name.toLowerCase() === ref.toLowerCase());
   const env: AgentEnv = {
-    getState: () => ({ ...state, duration: state.clips.reduce((max, clip) => Math.max(max, clip.startTime + (clip.trimEnd - clip.trimStart) / (clip.speed ?? 1)), 0) }),
+    getState: () => ({ ...state, sequences: describeSequences(), duration: state.clips.reduce((max, clip) => Math.max(max, clip.startTime + (clip.trimEnd - clip.trimStart) / (clip.speed ?? 1)), 0) }),
+    sequences: {
+      create: ({ name, from, format }) => {
+        const entry = { id: `seq-${sequenceList.length + 1}`, name: name ?? `Secuencia ${sequenceList.length + 1}`, format: format ?? state.format, clips: from === 'empty' ? [] : state.clips.map((clip) => ({ ...clip })) };
+        sequenceList.push(entry);
+        switchTo(entry.id);
+        return describeSequences().find((sequence) => sequence.id === entry.id)!;
+      },
+      open: (ref) => {
+        const entry = findEntry(ref);
+        if (!entry) return null;
+        switchTo(entry.id);
+        return describeSequences().find((sequence) => sequence.id === entry.id)!;
+      },
+      rename: (ref, name) => {
+        const entry = findEntry(ref);
+        if (!entry) return null;
+        entry.name = name;
+        return describeSequences().find((sequence) => sequence.id === entry.id)!;
+      },
+      remove: (ref) => {
+        const entry = findEntry(ref);
+        if (!entry || sequenceList.length <= 1) return false;
+        if (entry.id === openId) switchTo(sequenceList.find((other) => other.id !== entry.id)!.id);
+        sequenceList.splice(sequenceList.indexOf(entry), 1);
+        return true;
+      },
+    },
     commit: (changes) => {
       commits.push(1);
       if (changes.clips) state.clips = changes.clips;
@@ -740,5 +782,37 @@ describe('animated stickers', () => {
     const credits = await runTool('get_credits', {}, env);
     expect((credits.data as { credits: string[] }).credits).toEqual([expect.stringContaining('CC BY 4.0')]);
     expect((await runTool('add_sticker', { emoji: 'zzzz-not-an-emoji' }, env)).ok).toBe(false);
+  });
+});
+
+describe('sequences', () => {
+  it('makes a 9:16 cut of the open sequence, switches between them and deletes one', async () => {
+    const { env, state } = makeEnv([videoClip('a', 0, 10)]);
+    const listed = await runTool('list_sequences', {}, env);
+    expect(listed.ok).toBe(true);
+    expect((listed.data as { sequences: unknown[] }).sequences).toHaveLength(1);
+
+    const created = await runTool('create_sequence', { name: 'Shorts', format: '9:16' }, env);
+    expect(created).toMatchObject({ ok: true, data: { name: 'Shorts', format: '9:16', clips: 1, active: true } });
+    expect(state.format).toBe('9:16');
+    // Edits now land in the Shorts cut only.
+    expect((await runTool('delete_clips', { clipIds: ['a'] }, env)).ok).toBe(true);
+    expect(state.clips).toHaveLength(0);
+
+    expect((await runTool('open_sequence', { sequence: 'principal' }, env)).ok).toBe(true);
+    expect(state.format).toBe('16:9');
+    expect(state.clips.map((clip) => clip.id)).toEqual(['a']);
+    expect(describeProject(env.getState()).sequences?.map((sequence) => sequence.name)).toEqual(['Principal', 'Shorts']);
+
+    expect((await runTool('rename_sequence', { sequence: 'Shorts', name: 'Reels' }, env)).ok).toBe(true);
+    expect((await runTool('open_sequence', { sequence: 'nope' }, env)).ok).toBe(false);
+    expect((await runTool('delete_sequence', { sequence: 'Reels' }, env)).ok).toBe(true);
+    expect((await runTool('delete_sequence', { sequence: 'Principal' }, env)).ok).toBe(false);
+  });
+
+  it('starts an empty sequence', async () => {
+    const { env, state } = makeEnv([videoClip('a', 0, 10)]);
+    expect((await runTool('create_sequence', { from: 'empty' }, env))).toMatchObject({ ok: true, data: { clips: 0 } });
+    expect(state.clips).toHaveLength(0);
   });
 });
