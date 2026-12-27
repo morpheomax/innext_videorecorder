@@ -7,7 +7,7 @@
 import { timelineWords } from '../editor/model/transcript';
 import { AGENT_TOOLS, describeProject, type AgentResult, type AgentState } from './tools';
 
-export type LlmProvider = 'claude' | 'openai';
+export type LlmProvider = 'claude' | 'gemini' | 'openai';
 
 export interface LlmSettings {
   provider: LlmProvider;
@@ -24,6 +24,16 @@ export const LLM_PROVIDERS: Record<LlmProvider, { label: string; keyHint: string
       { id: 'claude-opus-5-5', label: 'Claude Opus 5.5 (recomendado)' },
       { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 (mas economico)' },
       { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 (el mas economico)' },
+    ],
+  },
+  gemini: {
+    label: 'Gemini (Google)',
+    keyHint: 'AIza...',
+    keyUrl: 'https://aistudio.google.com/apikey',
+    models: [
+      { id: 'gemini-helium', label: 'Gemini Helium (recomendado, tiene nivel gratuito)' },
+      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (el mas economico, nivel gratuito)' },
+      { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (el mas capaz, solo de pago)' },
     ],
   },
   openai: {
@@ -154,6 +164,7 @@ export async function runEditingAgent(settings: LlmSettings, task: string, callT
   if (!settings.apiKey.trim()) {
     throw new Error('Falta la API key.');
   }
-  const run = settings.provider === 'claude' ? (await import('./llm-claude')).runClaudeAgent : (await import('./llm-openai')).runOpenAiAgent;
+  const run =
+    settings.provider === 'claude' ? (await import('./llm-claude')).runClaudeAgent : settings.provider === 'gemini' ? (await import('./llm-gemini')).runGeminiAgent : (await import('./llm-openai')).runOpenAiAgent;
   return run(settings, task, callTool, onEvent, signal);
 }

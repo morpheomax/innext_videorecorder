@@ -1,6 +1,6 @@
 /**
- * "Editar con IA": two ways to let Claude or ChatGPT edit the project.
- * - Your chat (free): copy the instructions, paste them in claude.ai or chatgpt.com, paste the
+ * "Editar con IA": two ways to let Claude, Gemini or ChatGPT edit the project (the user chooses).
+ * - Your chat (free): copy the instructions, paste them in claude.ai, gemini.google.com or chatgpt.com, paste the
  *   answer back, review the steps and run the ones you want.
  * - Your API key (optional, paid by the user to the provider): an agent runs the tools itself.
  * Every step is one undo step either way.
@@ -47,6 +47,14 @@ const SUGGESTIONS = [
 ];
 
 const SETTINGS_KEY = 'studio-recorder:ai-settings';
+
+/** Chats the copy/paste mode can open; the user picks one, none is preferred. */
+const CHAT_TARGETS = {
+  claude: { label: 'Claude', host: 'claude.ai', url: 'https://claude.ai/new' },
+  gemini: { label: 'Gemini', host: 'gemini.google.com', url: 'https://gemini.google.com/app' },
+  chatgpt: { label: 'ChatGPT', host: 'chatgpt.com', url: 'https://chatgpt.com/' },
+} as const;
+type ChatTarget = keyof typeof CHAT_TARGETS;
 
 interface StoredSettings {
   provider: LlmProvider;
@@ -123,16 +131,16 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
 
   useEffect(() => () => controllerRef.current?.abort(), []);
 
-  async function copyPrompt(open?: 'claude' | 'chatgpt') {
+  async function copyPrompt(open?: ChatTarget) {
     const state = getState();
     if (!state) {
       return;
     }
     // Open the tab first, inside the click, so popup blockers allow it.
-    const tab = open ? window.open(open === 'claude' ? 'https://claude.ai/new' : 'https://chatgpt.com/', '_blank', 'noopener') : null;
+    const tab = open ? window.open(CHAT_TARGETS[open].url, '_blank', 'noopener') : null;
     try {
       await navigator.clipboard.writeText(buildAgentPrompt(state, request, focus));
-      notify(open ? `Instrucciones copiadas. Pegalas en ${open === 'claude' ? 'Claude' : 'ChatGPT'} y trae su respuesta.` : 'Instrucciones copiadas. Pegalas en tu asistente de IA y trae su respuesta.');
+      notify(open ? `Instrucciones copiadas. Pegalas en ${CHAT_TARGETS[open].label} y trae su respuesta.` : 'Instrucciones copiadas. Pegalas en tu asistente de IA y trae su respuesta.');
     } catch {
       tab?.close();
       notify('No se pudo copiar al portapapeles.');
@@ -322,7 +330,7 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
       </div>
 
       <div className="ui-segmented w-full" role="radiogroup" aria-label="Como usar la IA">
-        <button type="button" role="radio" aria-checked={mode === 'chat'} className="ui-segment flex-1" data-active={mode === 'chat'} onClick={() => setMode('chat')} title="Gratis: usa tu cuenta de Claude o ChatGPT copiando y pegando">
+        <button type="button" role="radio" aria-checked={mode === 'chat'} className="ui-segment flex-1" data-active={mode === 'chat'} onClick={() => setMode('chat')} title="Gratis: usa tu cuenta de Claude, Gemini o ChatGPT copiando y pegando">
           Tu chat (gratis)
         </button>
         <button type="button" role="radio" aria-checked={mode === 'api'} className="ui-segment flex-1" data-active={mode === 'api'} onClick={() => setMode('api')} title="Opcional: la IA edita sola con tu propia API key de Anthropic u OpenAI">
@@ -333,15 +341,14 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
       {mode === 'chat' ? (
         <div className="space-y-2">
           <p className="ui-hint">1. Copia las instrucciones y pegalas en tu chat. 2. Copia su respuesta y traela aqui. 3. Revisa los pasos y ejecutalos.</p>
-          <div className="grid grid-cols-2 gap-2">
-            <button type="button" className="ui-btn" onClick={() => void copyPrompt('claude')} title="Copia las instrucciones y el proyecto, y abre claude.ai en otra pestana">
-              Copiar y abrir Claude
-            </button>
-            <button type="button" className="ui-btn" onClick={() => void copyPrompt('chatgpt')} title="Copia las instrucciones y el proyecto, y abre chatgpt.com en otra pestana">
-              Copiar y abrir ChatGPT
-            </button>
+          <div className="grid grid-cols-3 gap-2">
+            {(Object.keys(CHAT_TARGETS) as ChatTarget[]).map((id) => (
+              <button key={id} type="button" className="ui-btn" onClick={() => void copyPrompt(id)} title={`Copia las instrucciones y el proyecto, y abre ${CHAT_TARGETS[id].host} en otra pestana`}>
+                {CHAT_TARGETS[id].label}
+              </button>
+            ))}
           </div>
-          <button type="button" className="ui-btn ui-btn-ghost w-full" onClick={() => void copyPrompt()} title="Copia instrucciones y el estado del proyecto para pegarlos en cualquier asistente (Gemini, otro chat...)">
+          <button type="button" className="ui-btn ui-btn-ghost w-full" onClick={() => void copyPrompt()} title="Copia instrucciones y el estado del proyecto para pegarlos en cualquier otro asistente">
             Copiar instrucciones para la IA
           </button>
           <label className="sr-only" htmlFor="agent-script">
@@ -468,7 +475,7 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
             </button>
           ) : (
             <button type="button" className="ui-btn ui-btn-primary w-full" onClick={() => void runAgent()} disabled={!apiKey.trim() || !request.trim()} title="La IA lee el proyecto y hace los cambios con las herramientas del editor">
-              Editar con {settings.provider === 'claude' ? 'Claude' : 'ChatGPT'}
+              Editar con {({ claude: 'Claude', gemini: 'Gemini', openai: 'ChatGPT' } as const)[settings.provider]}
             </button>
           )}
           {log.length ? (
@@ -481,7 +488,7 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
             </ol>
           ) : null}
           <p className="text-[11px] leading-4 text-zinc-500">
-            Opcional y de pago en tu cuenta del proveedor (la suscripcion de Claude.ai o ChatGPT Plus no incluye la API). La key y el proyecto van directo de tu navegador al proveedor; tus videos y audio no se envian, solo la descripcion del proyecto, la transcripcion y los fotogramas que la IA pida.{' '}
+            Opcional y de pago en tu cuenta del proveedor (la suscripcion de Claude.ai, Gemini o ChatGPT Plus no incluye la API; Gemini tiene un nivel gratuito con limites). La key y el proyecto van directo de tu navegador al proveedor; tus videos y audio no se envian, solo la descripcion del proyecto, la transcripcion y los fotogramas que la IA pida.{' '}
             <a className="underline" href={provider.keyUrl} target="_blank" rel="noopener noreferrer">
               Crear una key
             </a>

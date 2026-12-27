@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EDITOR_TRACKS } from '../editor/tracks';
 import type { EditorClip } from '../editor/types';
 import { extractScript, parseScript } from './bridge';
-import { buildTaskMessage, transcriptDigest, type AgentEvent } from './llm';
+import { agentToolSpecs, buildTaskMessage, transcriptDigest, type AgentEvent } from './llm';
 import { buildAgentPrompt, referenceFor } from './prompt';
 import { buildReelRequest } from './reel-request';
 import type { AgentResult, AgentState } from './tools';
@@ -112,6 +112,46 @@ describe('OpenAI agent loop', () => {
     expect(steps).toBe(1);
     const roles = bodies[1].messages.map((message) => message.role);
     expect(roles).toEqual(['system', 'user', 'assistant', 'tool', 'user']);
+  });
+});
+
+describe('Gemini agent loop', () => {
+  it('turns tool schemas into the OpenAPI subset Gemini takes', async () => {
+    const { toGeminiSchema } = await import('./llm-gemini');
+    const out = toGeminiSchema({ type: 'object', additionalProperties: false, properties: { start: { type: ['number', 'string'], description: 'Start.' }, items: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { a: { type: 'string' } } } } }, required: ['start'] });
+    expect(out).toEqual({
+      type: 'object',
+      properties: { start: { description: 'Start.', anyOf: [{ type: 'number' }, { type: 'string' }] }, items: { type: 'array', items: { type: 'object', properties: { a: { type: 'string' } } } } },
+      required: ['start'],
+    });
+    expect(JSON.stringify(agentToolSpecs().map((tool) => toGeminiSchema(tool.input_schema)))).not.toMatch(/additionalProperties|"type":\[/);
+  });
+
+  it('echoes the model turn with its signature, answers each call and sends frames inline', async () => {
+    const replies = [
+      { candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'get_frame', args: { time: 1 }, id: 'f1' }, thoughtSignature: 'SIG' }] } }] },
+      { candidates: [{ content: { role: 'model', parts: [{ text: 'Hecho.' }] } }] },
+    ];
+    const calls: Array<{ url: string; headers: Record<string, string>; body: { contents: Array<{ role: string; parts: Array<Record<string, unknown>> }> } }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: { body: string; headers: Record<string, string> }) => {
+        calls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+        return { ok: true, status: 200, json: async () => replies.shift() };
+      }),
+    );
+    const { runGeminiAgent } = await import('./llm-gemini');
+    const events: string[] = [];
+    const steps = await runGeminiAgent({ provider: 'gemini', apiKey: ' k ', model: 'gemini-helium' }, 'task', async () => ({ ok: true, message: 'f', image: 'data:image/jpeg;base64,QUJD' }), (event) => events.push(event.type), new AbortController().signal);
+    expect(steps).toBe(1);
+    expect(calls[0].url).toContain('/models/gemini-helium:generateContent');
+    expect(calls[0].headers['x-goog-api-key']).toBe('k');
+    const [, model, user] = calls[1].body.contents;
+    expect(model.parts[0]).toEqual({ functionCall: { name: 'get_frame', args: { time: 1 }, id: 'f1' }, thoughtSignature: 'SIG' });
+    expect(user.role).toBe('user');
+    expect(user.parts[0]).toMatchObject({ functionResponse: { name: 'get_frame', id: 'f1', response: { ok: true, message: 'f' } } });
+    expect(user.parts[2]).toEqual({ inlineData: { mimeType: 'image/jpeg', data: 'QUJD' } });
+    expect(events).toEqual(['tool', 'text', 'done']);
   });
 });
 

@@ -53,7 +53,12 @@ export function getCompatibleTrackIds(kind: EditorClip['kind']) {
  * Track list with `track` on top of its group (upper rows draw over lower ones, so a new
  * overlay or video track must not land under the main video).
  */
-export function insertTrack(tracks: EditorTrackDefinition[], track: EditorTrackDefinition, position: 'top' | 'bottom' = 'top') {
+export function insertTrack(tracks: EditorTrackDefinition[], track: EditorTrackDefinition, position: 'top' | 'bottom' | 'lowest' = 'top') {
+  if (position === 'lowest') {
+    // Under every picture track (video included), above the audio: a backdrop for gaps in the footage.
+    const firstAudio = tracks.findIndex((entry) => entry.kind === 'audio');
+    return firstAudio === -1 ? [...tracks, track] : [...tracks.slice(0, firstAudio), track, ...tracks.slice(firstAudio)];
+  }
   const sameKind = tracks.findIndex((entry) => entry.kind === track.kind);
   if (position === 'bottom' && sameKind !== -1) {
     // Below the last track of its kind: drawn under everything else of that kind (style backgrounds).

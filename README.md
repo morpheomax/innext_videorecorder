@@ -81,12 +81,12 @@ Studio Recorder is designed around local-first processing.
 - You can delete all local data from the app
 - Visitor analytics (Google Tag Manager `GTM-PDV9CBT7` + GA4 `G-LGBM8WMVJ6`, configured in `src/site.ts`) load only after the visitor accepts the consent notice (Consent Mode v2, ad storage always denied), and only on the production host. Force it elsewhere with `localStorage.setItem('sr-analytics-force', '1')`.
 
-## Editing with AI (Claude or ChatGPT)
+## Editing with AI (Claude, Gemini or ChatGPT)
 
 The **IA** panel in the editor offers two ways, both optional:
 
-- **Your chat (free):** copies instructions plus the project summary (and transcript), opens claude.ai or chatgpt.com, and runs the JSON steps the assistant answers with after you review them.
-- **Your API key:** the browser talks straight to Anthropic or OpenAI (no backend) and the model edits with the tools itself; the key stays on the device. Usage is billed to the user's provider account.
+- **Your chat (free):** copies instructions plus the project summary (and transcript), opens claude.ai, gemini.google.com or chatgpt.com (the user picks), and runs the JSON steps the assistant answers with after you review them.
+- **Your API key:** the browser talks straight to Anthropic, Google Gemini or OpenAI (no backend) and the model edits with the tools itself; the key stays on the device. Usage is billed to the user's provider account.
 - **Point and ask:** the selected clip, the in/out range and a region drawn on the preview are sent with the request.
 
 While the editor is open, the page also exposes `window.studioRecorder` (code in `src/features/agent/`):

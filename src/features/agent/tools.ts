@@ -134,7 +134,7 @@ export interface AgentEnv {
   /** Peak levels (0..1, 50 per second of source media) of a clip's media, or null. */
   getPeaks(clipId: string): Promise<Float32Array | null>;
   /** A new track on top of its group, or at the bottom of it (drawn under the rest). */
-  addTrack(kind: 'video' | 'audio' | 'overlay', position?: 'top' | 'bottom'): string;
+  addTrack(kind: 'video' | 'audio' | 'overlay', position?: 'top' | 'bottom' | 'lowest'): string;
   /**
    * Recognizes speech locally (Whisper) in a clip's source, or the main voice source, and stores
    * the transcript on the clips (one undo step). Null when there is no audio.
@@ -1294,12 +1294,12 @@ export const AGENT_TOOLS: AgentTool[] = [
     name: 'apply_video_style',
     title: 'Aplicar un estilo de video',
     description:
-      'Gives the whole video one visual style in one undo step: texts take its font, colors and text animation; shapes and highlights its accents; captions its caption look; transitions its transition list; 3D scenes its scene style; plus an animated background (on a track under everything; default only when there is no video or image footage) and a finishing adjustment layer (grade, glow, grain, glitch...). Applying another style replaces the previous background and finish.',
+      'Gives the whole video one visual style in one undo step: texts take its font, colors and text animation; shapes and highlights its accents; captions its caption look; transitions its transition list; 3D scenes its scene style; plus an animated background (on a track under everything; by default when video or image footage does not cover the whole video) and a finishing adjustment layer (grade, glow, grain, glitch...). Applying another style replaces the previous background and finish.',
     inputSchema: {
       type: 'object',
       properties: {
         style: { type: 'string', enum: VIDEO_STYLES.map((style) => style.id) },
-        background: { type: 'boolean', description: 'Add the animated background. Default: true when the timeline has no video or image clips.' },
+        background: { type: 'boolean', description: 'Add the animated background. Default: true when footage does not cover the whole timeline.' },
         finish: { type: 'boolean', description: 'Add the finishing layer. Default true.' },
       },
       required: ['style'],
@@ -1318,9 +1318,16 @@ export const AGENT_TOOLS: AgentTool[] = [
       if (end <= 0) {
         throw new ToolError('The timeline is empty: build the scenes first, then apply the style.');
       }
-      const hasFootage = rest.some((clip) => clip.kind === 'video' || clip.kind === 'image');
-      const wantBackground = typeof args.background === 'boolean' ? args.background : !hasFootage;
-      const backgroundTrack = wantBackground ? (previousBackground?.trackId ?? env.addTrack('overlay', 'bottom')) : undefined;
+      // The background goes in when footage does not cover the whole video (it sits under everything).
+      const footage = rest.filter((clip) => clip.kind === 'video' || clip.kind === 'image').map((clip) => [clip.startTime, clipEnd(clip)] as const).sort((a, b) => a[0] - b[0]);
+      let covered = 0;
+      let reach = 0;
+      for (const [from, to] of footage) {
+        covered += Math.max(0, to - Math.max(from, reach));
+        reach = Math.max(reach, to);
+      }
+      const wantBackground = typeof args.background === 'boolean' ? args.background : covered < end - 0.05;
+      const backgroundTrack = wantBackground ? (previousBackground?.trackId ?? env.addTrack('overlay', 'lowest')) : undefined;
       const state = env.getState();
       const clips = restyleClips(rest, style);
       const added: string[] = [];
@@ -1675,21 +1682,45 @@ export const AGENT_TOOLS: AgentTool[] = [
       // Voice and footage are fetched before anything is committed.
       const spoken = await env.speak(text, { speed: typeof args.speed === 'number' ? args.speed : 1.1, voice: args.voice as string | undefined });
       const length = clipEnd({ ...spoken, startTime: 0 });
-      const found = await env.searchStock({ query, orientation, minDuration: Math.min(8, length), limit: 3 });
-      found.forEach((entry) => stockCache.set(entry.id, entry));
-      if (found.length === 0) {
-        throw new ToolError(`No stock video found for "${query}": try other words in English.`);
+      // Short clips only (a 2-minute video is a talk, not a shot); a failed search or download
+      // never stops the reel: the next match is tried, and at worst the beat goes without footage.
+      let found: StockVideo[] = [];
+      let searchError = '';
+      try {
+        found = await env.searchStock({ query, orientation, minDuration: Math.min(8, length), maxDuration: 90, limit: 5 });
+      } catch (error) {
+        searchError = error instanceof Error ? error.message : String(error);
       }
-      const media = await env.importStock(found[0]);
+      found.forEach((entry) => stockCache.set(entry.id, entry));
+      // Under a code window or result page the footage is only a backdrop: an unrelated archive clip
+      // (Commons, NASA) distracts more than it helps, so only stock libraries count there.
+      if (Array.isArray(args.code) || args.result) {
+        found = found.filter((entry) => entry.provider === 'pixabay' || entry.provider === 'pexels');
+      }
+      let media: EditorClip | null = null;
+      let footage: StockVideo | null = null;
+      const skipped: string[] = [];
+      for (const candidate of found) {
+        try {
+          media = await env.importStock(candidate);
+          footage = candidate;
+          break;
+        } catch (error) {
+          skipped.push(error instanceof Error ? error.message : String(error));
+        }
+      }
       let state = env.getState();
       const voice: EditorClip = { ...spoken, startTime: start, transcript: { language: 'spanish', model: 'voice-text', words: estimateWordTimings(text, spoken.duration) }, trackId: resolveTrack(state, 'audio', state.tracks.some((track) => track.id === 'audio-3') ? 'audio-3' : undefined, start, length) };
-      // Shorter footage plays a bit slower to cover the sentence (never below half speed).
-      const speed = media.duration >= length ? 1 : Math.max(0.5, media.duration / length);
-      const used = Math.min(media.duration, length * speed);
-      const video: EditorClip = { ...media, startTime: start, trimStart: 0, trimEnd: used, speed: speed === 1 ? undefined : speed, fit: 'cover', muted: true, trackId: resolveTrack(state, 'video', state.tracks.some((track) => track.id === 'video-1') ? 'video-1' : undefined, start, length) };
       let clips = state.clips;
       const ids: Record<string, string> = {};
-      for (const [role, clip] of [['voice', voice], ['video', video]] as const) {
+      const parts: Array<['voice' | 'video', EditorClip]> = [['voice', voice]];
+      if (media) {
+        // Shorter footage plays a bit slower to cover the sentence (never below half speed).
+        const speed = media.duration >= length ? 1 : Math.max(0.5, media.duration / length);
+        const used = Math.min(media.duration, length * speed);
+        parts.push(['video', { ...media, startTime: start, trimStart: 0, trimEnd: used, speed: speed === 1 ? undefined : speed, fit: 'cover', muted: true, trackId: resolveTrack(state, 'video', state.tracks.some((track) => track.id === 'video-1') ? 'video-1' : undefined, start, length) }]);
+      }
+      for (const [role, clip] of parts) {
         const placed = placeNew({ ...state, clips }, clip);
         clips = placed.clips;
         ids[role] = placed.placed.id;
@@ -1735,11 +1766,13 @@ export const AGENT_TOOLS: AgentTool[] = [
         clips = placed.clips;
         ids.result = placed.placed.id;
       }
-      env.commit({ clips, select: [ids.video] });
+      env.commit({ clips, select: [ids.video ?? ids.voice] });
+      const backdropOnly = Array.isArray(args.code) || Boolean(args.result);
+      const noFootage = footage ? '' : backdropOnly ? ' No stock library footage for the backdrop (add a free Pixabay key in Medios → Videos de stock): the window shows over the style background.' : ` No stock footage could be used for "${query}" (${searchError || (found.length === 0 ? 'no match' : skipped[0])}): the beat has no video; apply_video_style adds an animated background, or try add_stock_video with other English words.`;
       return {
         ok: true,
-        message: `Beat at ${formatTimecode(start, state.fps)}: ${length.toFixed(1)} s of voice over "${found[0].title}"${ids.headline ? ' with a headline' : ''}${ids.code ? ' and a code window' : ''}${ids.result ? ' and the result page' : ''}${ids.cta ? ' and the call to action' : ''}.${found[0].creditRequired ? ' The footage needs a credit (get_credits).' : ''}`,
-        data: { start, end: start + length, clipIds: ids, footage: { title: found[0].title, license: found[0].license } },
+        message: `Beat at ${formatTimecode(start, state.fps)}: ${length.toFixed(1)} s of voice${footage ? ` over "${footage.title}"` : ''}${ids.headline ? ' with a headline' : ''}${ids.code ? ' and a code window' : ''}${ids.result ? ' and the result page' : ''}${ids.cta ? ' and the call to action' : ''}.${footage?.creditRequired ? ' The footage needs a credit (get_credits).' : ''}${noFootage}`,
+        data: { start, end: start + length, clipIds: ids, footage: footage ? { title: footage.title, license: footage.license } : null },
       };
     },
   },

@@ -3752,7 +3752,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     setDropIndicator(null);
   }
 
-  function addTrack(kind: EditorTrackDefinition['kind'], position: 'top' | 'bottom' = 'top') {
+  function addTrack(kind: EditorTrackDefinition['kind'], position: 'top' | 'bottom' | 'lowest' = 'top') {
     const prefix = kind === 'audio' ? 'audio' : kind === 'overlay' ? 'overlay' : 'video';
     const count = tracks.filter((track) => track.kind === kind).length + 1;
     const id = `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;

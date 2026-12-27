@@ -185,12 +185,14 @@ export const MOTION_TEMPLATES: MotionTemplate[] = [
       const lineH = size * 1.55;
       const barH = size * 2.1;
       const panelH = barH + lines.length * lineH + size * 1.4;
-      const top = 0.5 - c.fy(panelH) / 2;
+      // In vertical video the window sits above the captions band (which starts near 60 % of the height).
+      const centerY = c.portrait ? Math.max(c.fy(panelH) / 2 + 0.1, Math.min(0.5, 0.56 - c.fy(panelH) / 2)) : 0.5;
+      const top = centerY - c.fy(panelH) / 2;
       const left = 0.5 - panelW / 2;
       const padX = c.fx(size * 1.1);
       const delay = p.lineDelay ?? 0.55;
       const elements: MotionElement[] = [
-        { id: 'panel', type: 'rect', x: 0.5, y: 0.5, width: panelW, height: c.fy(panelH), color: 'rgba(13, 17, 23, 0.94)', radius: size * 0.6, shadow: true, strokeColor: 'rgba(255, 255, 255, 0.12)', strokeWidth: 2, in: 'pop', out: 'fade', animDuration: 0.35 },
+        { id: 'panel', type: 'rect', x: 0.5, y: centerY, width: panelW, height: c.fy(panelH), color: 'rgba(13, 17, 23, 0.94)', radius: size * 0.6, shadow: true, strokeColor: 'rgba(255, 255, 255, 0.12)', strokeWidth: 2, in: 'pop', out: 'fade', animDuration: 0.35 },
         { id: 'accent', type: 'rect', x: 0.5, y: top + c.fy(3), width: panelW, height: c.fy(6), color: p.accentColor, radius: 3, start: 0.1, in: 'wipe-right', out: 'fade', animDuration: 0.4 },
         ...(['#ff5f57', '#febc2e', '#28c840'] as const).map((color, index): MotionElement => ({
           id: `dot-${index + 1}`,
@@ -246,11 +248,12 @@ export const MOTION_TEMPLATES: MotionTemplate[] = [
       const barH = size * 2;
       const rowH = size * 1.9;
       const panelH = barH + size * 3.4 + items.length * rowH + size * 1.2;
-      const top = 0.5 - c.fy(panelH) / 2;
+      const centerY = c.portrait ? Math.max(c.fy(panelH) / 2 + 0.1, Math.min(0.5, 0.56 - c.fy(panelH) / 2)) : 0.5;
+      const top = centerY - c.fy(panelH) / 2;
       const left = 0.5 - panelW / 2;
       const pad = c.fx(size * 1.3);
       const elements: MotionElement[] = [
-        { id: 'panel', type: 'rect', x: 0.5, y: 0.5, width: panelW, height: c.fy(panelH), color: '#ffffff', radius: size * 0.6, shadow: true, in: 'zoom', out: 'fade', animDuration: 0.4 },
+        { id: 'panel', type: 'rect', x: 0.5, y: centerY, width: panelW, height: c.fy(panelH), color: '#ffffff', radius: size * 0.6, shadow: true, in: 'zoom', out: 'fade', animDuration: 0.4 },
         { id: 'bar', type: 'rect', x: 0.5, y: top + c.fy(barH / 2), width: panelW, height: c.fy(barH), color: '#e5e7eb', radius: size * 0.6, in: 'zoom', out: 'fade', animDuration: 0.4 },
         { id: 'url', type: 'rect', x: 0.5 + c.fx(size), y: top + c.fy(barH / 2), width: panelW * 0.62, height: c.fy(size * 1.25), color: '#ffffff', radius: size, start: 0.15, in: 'fade', out: 'fade', animDuration: 0.3 },
         { id: 'address', type: 'text', x: 0.5 + c.fx(size), y: top + c.fy(barH / 2), width: panelW * 0.58, height: c.fy(size), text: p.subtitle ?? 'localhost', fontSize: Math.round(size * 0.62), fontWeight: 500, fontFamily: FONT, color: '#6b7280', start: 0.2, in: 'fade', out: 'fade', animDuration: 0.3 },

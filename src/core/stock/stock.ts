@@ -38,6 +38,8 @@ export interface StockSearch {
   query: string;
   orientation?: StockOrientation;
   minDuration?: number;
+  /** Longer videos are skipped (talks and documentaries are not shots). Unknown lengths pass. */
+  maxDuration?: number;
   limit?: number;
 }
 
@@ -407,7 +409,7 @@ export async function searchStockVideos(search: StockSearch, provider?: StockPro
         ...found.filter(
           (video) =>
             // Unknown lengths (NASA) are checked once downloaded.
-            (video.duration === 0 || video.duration >= minDuration) &&
+            (video.duration === 0 || (video.duration >= minDuration && video.duration <= (search.maxDuration ?? Infinity))) &&
             (!search.orientation || source === 'pexels' || orientationOf(video.width, video.height) === search.orientation || search.orientation === 'portrait'),
         ),
       );
