@@ -1,5 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
-import { commonsAuthor, downloadStockFile, mapNasaItem, mapPixabayHit, searchStockVideos, stockCredit, stockSearchOrder } from './stock';
+import { commonsAuthor, downloadStockFile, mapNasaItem, mapPixabayHit, relevantArchiveVideo, searchStockVideos, stockCredit, stockSearchOrder } from './stock';
+
+describe('archive relevance', () => {
+  it('keeps archive clips whose title shares a word with the query', () => {
+    expect(relevantArchiveVideo('Morning Espresso Routine', 'coffee cup morning')).toBe(true);
+    expect(relevantArchiveVideo('Pouring Coffee Slowly', 'pouring coffee')).toBe(true);
+    expect(relevantArchiveVideo('Fish Market Tour - Maldives', 'breakfast table')).toBe(false);
+    expect(relevantArchiveVideo('20170403-AMS-PJK-001', 'watering plants garden')).toBe(false);
+    expect(relevantArchiveVideo('Anything', 'close up shot')).toBe(true);
+  });
+});
 
 describe('stock credits', () => {
   it('replaces placeholder Commons authors', () => {

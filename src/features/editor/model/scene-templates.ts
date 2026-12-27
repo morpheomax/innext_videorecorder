@@ -45,7 +45,8 @@ const ICON_GUESSES: Array<[RegExp, string]> = [
   [/correo|email|mail/, 'mail'],
   [/busca|fuente|search|investig/, 'search'],
   [/dinero|precio|pago|pagar|money|ingreso|gana/, 'dollar-sign'],
-  [/tienda|negocio|cafe|local|store|emprend/, 'store'],
+  [/\bcafe\b|cafes\b|coffee|espresso|taza/, 'coffee'],
+  [/tienda|negocio|cafeteria|local|store|emprend/, 'store'],
   [/compra|carrito|cart|shop/, 'shopping-cart'],
   [/crec|aument|viral|sube|grow|alcance|vistas/, 'trending-up'],
   [/baja|cae|perd|pierde|drop/, 'trending-down'],
@@ -81,7 +82,9 @@ const ICON_GUESSES: Array<[RegExp, string]> = [
   [/regalo|gratis|free|gift/, 'gift'],
   [/notifica|aviso|alerta|bell/, 'bell'],
   [/sol\b|cielo|clima|sun/, 'sun'],
-  [/agua|mar|lluvia|water/, 'droplet'],
+  [/hirv|calient|fuego|quema|hot\b|fire/, 'flame'],
+  [/desayun|pan\b|comer|estomago|breakfast/, 'utensils'],
+  [/agua|mar|lluvia|water|llave|grifo|ducha|riego|riega/, 'droplet'],
 ];
 
 export function guessIcon(label: string) {
@@ -398,6 +401,89 @@ export const SCENE_TEMPLATES: MotionTemplate[] = [
         { id: 'vs-disc', type: 'ellipse', x: mid.x, y: mid.y, width: c.fx(vs), height: c.fy(vs), color: INK, strokeColor: '#ffffff', strokeWidth: Math.max(3, vs * 0.05), start: 0.8, in: 'pop', out: 'fade', animDuration: 0.3 },
         { id: 'vs', type: 'text', x: mid.x, y: mid.y, width: c.fx(vs), height: c.fy(vs * 0.5), text: 'VS', fontSize: Math.round(vs * 0.36), fontWeight: 900, fontFamily: FONT, color: '#ffffff', start: 0.8, in: 'pop', out: 'fade', animDuration: 0.3 },
       );
+      return elements;
+    },
+  },
+  {
+    id: 'presenter',
+    label: 'Presentador',
+    hint: 'Un personaje en caricatura que habla y senala una tarjeta con la idea',
+    duration: 4,
+    defaults: { title: 'Te explico en 30 segundos' },
+    build: (p, c) => {
+      const lines = (p.items ?? []).slice(0, 4).map((item) => `• ${parseMark(item).label}`);
+      const size = Math.round(c.m * (c.portrait ? 0.07 : 0.06));
+      const small = Math.round(size * 0.55);
+      const cardW = c.portrait ? 0.84 : 0.52;
+      const cardX = c.portrait ? 0.5 : 0.64;
+      const textW = cardW - c.fx(size * 1.1);
+      // Title lines budgeted from its length (display fonts of some styles are wide).
+      const titleLines = Math.max(1, Math.ceil(((p.title ?? '').length * size * 0.6) / (c.width * textW)));
+      const bodyLines = (p.subtitle ? Math.ceil((p.subtitle.length * small * 0.55) / (c.width * textW)) : 0) + lines.length;
+      const cardH = size * (1.3 * titleLines + 1) + small * 1.45 * bodyLines;
+      const cardY = c.portrait ? 0.17 + c.fy(cardH) / 2 + 0.02 : 0.44;
+      const top = c.height * cardY - cardH / 2;
+      // The character stands under the card (portrait) or at its left (landscape).
+      // Feet above the call-to-action button (y 0.7 in 9:16, 0.82 otherwise), so both fit in the last beat.
+      const charH = c.portrait ? 0.3 : Math.min(0.62, (0.34 * c.width) / (0.6 * c.height));
+      const charW = c.fx(c.height * charH * 0.6);
+      const charX = c.portrait ? 0.3 : charW / 2 + 0.02;
+      const charY = c.portrait ? 0.655 - charH / 2 : 0.76 - charH / 2;
+      const tail = size * 0.7;
+      const elements: MotionElement[] = [
+        { id: 'presenter', type: 'character', pose: 'point', x: charX, y: charY, width: charW, height: charH, in: 'rise', out: 'fade', animDuration: 0.5 },
+        {
+          id: 'tail',
+          type: 'rect',
+          x: c.portrait ? charX + 0.06 : cardX - cardW / 2 + c.fx(tail * 0.2),
+          y: c.portrait ? c.fy(top + cardH) : 0.56,
+          width: c.fx(tail),
+          height: c.fy(tail),
+          rotation: 45,
+          color: CARD,
+          start: 0.3,
+          in: 'pop',
+          out: 'fade',
+          animDuration: 0.35,
+        },
+        { id: 'card', type: 'rect', x: cardX, y: cardY, width: cardW, height: c.fy(cardH), color: CARD, radius: size * 0.5, shadow: true, start: 0.3, in: 'pop', out: 'fade', animDuration: 0.4 },
+        {
+          id: 'title',
+          type: 'text',
+          x: cardX,
+          y: c.fy(top + size * (0.5 + 0.65 * titleLines)),
+          width: textW,
+          height: c.fy(size * 1.3 * titleLines),
+          text: p.title,
+          fontSize: size,
+          fontWeight: 800,
+          fontFamily: FONT,
+          color: INK,
+          start: 0.55,
+          textAnimation: { in: 'pop', out: 'fade', unit: 'word', stagger: 0.09, duration: 0.3 },
+        },
+      ];
+      const body = [p.subtitle, ...lines].filter(Boolean).join('\n');
+      if (body) {
+        elements.push({
+          id: 'subtitle',
+          type: 'text',
+          x: cardX,
+          y: c.fy(top + size * (0.5 + 1.3 * titleLines) + small * (0.4 + 0.72 * bodyLines)),
+          width: textW,
+          height: c.fy(small * 1.45 * bodyLines),
+          text: body,
+          fontSize: small,
+          fontWeight: 500,
+          fontFamily: FONT,
+          color: INK,
+          opacity: 0.75,
+          start: 1,
+          in: 'rise',
+          out: 'fade',
+          animDuration: 0.4,
+        });
+      }
       return elements;
     },
   },

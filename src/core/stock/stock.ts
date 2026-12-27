@@ -389,6 +389,21 @@ async function searchProvider(source: StockProvider, search: StockSearch, keys: 
   return source === 'nasa' ? searchNasa(search) : searchCommons(search);
 }
 
+const QUERY_FILLER = new Set(['the', 'and', 'with', 'for', 'from', 'into', 'over', 'close', 'shot', 'view', 'video', 'footage', 'slow', 'motion', 'up']);
+
+/**
+ * Whether an archive video (Commons, NASA) is about the query: its title shares a word with it
+ * (the first 5 letters, so "pouring" matches "pour", "coffee" matches "coffees"). Archive search
+ * also matches descriptions and categories, which brings unrelated clips; stock libraries are
+ * tagged by shot and are trusted as they come.
+ */
+export function relevantArchiveVideo(title: string, query: string) {
+  const stem = (word: string) => word.slice(0, 5);
+  const words = (text: string) => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/).filter((word) => word.length >= 3);
+  const wanted = new Set(words(query).filter((word) => !QUERY_FILLER.has(word)).map(stem));
+  return wanted.size === 0 || words(title).some((word) => wanted.has(stem(word)));
+}
+
 /** Searches the libraries available (the user's keyed libraries first, then Commons and NASA). */
 export async function searchStockVideos(search: StockSearch, provider?: StockProvider): Promise<StockVideo[]> {
   const keys = { pixabay: getPixabayKey(), pexels: getPexelsKey() };
@@ -410,7 +425,9 @@ export async function searchStockVideos(search: StockSearch, provider?: StockPro
           (video) =>
             // Unknown lengths (NASA) are checked once downloaded.
             (video.duration === 0 || (video.duration >= minDuration && video.duration <= (search.maxDuration ?? Infinity))) &&
-            (!search.orientation || source === 'pexels' || orientationOf(video.width, video.height) === search.orientation || search.orientation === 'portrait'),
+            (!search.orientation || source === 'pexels' || orientationOf(video.width, video.height) === search.orientation || search.orientation === 'portrait') &&
+            // Automatic searches (no library chosen) skip archive clips that are not about the query.
+            (provider !== undefined || source === 'pixabay' || source === 'pexels' || relevantArchiveVideo(video.title, search.query)),
         ),
       );
     } catch (error) {

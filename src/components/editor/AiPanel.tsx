@@ -82,7 +82,23 @@ function describeArgs(args: Record<string, unknown> | undefined) {
   return text === '{}' ? '' : text.length > 140 ? `${text.slice(0, 140)}...` : text;
 }
 
+/** A numbered step of the create flow. */
+function Step({ number, title, children }: { number: number; title: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <p className="flex items-center gap-2 text-[12px] font-semibold text-white">
+        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-sky-400/20 text-[11px] text-sky-200" aria-hidden="true">
+          {number}
+        </span>
+        {title}
+      </p>
+      {children}
+    </div>
+  );
+}
+
 export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion }: AiPanelProps) {
+  const [task, setTask] = useState<'create' | 'edit'>('create');
   const [mode, setMode] = useState<'chat' | 'api'>('chat');
   const [request, setRequest] = useState('');
   const [reelIdea, setReelIdea] = useState('');
@@ -107,7 +123,12 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
   const [useClips, setUseClips] = useState(true);
   const [useRange, setUseRange] = useState(true);
 
-  const focus: AgentFocus | undefined = pointer
+  const reelRequest = reelIdea.trim() ? buildReelRequest({ idea: reelIdea, seconds: reelSeconds, format: reelFormat, style: reelStyle || undefined, voice: reelVoice, visual: reelVisual }) : '';
+  const creating = task === 'create';
+  /** What the AI is asked: the built request when creating, the typed one when editing. */
+  const ask = creating ? reelRequest : request;
+
+  const focus: AgentFocus | undefined = !creating && pointer
     ? {
         clipIds: useClips ? pointer.clips.map((clip) => clip.id) : [],
         range: useRange ? pointer.range : null,
@@ -140,7 +161,7 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
     // Open the tab first, inside the click, so popup blockers allow it.
     const tab = open ? window.open(CHAT_TARGETS[open].url, '_blank', 'noopener') : null;
     try {
-      await navigator.clipboard.writeText(buildAgentPrompt(state, request, focus));
+      await navigator.clipboard.writeText(buildAgentPrompt(state, ask, focus));
       notify(open ? `Instrucciones copiadas. Pegalas en ${CHAT_TARGETS[open].label} y trae su respuesta.` : 'Instrucciones copiadas. Pegalas en tu asistente de IA y trae su respuesta.');
     } catch {
       tab?.close();
@@ -195,8 +216,8 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
   async function runAgent() {
     const api = window.studioRecorder;
     const state = getState();
-    if (!api || !state || !request.trim()) {
-      notify('Escribe primero que quieres cambiar.');
+    if (!api || !state || !ask.trim()) {
+      notify(creating ? 'Escribe primero de que trata tu video.' : 'Escribe primero que quieres cambiar.');
       return;
     }
     const controller = new AbortController();
@@ -205,7 +226,7 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
     setLog([]);
     const llm: LlmSettings = { provider: settings.provider, model: settings.model, apiKey };
     try {
-      const done = await runEditingAgent(llm, buildTaskMessage(state, request, focus), (name, args) => api.call(name, args), (event) => setLog((current) => [...current, event]), controller.signal);
+      const done = await runEditingAgent(llm, buildTaskMessage(state, ask, focus), (name, args) => api.call(name, args), (event) => setLog((current) => [...current, event]), controller.signal);
       notify(`La IA termino: ${done} paso(s). Cada uno se deshace con Ctrl/Cmd + Z.`);
     } catch (error) {
       const stopped = error instanceof AgentStopped || controller.signal.aborted;
@@ -228,6 +249,86 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
       <p className="rounded-md border border-emerald-400/20 bg-emerald-400/[0.05] px-2 py-1.5 text-[11px] leading-4 text-emerald-100">
         Usas tu propia IA (tu chat o tu API key): cada uso corre por tu cuenta, nunca por la nuestra. No tenemos servidores de IA ni guardamos tus datos.
       </p>
+      <div className="ui-segmented w-full" role="radiogroup" aria-label="Que hacer con la IA">
+        <button type="button" role="radio" aria-checked={task === 'create'} className="ui-segment flex-1" data-active={task === 'create'} onClick={() => setTask('create')} title="Un video nuevo solo con tu idea: guion, voz, escenas animadas o videos de stock, subtitulos, sonidos y portada">
+          Crear un video
+        </button>
+        <button type="button" role="radio" aria-checked={task === 'edit'} className="ui-segment flex-1" data-active={task === 'edit'} onClick={() => setTask('edit')} title="Pide cambios sobre lo que ya esta en la timeline">
+          Editar este video
+        </button>
+      </div>
+      {task === 'create' ? (
+        <>
+      <div className="space-y-3">
+        <Step number={1} title="De que trata tu video">
+          <textarea
+            className="ui-input min-h-[64px] w-full resize-y py-2 text-xs"
+            placeholder="Ej: 3 errores al tomar cafe en la manana, para mi cafeteria en Santiago"
+            value={reelIdea}
+            onChange={(event) => setReelIdea(event.target.value)}
+            aria-label="Idea del video"
+            title="El tema, para quien es y cualquier dato que quieras incluir. La IA escribe el guion"
+          />
+        </Step>
+        <Step number={2} title="Como se ve">
+          <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Imagen del video">
+            {REEL_VISUALS.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                role="radio"
+                aria-checked={reelVisual === entry.id}
+                className={['rounded-md border px-1.5 py-2 text-[11px] leading-4 transition-colors', reelVisual === entry.id ? 'border-sky-400/60 bg-sky-400/10 text-white' : 'border-white/[0.07] text-zinc-300 hover:bg-white/[0.05]'].join(' ')}
+                onClick={() => setReelVisual(entry.id)}
+                title={entry.hint}
+              >
+                {entry.short}
+              </button>
+            ))}
+          </div>
+          <p className="text-[10px] leading-4 text-zinc-500">{REEL_VISUALS.find((entry) => entry.id === reelVisual)?.hint}</p>
+          <div className="grid grid-cols-2 gap-1.5">
+            <select className="ui-select h-8 w-full text-xs" value={reelStyle} onChange={(event) => setReelStyle(event.target.value)} aria-label="Estilo visual del video" title="Colores, tipografia, animaciones y acabado">
+              <option value="">Estilo: que elija la IA</option>
+              {VIDEO_STYLES.map((style) => (
+                <option key={style.id} value={style.id}>
+                  Estilo: {style.label}
+                </option>
+              ))}
+            </select>
+            <select className="ui-select h-8 w-full text-xs" value={reelFormat} onChange={(event) => setReelFormat(event.target.value as StudioFormat)} aria-label="Formato del video" title="9:16 para Reels, TikTok y Shorts; 4:5 o 1:1 para el feed; 16:9 para YouTube">
+              {(['9:16', '4:5', '1:1', '16:9'] as const).map((value) => (
+                <option key={value} value={value}>
+                  Formato {value}
+                </option>
+              ))}
+            </select>
+            <select className="ui-select h-8 w-full text-xs" value={reelSeconds} onChange={(event) => setReelSeconds(Number(event.target.value))} aria-label="Duracion del video" title="Duracion aproximada">
+              {[15, 30, 45, 60].map((value) => (
+                <option key={value} value={value}>
+                  {value} segundos
+                </option>
+              ))}
+            </select>
+            <select className="ui-select h-8 w-full text-xs" value={reelVoice} onChange={(event) => setReelVoice(event.target.value)} aria-label="Voz del video" title="Voz natural que lee el guion (se genera en tu navegador, gratis)">
+              {VOICES.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  Voz: {entry.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          {reelRequest ? (
+            <details className="text-[11px] text-zinc-400">
+              <summary className="cursor-pointer" title="El pedido que recibe la IA, con todo lo que elegiste">Ver el pedido para la IA</summary>
+              <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-black/30 p-2 font-mono text-[10px] leading-4 text-zinc-300">{reelRequest}</pre>
+            </details>
+          ) : null}
+        </Step>
+      </div>
+        </>
+      ) : (
+        <>
       <label className="sr-only" htmlFor="agent-request">
         Que quieres cambiar
       </label>
@@ -269,66 +370,6 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
           {pointer.clips.length === 0 && !pointer.range ? <p className="text-[10px] text-zinc-500">Selecciona un clip o marca entrada y salida (I / O) para señalarlos.</p> : null}
         </div>
       ) : null}
-      <details className="rounded-md border border-sky-400/20 bg-sky-400/[0.04] px-2 py-1.5">
-        <summary className="cursor-pointer text-[12px] font-medium text-sky-100" title="Crea un reel completo solo con tu idea: la IA escribe el guion, pone la voz, busca videos de stock, los corta y agrega textos y subtitulos">
-          Reel desde texto (sin material propio)
-        </summary>
-        <div className="space-y-2 pt-2">
-          <p className="text-[11px] leading-4 text-zinc-400">Escribe tu idea y el contexto. Tu IA arma el reel: guion, voz natural, escenas animadas con iconos o videos de stock gratis cortados a cada frase, titulares animados y subtitulos. En temas de programacion muestra el codigo escribiendose y el resultado. Con «Preparar pedido» el pedido queda escrito abajo con todo lo que elegiste, para que lo revises antes de enviarlo.</p>
-          <textarea
-            className="ui-input min-h-[60px] w-full resize-y py-2 text-xs"
-            placeholder="Ej: 3 errores al tomar cafe en la manana, para mi cafeteria en Santiago"
-            value={reelIdea}
-            onChange={(event) => setReelIdea(event.target.value)}
-            aria-label="Idea del reel"
-            title="De que trata el reel, para quien y cualquier dato que quieras incluir"
-          />
-          <select className="ui-select h-8 w-full text-xs" value={reelVisual} onChange={(event) => setReelVisual(event.target.value as ReelVisual)} aria-label="Tipo de imagen del reel" title={REEL_VISUALS.find((entry) => entry.id === reelVisual)?.hint}>
-            {REEL_VISUALS.map((entry) => (
-              <option key={entry.id} value={entry.id} title={entry.hint}>
-                Imagen: {entry.label}
-              </option>
-            ))}
-          </select>
-          <select className="ui-select h-8 w-full text-xs" value={reelStyle} onChange={(event) => setReelStyle(event.target.value)} aria-label="Estilo visual del reel" title="Estilo visual: colores, tipografia, animaciones y acabado">
-            <option value="">Estilo: que elija la IA</option>
-            {VIDEO_STYLES.map((style) => (
-              <option key={style.id} value={style.id}>
-                Estilo: {style.label}
-              </option>
-            ))}
-          </select>
-          <div className="grid grid-cols-2 gap-1.5">
-            <select className="ui-select h-8 w-full text-xs" value={reelFormat} onChange={(event) => setReelFormat(event.target.value as StudioFormat)} aria-label="Formato del reel" title="Formato del video: 9:16 para Reels, TikTok y Shorts; 4:5 o 1:1 para el feed; 16:9 para YouTube">
-              {(['9:16', '4:5', '1:1', '16:9'] as const).map((value) => (
-                <option key={value} value={value}>
-                  Formato {value}
-                </option>
-              ))}
-            </select>
-            <select className="ui-select h-8 w-full text-xs" value={reelVoice} onChange={(event) => setReelVoice(event.target.value)} aria-label="Voz del reel" title="Voz natural que lee el guion (se genera en tu navegador)">
-              {VOICES.map((entry) => (
-                <option key={entry.id} value={entry.id}>
-                  Voz: {entry.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="grid grid-cols-[1fr_auto] gap-1.5">
-            <select className="ui-select h-8 w-full text-xs" value={reelSeconds} onChange={(event) => setReelSeconds(Number(event.target.value))} aria-label="Duracion del reel" title="Duracion aproximada del reel">
-              {[15, 30, 45, 60].map((value) => (
-                <option key={value} value={value}>
-                  {value} segundos
-                </option>
-              ))}
-            </select>
-            <button type="button" className="ui-btn ui-btn-sm h-8" onClick={() => setRequest(buildReelRequest({ idea: reelIdea, seconds: reelSeconds, format: reelFormat, style: reelStyle || undefined, voice: reelVoice, visual: reelVisual }))} disabled={!reelIdea.trim()} title="Escribe el pedido para tu IA; luego usa Tu chat o Tu API key">
-              Preparar pedido
-            </button>
-          </div>
-          <p className="text-[10px] leading-4 text-zinc-500">Videos de Wikimedia Commons y la NASA sin configurar nada, o de Pixabay con tu key gratis (Medios → Videos de stock).</p>
-        </div>
-      </details>
       <div className="flex flex-wrap gap-1.5">
         {SUGGESTIONS.map((suggestion) => (
           <button key={suggestion.label} type="button" className="rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-zinc-300 hover:bg-white/[0.06]" onClick={() => setRequest(suggestion.text)} title={suggestion.text}>
@@ -337,6 +378,13 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
         ))}
       </div>
 
+        </>
+      )}
+      {creating ? (
+        <Step number={3} title="Elige tu IA">
+          <span className="sr-only">Tu chat gratis o tu API key</span>
+        </Step>
+      ) : null}
       <div className="ui-segmented w-full" role="radiogroup" aria-label="Como usar la IA">
         <button type="button" role="radio" aria-checked={mode === 'chat'} className="ui-segment flex-1" data-active={mode === 'chat'} onClick={() => setMode('chat')} title="Gratis: usa tu cuenta de Claude, Gemini o ChatGPT copiando y pegando">
           Tu chat (gratis)
@@ -348,17 +396,18 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
 
       {mode === 'chat' ? (
         <div className="space-y-2">
-          <p className="ui-hint">1. Copia las instrucciones y pegalas en tu chat. 2. Copia su respuesta y traela aqui. 3. Revisa los pasos y ejecutalos.</p>
+          <p className="ui-hint">{creating ? 'Toca tu chat: se copia el pedido y se abre en otra pestana. Pegalo alli (Ctrl/Cmd + V), espera la respuesta y copiala completa.' : '1. Copia las instrucciones y pegalas en tu chat. 2. Copia su respuesta y traela aqui. 3. Revisa los pasos y ejecutalos.'}</p>
           <div className="grid grid-cols-3 gap-2">
             {(Object.keys(CHAT_TARGETS) as ChatTarget[]).map((id) => (
-              <button key={id} type="button" className="ui-btn" onClick={() => void copyPrompt(id)} title={`Copia las instrucciones y el proyecto, y abre ${CHAT_TARGETS[id].host} en otra pestana`}>
+              <button key={id} type="button" className="ui-btn" onClick={() => void copyPrompt(id)} disabled={creating && !ask} title={creating && !ask ? 'Escribe primero de que trata tu video (paso 1)' : `Copia las instrucciones y el proyecto, y abre ${CHAT_TARGETS[id].host} en otra pestana`}>
                 {CHAT_TARGETS[id].label}
               </button>
             ))}
           </div>
-          <button type="button" className="ui-btn ui-btn-ghost w-full" onClick={() => void copyPrompt()} title="Copia instrucciones y el estado del proyecto para pegarlos en cualquier otro asistente">
-            Copiar instrucciones para la IA
+          <button type="button" className="ui-btn ui-btn-ghost w-full" onClick={() => void copyPrompt()} disabled={creating && !ask} title="Copia instrucciones y el estado del proyecto para pegarlos en cualquier otro asistente">
+            Copiar instrucciones para otra IA
           </button>
+          {creating ? <Step number={4} title="Pega la respuesta y crea el video"><span className="sr-only">Respuesta del chat</span></Step> : null}
           <label className="sr-only" htmlFor="agent-script">
             Respuesta JSON de la IA
           </label>
@@ -383,8 +432,16 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
             </button>
           </div>
           {parseError ? <p className="text-[11px] text-orange-200">{parseError}</p> : null}
+          {steps && creating ? (
+            <button type="button" className="ui-btn ui-btn-primary w-full" onClick={() => void runSteps()} disabled={running || chosen.size === 0} title="Crea el video con todos los pasos de la respuesta. Cada paso se deshace con Ctrl/Cmd + Z">
+              {running ? 'Creando el video... (la voz tarda unos segundos por frase)' : `Crear el video (${chosen.size} pasos)`}
+            </button>
+          ) : null}
           {steps ? (
-            <div className="space-y-2">
+            <details className="space-y-2" open={!creating}>
+              <summary className={creating ? 'cursor-pointer text-[11px] text-zinc-400' : 'sr-only'} title="Revisa o desmarca pasos antes de crear el video">
+                Ver los pasos ({steps.length})
+              </summary>
               <ol className="max-h-56 space-y-1 overflow-auto" aria-label="Pasos de la IA">
                 {steps.map((step, index) => {
                   const position = ran.indexOf(index);
@@ -419,10 +476,17 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
                   );
                 })}
               </ol>
-              <button type="button" className="ui-btn ui-btn-primary w-full" onClick={() => void runSteps()} disabled={running || chosen.size === 0} title="Ejecuta los pasos marcados en orden; se detiene en el primer error">
-                {running ? 'Ejecutando...' : `Ejecutar ${chosen.size} paso(s)`}
-              </button>
-            </div>
+              {creating ? null : (
+                <button type="button" className="ui-btn ui-btn-primary w-full" onClick={() => void runSteps()} disabled={running || chosen.size === 0} title="Ejecuta los pasos marcados en orden; se detiene en el primer error">
+                  {running ? 'Ejecutando...' : `Ejecutar ${chosen.size} paso(s)`}
+                </button>
+              )}
+            </details>
+          ) : null}
+          {report && creating ? (
+            <p className={['rounded-md border px-2 py-1.5 text-[11px] leading-4', report.ok ? 'border-emerald-400/30 text-emerald-100' : 'border-orange-400/40 text-orange-100'].join(' ')} role="status">
+              {report.ok ? 'Listo: el video esta en la timeline. Dale ▶ para verlo y usa Exportar para descargarlo. La portada y el texto para redes se descargaron aparte.' : `Se detuvo en el paso ${report.completed + 1}: ${report.results[report.results.length - 1]?.message ?? ''} Lo hecho hasta ahi quedo en la timeline; puedes pedirle a tu chat que corrija ese paso.`}
+            </p>
           ) : null}
           {report ? (
             <ol className="max-h-40 space-y-1 overflow-auto text-[11px]" aria-label="Resultado del script">
@@ -482,8 +546,8 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
               Detener
             </button>
           ) : (
-            <button type="button" className="ui-btn ui-btn-primary w-full" onClick={() => void runAgent()} disabled={!apiKey.trim() || !request.trim()} title="La IA lee el proyecto y hace los cambios con las herramientas del editor">
-              Editar con {({ claude: 'Claude', gemini: 'Gemini', openai: 'ChatGPT' } as const)[settings.provider]}
+            <button type="button" className="ui-btn ui-btn-primary w-full" onClick={() => void runAgent()} disabled={!apiKey.trim() || !ask.trim()} title={creating ? 'La IA crea el video sola con las herramientas del editor' : 'La IA lee el proyecto y hace los cambios con las herramientas del editor'}>
+              {creating ? 'Crear el video con' : 'Editar con'} {({ claude: 'Claude', gemini: 'Gemini', openai: 'ChatGPT' } as const)[settings.provider]}
             </button>
           )}
           {log.length ? (

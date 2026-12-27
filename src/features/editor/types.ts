@@ -1,4 +1,4 @@
-import type { Scene3D } from './model/scene3d';
+import type { Scene3D, Scene3DFace, Scene3DHat } from './model/scene3d';
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
 
 export type EditorTrackId = string;
@@ -161,7 +161,9 @@ export interface TextAnimation {
   keywordColor?: string;
 }
 
-export type MotionElementType = 'rect' | 'ellipse' | 'text' | 'counter' | 'progress' | 'lottie' | 'icon';
+export type MotionElementType = 'rect' | 'ellipse' | 'text' | 'counter' | 'progress' | 'lottie' | 'icon' | 'character';
+/** What a cartoon presenter does: stands, talks, points at the content, waves, thinks or celebrates. */
+export type PresenterPose = 'idle' | 'talk' | 'point' | 'wave' | 'think' | 'celebrate';
 /** How a motion element appears or leaves. */
 export type MotionElementAnimation = 'none' | 'fade' | 'rise' | 'drop' | 'pop' | 'zoom' | 'slide-left' | 'slide-right' | 'wipe-left' | 'wipe-right' | 'wipe-up' | 'wipe-down';
 export type MotionElementLoop = 'none' | 'pulse' | 'float' | 'spin' | 'wiggle';
@@ -222,6 +224,12 @@ export interface MotionElement {
   paint?: 'ink' | 'accent';
   /** Icons: name from the line icon set (model/icons.ts), drawn in `color` with `strokeWidth` (24-unit grid, default 2). */
   icon?: string;
+  /** Characters: a flat cartoon presenter (same look as the 3D story characters). */
+  character?: { color?: string; skin?: string; hair?: string; hat?: Scene3DHat };
+  pose?: PresenterPose;
+  face?: Scene3DFace;
+  /** Characters: mirror (points and looks to the left). */
+  flip?: boolean;
   /** Lottie playback speed (1 = as authored). */
   speed?: number;
   /** Lottie: repeat the animation (default) or hold its last frame. */

@@ -8,6 +8,7 @@ import { stickerElement } from '../../features/editor/model/stickers';
 import { fetchNotoSticker } from '../../core/media/sticker-fetch';
 import { SpeakCancelled, synthesizeSpeech, type SpeakProgress } from '../../core/speech/text-to-speech';
 import { denoiseMedia } from '../../core/audio/denoise';
+import { SFX_SOUNDS, sfxWav, type SfxSound } from '../../core/audio/sfx-synth';
 import { downloadStockFile, searchStockVideos, STOCK_LIBRARY_NAMES, stockCredit } from '../../core/stock/stock';
 import { StockPanel } from './StockPanel';
 import { SequenceTabs, type NewSequenceMode } from './SequenceTabs';
@@ -27,6 +28,8 @@ import {
   type SequenceData,
 } from '../../features/editor/model/sequences';
 import { VoiceoverPanel } from './VoiceoverPanel';
+import { SfxPanel } from './SfxPanel';
+import { renderCover } from '../../features/publish/cover';
 import { installAgentBridge } from '../../features/agent/bridge';
 import { runTool, type AgentEnv } from '../../features/agent/tools';
 import { analyzeActivity } from '../../core/engine/activity';
@@ -297,6 +300,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const imageNodesRef = useRef<Map<string, HTMLImageElement>>(new Map());
   /** Set while the AI tools capture a frame: the preview draws content only, no editor guides. */
   const cleanFrameRef = useRef(false);
+  const noCaptionsRef = useRef(false);
   const agentEnvRef = useRef<AgentEnv | null>(null);
   const laneRefs = useRef<Partial<Record<EditorTrackId, HTMLDivElement | null>>>({});
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
@@ -322,6 +326,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const [clips, setClips] = useState<EditorClip[]>([]);
   // Latest committed clips for callbacks that outlive a render (history, window listeners).
   const clipsRef = useRef<EditorClip[]>(clips);
+  const sfxAssetsRef = useRef(new Map<SfxSound, string>());
+  const [sfxBusy, setSfxBusy] = useState(false);
   const [mediaPool, setMediaPool] = useState<MediaPoolEntry[]>([]);
   const mediaPoolRef = useRef<MediaPoolEntry[]>([]);
   mediaPoolRef.current = mediaPool;
@@ -2018,7 +2024,8 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   }
 
   function getPreviewLayers(time = playhead.get()) {
-    return resolveVisualLayers(clips, time, getTrackOrder);
+    // Covers leave captions out: the picture and its title speak for themselves.
+    return resolveVisualLayers(noCaptionsRef.current ? clips.filter((clip) => !clip.caption) : clips, time, getTrackOrder);
   }
 
   function getPreviewSource(layer: RenderLayer): MediaSource2D | null {
@@ -3482,6 +3489,40 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     ensureToast(result.ok ? 'Voz limpia: el audio nuevo quedo en su lugar y el original en silencio. Deshaz con Ctrl/Cmd + Z.' : `No fue posible limpiar la voz: ${result.message}`);
   }
 
+  /** Cover image of the frame at the playhead (Export dialog). */
+  async function downloadCover(title: string) {
+    const env = agentEnvRef.current;
+    if (!env) {
+      return;
+    }
+    const result = await runTool('export_cover', { time: playhead, ...(title.trim() ? { title } : {}) }, env);
+    ensureToast(result.ok ? 'Portada descargada.' : `No se pudo crear la portada: ${result.message}`);
+  }
+
+  /** A sound effect at the playhead (Audio panel). */
+  async function addSoundEffect(sound: SfxSound) {
+    const env = agentEnvRef.current;
+    if (!env) {
+      return;
+    }
+    setSfxBusy(true);
+    const result = await runTool('add_sfx', { sound, times: [playhead] }, env).finally(() => setSfxBusy(false));
+    if (!result.ok) {
+      ensureToast(`No se pudo agregar el efecto: ${result.message}`);
+    }
+  }
+
+  /** Sound effects on every cut and animated graphic, or none (Audio panel). */
+  async function autoSoundEffects(density: 'light' | 'normal' | 'none') {
+    const env = agentEnvRef.current;
+    if (!env) {
+      return;
+    }
+    setSfxBusy(true);
+    const result = await runTool('auto_sfx', { density }, env).finally(() => setSfxBusy(false));
+    ensureToast(result.ok ? (density === 'none' ? 'Efectos automaticos quitados.' : `Listo: ${(result.data as { clipIds: string[] }).clipIds.length} efectos de sonido. Deshaz con Ctrl/Cmd + Z.`) : 'Agrega primero los videos o graficos: los efectos marcan sus cortes y apariciones.');
+  }
+
   /** One visual style for the whole video (Motion panel). */
   async function applyVideoStyle(styleId: string) {
     const env = agentEnvRef.current;
@@ -4734,6 +4775,26 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       const name = `Voz limpia: ${clip.name}`.slice(0, 40);
       return createClipFromBlob(new File([result.blob], `${name}.wav`, { type: 'audio/wav' }), name, 'audio', false, result.duration);
     },
+    renderCover: async (time, options) => {
+      noCaptionsRef.current = true;
+      try {
+        return await renderCover(await agentEnvRef.current!.captureFrame(time, 1080), options);
+      } finally {
+        noCaptionsRef.current = false;
+        renderPreview();
+      }
+    },
+    makeSfx: async (sound) => {
+      const info = SFX_SOUNDS.find((entry) => entry.id === sound)!;
+      const blob = sfxWav(sound);
+      // Stored once per sound: every use shares the same media.
+      const known = sfxAssetsRef.current.get(sound);
+      const clip = await createClipFromBlob(new File([blob], `sfx-${sound}.wav`, { type: 'audio/wav' }), `SFX: ${info.label}`, 'audio', false, info.duration, known);
+      if (clip.assetId) {
+        sfxAssetsRef.current.set(sound, clip.assetId);
+      }
+      return clip;
+    },
     speak: async (text, options) => {
       try {
         return await speakToClip(text, options.speed, options.voice);
@@ -4760,7 +4821,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     { id: 'transcript', label: 'Transcripcion', shortLabel: 'Tx', hint: 'Edita el video como un texto: quita palabras y muletillas' },
     { id: 'transitions', label: 'Transiciones', shortLabel: 'Tr', hint: 'Entradas, salidas y disolvencias' },
     { id: 'effects', label: 'Efectos', shortLabel: 'Fx', hint: 'Looks, efectos y capas de ajuste' },
-    { id: 'ai', label: 'IA', shortLabel: 'IA', hint: 'Edita con Claude o ChatGPT: gratis con tu chat, u opcional con tu API key' },
+    { id: 'ai', label: 'IA', shortLabel: 'IA', hint: 'Crea o edita videos con Claude, Gemini o ChatGPT: gratis con tu chat, u opcional con tu API key' },
     { id: 'projects', label: 'Proyectos', shortLabel: 'P', hint: 'Guardados en este navegador' },
   ];
   const transcriptWords = useMemo(() => timelineWords(clips), [clips]);
@@ -4796,6 +4857,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         settings={exportSettings}
         onChange={setExportSettings}
         onStart={() => void exportTimeline()}
+        onCover={(title) => void downloadCover(title)}
         onCancel={cancelExport}
         onClose={() => setExportDialogOpen(false)}
         projectFormat={projectFormat}
@@ -4984,6 +5046,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                     <button type="button" className="mt-4 rounded-md border border-white/10 px-3 py-1.5 text-[13px] text-slate-200" onClick={() => fileInputRef.current?.click()} title="Agrega musica, locucion o efectos de sonido">Importar audio</button>
                   </div>
                   <VoiceoverPanel status={voiceStatus} onGenerate={(text, speed, voice) => void generateVoiceover(text, speed, voice)} onCancel={() => voiceAbortRef.current?.abort()} />
+                  <SfxPanel busy={sfxBusy} onAdd={(sound) => void addSoundEffect(sound)} onAuto={(density) => void autoSoundEffects(density)} />
                   <div className="grid gap-3">
                     {clips.filter((clip) => clip.kind === 'audio').map((clip) => (
                       <button key={clip.id} type="button" className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4 text-left text-sm text-slate-300" onClick={() => setSelectedClipId(clip.id)} title="Seleccionar este clip de audio en la timeline">

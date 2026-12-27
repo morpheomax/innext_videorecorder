@@ -31,6 +31,8 @@ interface ExportDialogProps {
   /** Downloads the timeline as FCPXML or EDL for another editor, with or without the media files. */
   onExportInterchange?: (format: 'fcpxml' | 'edl', media: boolean) => void;
   onRangeOnlyChange?: (value: boolean) => void;
+  /** Downloads a cover image (the frame at the playhead, with an optional title). */
+  onCover?: (title: string) => void;
 }
 
 function formatBytes(bytes: number) {
@@ -65,7 +67,8 @@ function Segmented<T extends string | number>({ label, value, options, onChange,
   );
 }
 
-export function ExportDialog({ open, settings, onChange, onStart, onCancel, onClose, projectFormat, duration: fullDuration, fastEngine, exporting, progress, stage, result, range, rangeOnly, onRangeOnlyChange, onExportInterchange }: ExportDialogProps) {
+export function ExportDialog({ open, settings, onChange, onStart, onCancel, onClose, projectFormat, duration: fullDuration, fastEngine, exporting, progress, stage, result, range, rangeOnly, onRangeOnlyChange, onExportInterchange, onCover }: ExportDialogProps) {
+  const [coverTitle, setCoverTitle] = useState('');
   const [withMedia, setWithMedia] = useState(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
 
@@ -220,6 +223,18 @@ export function ExportDialog({ open, settings, onChange, onStart, onCancel, onCl
                 Exportar
               </button>
             </div>
+            {onCover && (
+              <div className="border-t border-white/10 pt-4">
+                <p className="text-xs font-semibold text-slate-200">Portada para redes</p>
+                <p className="ui-hint mt-1">Una imagen JPG del cuadro donde esta el cabezal, con un titulo grande opcional. Subela como miniatura en YouTube Shorts, TikTok o Reels.</p>
+                <div className="mt-2 flex gap-2">
+                  <input type="text" className="ui-input h-8 flex-1 text-xs" value={coverTitle} maxLength={60} placeholder="Titulo (opcional)" onChange={(event) => setCoverTitle(event.target.value)} title="Titulo grande sobre la portada: la ultima linea va en una caja de color" aria-label="Titulo de la portada" />
+                  <button type="button" className="ui-btn" onClick={() => onCover(coverTitle)} disabled={duration <= 0} title="Descarga la portada del cuadro actual">
+                    Descargar portada
+                  </button>
+                </div>
+              </div>
+            )}
             {onExportInterchange && (
               <div className="border-t border-white/10 pt-4">
                 <p className="text-xs font-semibold text-slate-200">Abrir en otro editor</p>

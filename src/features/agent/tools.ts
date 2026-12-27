@@ -39,7 +39,10 @@ import { splitClipAt } from '../editor/timeline-ops';
 import { findNotoEmoji, NOTO_EMOJI_CREDIT } from '../editor/model/noto-emoji';
 import { stickerCredits, stickerElement } from '../editor/model/stickers';
 import { ICON_NAMES, isIconName } from '../editor/model/icons';
-import { SCENE_TEMPLATES } from '../editor/model/scene-templates';
+import { guessIcon, SCENE_TEMPLATES } from '../editor/model/scene-templates';
+import { isSfxSound, SFX_SOUNDS, type SfxSound } from '../../core/audio/sfx-synth';
+import { postCopyFile, postsFor } from '../publish/post-copy';
+import { AUTO_SFX_PREFIX, isAutoSfx, planSfx, SFX_LEAD, SFX_VOLUME, type SfxEvent } from '../editor/model/sfx-plan';
 import { overlayTracksOnTop as overlayTracksOnTopOf } from '../editor/tracks';
 import { clipDuration, clipEnd, clipSpeed, isGeneratedClip, isMediaClip, isOverlayClip, isVisualClip, sortClips } from '../editor/timeline-utils';
 import type { EditorClip, EditorTrackDefinition, EffectType, KeyframeEasing, KeyframeProperty, MotionElement, TextAnimation, TransitionType } from '../editor/types';
@@ -146,6 +149,10 @@ export interface AgentEnv {
   grabFrame(clipId: string, mediaTime: number): Promise<FreezeStill>;
   /** Where a video clip's picture changes over its media range (auto zoom). Null without video. */
   analyzeActivity(clipId: string): Promise<{ samples: ActivitySample[]; aspect: number } | null>;
+  /** JPEG cover: the composed frame at a time with an optional big title. */
+  renderCover(time: number, options: { title?: string; accent?: string; position?: 'top' | 'middle' | 'bottom' }): Promise<Blob>;
+  /** A synthesized sound effect: a new audio clip, not placed yet (its media is stored once per sound). */
+  makeSfx(sound: SfxSound): Promise<EditorClip>;
   /** Spanish text spoken by a local neural voice (Piper): a new audio clip, not placed yet. */
   speak(text: string, options: { speed?: number; voice?: string }): Promise<EditorClip>;
   /** The audio a clip uses (its trimmed range) without background noise: a new audio clip, not placed. */
@@ -230,6 +237,38 @@ function overlayTracksOnTop(state: AgentState, start: number, end: number, exclu
  * motion) go on a track above whatever is already showing at that time; `addTrack` creates one
  * on top when there is none.
  */
+/**
+ * Places sound effects on audio tracks that are free at each time, keeping the voice (A3) and
+ * music (A2) tracks clear when another track can take them; adds a track when none is free.
+ */
+async function placeSfx(state: AgentState, env: AgentEnv, events: SfxEvent[], name: (sound: SfxSound) => string) {
+  const made = new Map<SfxSound, EditorClip>();
+  let clips = [...state.clips];
+  const extraTracks: string[] = [];
+  const placed: EditorClip[] = [];
+  for (const event of events) {
+    if (!made.has(event.sound)) {
+      made.set(event.sound, await env.makeSfx(event.sound));
+    }
+    const base = made.get(event.sound)!;
+    const length = clipEnd({ ...base, startTime: 0 });
+    const start = snapToFrame(event.time, state.fps);
+    const free = (trackId: string) => !clips.some((clip) => clip.trackId === trackId && clip.startTime < start + length - 1e-6 && clipEnd(clip) > start + 1e-6);
+    const audio = [...state.tracks.filter((track) => track.kind === 'audio').map((track) => track.id), ...extraTracks].filter((id) => !state.lockedTrackIds.includes(id));
+    const rank = (id: string) => (id === 'audio-3' ? 2 : id === 'audio-2' ? 1 : 0);
+    let trackId = audio.sort((a, b) => rank(a) - rank(b)).find(free);
+    if (!trackId) {
+      trackId = env.addTrack('audio', 'bottom');
+      extraTracks.push(trackId);
+    }
+    const clip: EditorClip = { ...base, id: env.makeId('sfx'), name: name(event.sound), trackId, startTime: start, volume: event.volume };
+    clips.push(clip);
+    placed.push(clip);
+  }
+  clips = clips.sort(sortClips);
+  return { clips, placed };
+}
+
 function resolveTrack(state: AgentState, kind: EditorClip['kind'], requested: unknown, start: number, length: number, addTrack?: () => string) {
   if (requested === undefined && addTrack && trackKindFor(kind) === 'overlay') {
     return overlayTracksOnTop(state, start, start + Math.max(length, 1e-3))[0] ?? addTrack();
@@ -444,7 +483,7 @@ const TEXT_ANIMATION_FIELDS: Record<string, JsonSchema> = {
 
 const ELEMENT_FIELDS: Record<string, JsonSchema> = {
   id: { type: 'string', description: 'Optional; generated when missing.' },
-  type: { type: 'string', enum: ['rect', 'ellipse', 'text', 'counter', 'progress', 'icon'] },
+  type: { type: 'string', enum: ['rect', 'ellipse', 'text', 'counter', 'progress', 'icon', 'character'] },
   x: { type: 'number', minimum: -1, maximum: 2, description: 'Center, 0..1 of the frame width.' },
   y: { type: 'number', minimum: -1, maximum: 2, description: 'Center, 0..1 of the frame height.' },
   width: { type: 'number', minimum: 0, maximum: 3, description: 'Fraction of the frame width (text: wrap width).' },
@@ -475,6 +514,15 @@ const ELEMENT_FIELDS: Record<string, JsonSchema> = {
   suffix: { type: 'string' },
   countDuration: { type: 'number', minimum: 0.1, maximum: 60, description: 'counter: seconds to reach `to`. Default 1.5.' },
   trackColor: { type: 'string', description: 'progress: color of the empty part.' },
+  pose: { type: 'string', enum: ['idle', 'talk', 'point', 'wave', 'think', 'celebrate'], description: 'character elements: a flat cartoon presenter that talks (mouth moves), points to the right (flip: true points left), waves, thinks or celebrates. Its box is about 0.6 x its height in pixels; the feet sit on the bottom edge. Default talk.' },
+  face: { type: 'string', enum: ['neutral', 'happy', 'laugh', 'surprised', 'worried', 'angry', 'sad', 'thinking', 'smug', 'scared', 'talking', 'sleepy'], description: 'character elements: expression (default from the pose).' },
+  flip: { type: 'boolean', description: 'character elements: mirror, to look and point to the left.' },
+  character: {
+    type: 'object',
+    properties: { color: { type: 'string', description: 'Shirt.' }, skin: { type: 'string' }, hair: { type: 'string' }, hat: { type: 'string', enum: ['none', 'top', 'cap', 'helmet', 'bun'] } },
+    additionalProperties: false,
+    description: 'character elements: look of the presenter.',
+  },
   icon: { type: 'string', description: `icon elements: a line icon drawn in color (strokeWidth = line width on a 24-unit grid, default 2; keep width and height square). Names: ${ICON_NAMES.join(', ')}.` },
 };
 
@@ -1215,7 +1263,7 @@ export const AGENT_TOOLS: AgentTool[] = [
   {
     name: 'add_motion_element',
     title: 'Agregar un elemento a motion graphics',
-    description: 'Adds an element (rect, ellipse, text, counter, progress, icon) to an existing motion clip, drawn on top of the others.',
+    description: 'Adds an element (rect, ellipse, text, counter, progress, icon, character = cartoon presenter) to an existing motion clip, drawn on top of the others.',
     inputSchema: {
       type: 'object',
       properties: { clipId: { type: 'string' }, element: { type: 'object', properties: ELEMENT_FIELDS, required: ['type', 'x', 'y', 'width', 'height'], additionalProperties: false } },
@@ -1545,6 +1593,123 @@ export const AGENT_TOOLS: AgentTool[] = [
     },
   },
   {
+    name: 'add_sfx',
+    title: 'Efecto de sonido',
+    description: `Adds a sound effect (synthesized in the browser, free, no credits needed) at one or more timeline times, on a free audio track (not the voice or music track when another is free). The loudest point lands on the time you pass (whooshes start a bit before). Sounds: ${SFX_SOUNDS.map((sound) => `${sound.id} (${sound.hint})`).join('; ')}. For a whole video use auto_sfx. One undo step.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sound: { type: 'string', enum: SFX_SOUNDS.map((sound) => sound.id) },
+        times: { type: 'array', minItems: 1, items: { type: ['number', 'string'] }, description: 'Timeline moments (seconds or timecode) the sound marks.' },
+        volume: { type: 'number', minimum: 0, maximum: 1, description: 'Default: a level that sits under a voice.' },
+      },
+      required: ['sound', 'times'],
+      additionalProperties: false,
+    },
+    run: async (args, env) => {
+      const state = env.getState();
+      if (!isSfxSound(args.sound)) {
+        throw new ToolError(`Unknown sound. Use one of: ${SFX_SOUNDS.map((sound) => sound.id).join(', ')}.`);
+      }
+      const sound = args.sound;
+      const events = (args.times as Array<number | string>).map((time) => ({
+        sound,
+        time: Math.max(0, seconds(time, state.fps, 'times') - (SFX_LEAD[sound] ?? 0)),
+        volume: typeof args.volume === 'number' ? args.volume : SFX_VOLUME[sound],
+      }));
+      const label = SFX_SOUNDS.find((entry) => entry.id === sound)!.label;
+      const { clips, placed } = await placeSfx(state, env, events, () => `SFX: ${label}`);
+      env.commit({ clips, select: placed.map((clip) => clip.id) });
+      return { ok: true, message: `${placed.length} ${sound} sound(s) on ${[...new Set(placed.map((clip) => clip.trackId))].join(', ')}.`, data: { clipIds: placed.map((clip) => clip.id) } };
+    },
+  },
+  {
+    name: 'auto_sfx',
+    title: 'Efectos de sonido automaticos',
+    description:
+      'Puts sound effects on the whole edit, explainer-short style: a whoosh on each cut, a hit on a hook, a chime on a call to action and, with density normal, pops when icons and cards appear, clicks on checks and typing on chats (scene templates). Run it when the visuals are in place (after the beats). Replaces earlier automatic effects; density none removes them. One undo step.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        density: { type: 'string', enum: ['light', 'normal', 'none'], description: 'Default normal. light: only cuts, hook and CTA.' },
+      },
+      additionalProperties: false,
+    },
+    run: async (args, env) => {
+      const state = env.getState();
+      const kept = state.clips.filter((clip) => !isAutoSfx(clip) || state.lockedTrackIds.includes(clip.trackId));
+      const removed = state.clips.length - kept.length;
+      const density = (args.density as 'light' | 'normal' | 'none' | undefined) ?? 'normal';
+      const events = density === 'none' ? [] : planSfx(kept, { density });
+      if (density !== 'none' && events.length === 0) {
+        throw new ToolError('There are no cuts or animated graphics to mark yet. Add the visuals first.');
+      }
+      const label = (sound: SfxSound) => `${AUTO_SFX_PREFIX}: ${SFX_SOUNDS.find((entry) => entry.id === sound)!.label}`;
+      const { clips, placed } = await placeSfx({ ...state, clips: kept }, env, events, label);
+      env.commit({ clips, select: [] });
+      const counts = placed.reduce<Record<string, number>>((all, clip) => ({ ...all, [clip.name.slice(AUTO_SFX_PREFIX.length + 2)]: (all[clip.name.slice(AUTO_SFX_PREFIX.length + 2)] ?? 0) + 1 }), {});
+      const summary = Object.entries(counts).map(([name, count]) => `${count} ${name}`).join(', ');
+      return { ok: true, message: density === 'none' ? `${removed} automatic sound effect(s) removed.` : `${placed.length} sound effect(s): ${summary}${removed ? ` (replaced ${removed})` : ''}.`, data: { clipIds: placed.map((clip) => clip.id) } };
+    },
+  },
+  {
+    name: 'export_cover',
+    title: 'Descargar portada',
+    description:
+      'Downloads a cover image (JPEG thumbnail) for the networks: the frame at time with an optional big title (2–6 words; the last line goes on a colored box). Pick a frame where the main graphic is fully in (check it with get_frame). Does not change the project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        time: { type: ['number', 'string'], description: 'Frame to use. Default: 1 s in, or the playhead if the video is shorter.' },
+        title: { type: 'string', description: 'Big title on the cover. Use \\n to choose line breaks.' },
+        accent: { type: 'string', description: 'Box color of the last title line. Default yellow.' },
+        position: { type: 'string', enum: ['top', 'middle', 'bottom'], description: 'Where the title goes. Default: top in vertical videos, middle otherwise.' },
+      },
+      additionalProperties: false,
+    },
+    run: async (args, env) => {
+      const state = env.getState();
+      if (state.duration <= 0) {
+        throw new ToolError('The timeline is empty.');
+      }
+      const time = args.time === undefined ? Math.min(1, state.duration / 2) : seconds(args.time, state.fps, 'time');
+      if (time < 0 || time > state.duration) {
+        throw new ToolError(`time must be inside the video (0–${state.duration.toFixed(1)} s).`);
+      }
+      const title = typeof args.title === 'string' ? args.title.replace(/\\n/g, '\n') : undefined;
+      const blob = await env.renderCover(time, { title, accent: args.accent as string | undefined, position: args.position as 'top' | 'middle' | 'bottom' | undefined });
+      const name = `${(state.name || 'video').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 40) || 'video'}-portada.jpg`;
+      env.download(name, blob, 'image/jpeg');
+      return { ok: true, message: `Cover downloaded (${name}, frame at ${formatTimecode(time, state.fps)}).` };
+    },
+  },
+  {
+    name: 'export_post_copy',
+    title: 'Texto para publicar',
+    description:
+      'Downloads a text file with the post for YouTube Shorts (title up to 100 characters with #Shorts), TikTok and Instagram Reels (3–5 hashtags), from a title, a description and hashtags you write in the language of the video. Also returns the texts. Does not change the project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Hook title, under 60 characters.' },
+        description: { type: 'string', description: '1–3 sentences: what the viewer learns, and a call to action.' },
+        hashtags: { type: 'array', items: { type: 'string' }, description: '5–10 relevant hashtags, the most specific first.' },
+      },
+      required: ['title', 'description', 'hashtags'],
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const copy = { title: String(args.title ?? ''), description: String(args.description ?? ''), hashtags: (args.hashtags as string[]) ?? [] };
+      if (!copy.title.trim()) {
+        throw new ToolError('Pass a title.');
+      }
+      const name = `${(state.name || 'video').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 40) || 'video'}-publicacion.txt`;
+      env.download(name, postCopyFile(copy), 'text/plain');
+      return { ok: true, message: `Post texts downloaded (${name}).`, data: { posts: postsFor(copy) } };
+    },
+  },
+  {
     name: 'add_voiceover',
     title: 'Voz en off desde texto',
     description:
@@ -1709,13 +1874,13 @@ export const AGENT_TOOLS: AgentTool[] = [
       type: 'object',
       properties: {
         text: { type: 'string', description: 'What the voice says in this beat (one or two short sentences, Spanish).' },
-        query: { type: 'string', description: 'Stock footage to show, short English words ("woman running beach sunrise"). Not needed with scene.' },
+        query: { type: 'string', description: 'Stock footage to show, short English words ("woman running beach sunrise"). Not needed with scene; optional with code or result (a backdrop).' },
         scene: {
           type: 'object',
           properties: {
-            template: { type: 'string', enum: SCENE_TEMPLATES.map((template) => template.id), description: 'icon-hero: one big icon + title (hook, key idea). icon-cards: cards with icon and label, "✓ "/"✗ " at the start of an item checks/crosses it. chat: a phone, items alternate the user message (typed) and the reply; title = chat name. checklist: items checked one by one. flow: icons joined by arrows (max 4 in 9:16). versus: items[0] crossed vs items[1] checked.' },
+            template: { type: 'string', enum: SCENE_TEMPLATES.map((template) => template.id), description: 'icon-hero: one big icon + title (hook, key idea). icon-cards: cards with icon and label, "✓ "/"✗ " at the start of an item checks/crosses it. chat: a phone, items alternate the user message (typed) and the reply; title = chat name. checklist: items checked one by one. flow: icons joined by arrows (max 4 in 9:16). versus: items[0] crossed vs items[1] checked. presenter: a cartoon presenter talks and points at a card with title, subtitle and up to 4 items (hook, explanation or call to action).' },
             title: { type: 'string' },
-            subtitle: { type: 'string', description: 'icon-hero only.' },
+            subtitle: { type: 'string', description: 'icon-hero and presenter.' },
             items: { type: 'array', items: { type: 'string' }, description: 'Short labels (1–3 words), or the chat messages.' },
             icons: { type: 'array', items: { type: 'string' }, description: 'Icon names, one per item (icon-hero: one). Guessed from the text when missing. Names: see add_motion elements.icon.' },
           },
@@ -1750,8 +1915,10 @@ export const AGENT_TOOLS: AgentTool[] = [
       const text = String(args.text ?? '').trim();
       const query = String(args.query ?? '').trim();
       const scene = args.scene as { template: string; title?: string; subtitle?: string; items?: unknown[]; icons?: unknown[] } | undefined;
-      if (!text || (!query && !scene)) {
-        throw new ToolError('Pass the text to say and a stock query or an illustrated scene.');
+      const onScreen = (Array.isArray(args.code) && args.code.length > 0) || Boolean(args.result);
+      // Code and result beats carry their own graphic: footage behind them is optional.
+      if (!text || (!query && !scene && !onScreen)) {
+        throw new ToolError('Pass the text to say and a stock query, an illustrated scene, code or a result.');
       }
       const first = env.getState();
       const voiceEnd = first.clips.filter((clip) => clip.trackId === 'audio-3').reduce((max, clip) => Math.max(max, clipEnd(clip)), 0);
@@ -1764,7 +1931,7 @@ export const AGENT_TOOLS: AgentTool[] = [
       // never stops the reel: the next match is tried, and at worst the beat goes without footage.
       let found: StockVideo[] = [];
       let searchError = '';
-      if (!scene) {
+      if (!scene && query) {
         try {
           found = await env.searchStock({ query, orientation, minDuration: Math.min(8, length), maxDuration: 90, limit: 5 });
         } catch (error) {
@@ -1789,6 +1956,11 @@ export const AGENT_TOOLS: AgentTool[] = [
           skipped.push(error instanceof Error ? error.message : String(error));
         }
       }
+      // A beat left without footage gets a big animated icon for what it says, never an empty frame.
+      const headlineText = typeof args.headline === 'string' ? args.headline.trim() : '';
+      // The headline names the beat best; the sentence is the fallback.
+      const fallbackIcon = headlineText && guessIcon(headlineText) !== 'sparkles' ? guessIcon(headlineText) : guessIcon(text);
+      const drawn = scene ?? (!media && !onScreen ? { template: 'icon-hero', title: '', icons: [fallbackIcon] } : undefined);
       let state = env.getState();
       const voice: EditorClip = { ...spoken, startTime: start, transcript: { language: 'spanish', model: 'voice-text', words: estimateWordTimings(text, spoken.duration) }, trackId: resolveTrack(state, 'audio', state.tracks.some((track) => track.id === 'audio-3') ? 'audio-3' : undefined, start, length) };
       let clips = state.clips;
@@ -1846,21 +2018,26 @@ export const AGENT_TOOLS: AgentTool[] = [
         clips = placed.clips;
         ids.result = placed.placed.id;
       }
-      if (scene) {
+      if (drawn) {
         const illustration = createMotionClip(
-          scene.template,
+          drawn.template,
           {
-            title: scene.title,
-            subtitle: scene.subtitle,
-            items: Array.isArray(scene.items) ? scene.items.map((item) => String(item)) : undefined,
-            icons: Array.isArray(scene.icons) ? scene.icons.map((icon) => String(icon)) : undefined,
+            title: drawn.title,
+            // Template sample texts never leak into a scene the AI wrote: no subtitle unless given.
+            subtitle: drawn.subtitle ?? (drawn.title !== undefined ? '' : undefined),
+            items: Array.isArray(drawn.items) ? drawn.items.map((item) => String(item)) : undefined,
+            icons: Array.isArray(drawn.icons) ? drawn.icons.map((icon) => String(icon)) : undefined,
             accentColor: args.accentColor as string | undefined,
           },
           state.format,
           { id: env.makeId('motion'), trackId: '', startTime: start, duration: length },
         );
         if (!illustration) {
-          throw new ToolError(`Unknown scene template "${scene.template}".`);
+          throw new ToolError(`Unknown scene template "${drawn.template}".`);
+        }
+        if (!scene && headlineText) {
+          // Under the headline (top of the frame), not behind it.
+          illustration.y = state.format === '9:16' ? 0.6 : 0.58;
         }
         state = { ...env.getState(), clips };
         illustration.trackId = resolveTrack(state, 'motion', undefined, start, length, () => env.addTrack('overlay'));
@@ -1871,10 +2048,10 @@ export const AGENT_TOOLS: AgentTool[] = [
       }
       env.commit({ clips, select: [ids.video ?? ids.scene ?? ids.voice] });
       const backdropOnly = Array.isArray(args.code) || Boolean(args.result);
-      const noFootage = footage || scene ? '' : backdropOnly ? ' No stock library footage for the backdrop (add a free Pixabay key in Medios → Videos de stock): the window shows over the style background.' : ` No stock footage could be used for "${query}" (${searchError || (found.length === 0 ? 'no match' : skipped[0])}): the beat has no video; apply_video_style adds an animated background, or try add_stock_video with other English words.`;
+      const noFootage = footage || scene || (backdropOnly && !query) ? '' : backdropOnly ? ' No stock library footage for the backdrop (add a free Pixabay key in Medios → Videos de stock): the window shows over the style background.' : ` No stock footage matched "${query}" (${searchError || (found.length === 0 ? 'no match' : skipped[0])}): a big animated icon shows instead. A free Pixabay key (Medios → Videos de stock) gives much more footage, or try add_stock_video with other English words.`;
       return {
         ok: true,
-        message: `Beat at ${formatTimecode(start, state.fps)}: ${length.toFixed(1)} s of voice${footage ? ` over "${footage.title}"` : ''}${ids.headline ? ' with a headline' : ''}${ids.code ? ' and a code window' : ''}${ids.result ? ' and the result page' : ''}${ids.scene ? ` and an illustrated ${scene!.template} scene` : ''}${ids.cta ? ' and the call to action' : ''}.${footage?.creditRequired ? ' The footage needs a credit (get_credits).' : ''}${noFootage}`,
+        message: `Beat at ${formatTimecode(start, state.fps)}: ${length.toFixed(1)} s of voice${footage ? ` over "${footage.title}"` : ''}${ids.headline ? ' with a headline' : ''}${ids.code ? ' and a code window' : ''}${ids.result ? ' and the result page' : ''}${ids.scene ? (scene ? ` and an illustrated ${scene.template} scene` : ' and a big animated icon (no footage matched)') : ''}${ids.cta ? ' and the call to action' : ''}.${footage?.creditRequired ? ' The footage needs a credit (get_credits).' : ''}${noFootage}`,
         data: { start, end: start + length, clipIds: ids, footage: footage ? { title: footage.title, license: footage.license } : null },
       };
     },

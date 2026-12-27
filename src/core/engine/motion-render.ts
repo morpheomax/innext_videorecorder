@@ -9,6 +9,7 @@ import type { Canvas2D, FrameSize } from './composition';
 import { flashAt, pixelBlock, type Scene3D } from '../../features/editor/model/scene3d';
 import { renderScene3D } from './scene3d/runtime';
 import { lottieFrame } from './lottie-runtime';
+import { drawToon, TOON_HEIGHT, TOON_WIDTH, type ToonPose } from './scene3d/toon';
 import { ICON_PATHS, isIconName } from '../../features/editor/model/icons';
 import { DEFAULT_KEYWORD_COLOR, keywordInk, keywordKey, keywordKeys } from '../../features/editor/model/keywords';
 
@@ -471,6 +472,20 @@ function drawElement(ctx: Canvas2D, element: MotionElement, frame: FrameSize, ti
       }
       break;
     }
+    case 'character': {
+      const art = presenterFrame(element, state.localTime);
+      if (art) {
+        // The character stands in its box: fit by height, feet on the bottom edge.
+        const fit = Math.min(width / TOON_WIDTH, height / TOON_HEIGHT);
+        const bounce = element.pose === 'celebrate' ? Math.abs(Math.sin(state.localTime * 7)) * 0.05 : Math.sin(state.localTime * 2.4) * 0.008;
+        ctx.translate(0, height / 2 - bounce * height);
+        if (element.flip) {
+          ctx.scale(-1, 1);
+        }
+        ctx.drawImage(art, (-TOON_WIDTH * fit) / 2, -TOON_HEIGHT * fit, TOON_WIDTH * fit, TOON_HEIGHT * fit);
+      }
+      break;
+    }
     case 'lottie': {
       const sticker = element.lottie ? lottieFrame(element.lottie.data, state.localTime, element.speed ?? 1, element.repeat !== false) : null;
       if (sticker) {
@@ -482,6 +497,67 @@ function drawElement(ctx: Canvas2D, element: MotionElement, frame: FrameSize, ti
     }
   }
   ctx.restore();
+}
+
+// ----- cartoon presenter -----
+
+const presenterCache = new Map<string, OffscreenCanvas | HTMLCanvasElement>();
+
+function toonCanvas() {
+  if (typeof OffscreenCanvas !== 'undefined') {
+    return new OffscreenCanvas(TOON_WIDTH, TOON_HEIGHT);
+  }
+  if (typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas');
+    canvas.width = TOON_WIDTH;
+    canvas.height = TOON_HEIGHT;
+    return canvas;
+  }
+  return null;
+}
+
+/** Arms, face and mouth of a pose at a time (waving and talking move). */
+export function presenterPoseAt(element: MotionElement, time: number): ToonPose {
+  const pose = element.pose ?? 'talk';
+  const talking = pose === 'talk' || pose === 'point' || pose === 'wave';
+  // Mouth flaps about 7 times a second while talking; a blink every ~3.3 s.
+  const open = talking && Math.floor(time * 7) % 2 === 0;
+  const blink = time % 3.3 > 3.18;
+  const wave = Math.round(Math.sin(time * 9) * 3) / 3;
+  const arms =
+    pose === 'point'
+      ? { left: 0.15, right: 1.95 }
+      : pose === 'wave'
+        ? { left: 0.15, right: 2.55 + wave * 0.35 }
+        : pose === 'celebrate'
+          ? { left: 2.6, right: 2.6 }
+          : pose === 'think'
+            ? { left: 0.15, right: 0.55 }
+            : { left: 0.18, right: 0.18 };
+  const face = element.face ?? (pose === 'celebrate' ? 'laugh' : pose === 'think' ? 'thinking' : 'happy');
+  return { face: open && face === 'happy' ? 'talking' : face, step: 0, open, blink, arms };
+}
+
+/** The presenter drawn for a time, cached per distinct pose. */
+function presenterFrame(element: MotionElement, time: number) {
+  const pose = presenterPoseAt(element, time);
+  const look = element.character ?? {};
+  const key = JSON.stringify([look, pose]);
+  let canvas = presenterCache.get(key);
+  if (!canvas) {
+    const made = toonCanvas();
+    const ctx = made?.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null | undefined;
+    if (!made || !ctx) {
+      return null;
+    }
+    drawToon(ctx, { id: 'presenter', x: 0, z: 0, color: look.color ?? '#3b82f6', skin: look.skin, hair: look.hair, hat: look.hat }, pose);
+    if (presenterCache.size > 240) {
+      presenterCache.clear();
+    }
+    presenterCache.set(key, made);
+    canvas = made;
+  }
+  return canvas;
 }
 
 let pixelCanvas: OffscreenCanvas | HTMLCanvasElement | null = null;

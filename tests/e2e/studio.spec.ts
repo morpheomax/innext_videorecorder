@@ -602,6 +602,7 @@ test('an AI agent edits through window.studioRecorder and the script panel', asy
 
   // A chat assistant's answer (with prose around the JSON), pasted in the IA panel, reviewed step by step.
   await page.getByRole('button', { name: 'IA', exact: true }).click();
+  await page.getByRole('radio', { name: 'Editar este video' }).click();
   await page
     .getByLabel('Respuesta JSON de la IA')
     .fill('Claro, aqui va:\n```json\n[{"tool":"add_text","args":{"text":"Desde el chat","start":2}},{"tool":"add_text","args":{"text":"Paso descartado","start":3}},{"tool":"add_marker","args":{"time":2.5,"label":"Chat"}}]\n```\nSuerte!');
@@ -819,6 +820,7 @@ test('point and ask: selected clip and a region marked on the preview go into th
   const clipsOnTimeline = page.locator('div[aria-roledescription="draggable"]').filter({ has: page.locator('button[aria-label="Recortar inicio"]') });
   await clipsOnTimeline.first().click();
   await page.getByRole('button', { name: 'IA', exact: true }).click();
+  await page.getByRole('radio', { name: 'Editar este video' }).click();
   const pointer = page.getByRole('group', { name: 'Senalar para la IA' });
   await expect(pointer.getByText(/^Clip: /)).toBeVisible();
 
@@ -836,7 +838,7 @@ test('point and ask: selected clip and a region marked on the preview go into th
   }
 
   await page.locator('#agent-request').fill('Destaca esta zona');
-  await page.getByRole('button', { name: 'Copiar instrucciones para la IA' }).click();
+  await page.getByRole('button', { name: 'Copiar instrucciones para otra IA' }).click();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied).toContain('# REQUEST FROM THE USER (do exactly this)\nDestaca esta zona');
   expect(copied).toContain('The user is pointing at');

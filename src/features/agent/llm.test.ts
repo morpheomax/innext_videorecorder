@@ -178,10 +178,12 @@ describe('copy/paste prompt for a chat', () => {
   it('puts the request first and includes the recipe and style the chat cannot read', () => {
     const request = buildReelRequest({ idea: 'Como crear un Map en JavaScript y mostrarlo en HTML con CSS', seconds: 30, format: '9:16', style: 'collage', voice: 'es_AR-daniela-high' });
     expect(request).toContain('"Como crear un Map en JavaScript y mostrarlo en HTML con CSS"');
-    expect(request).toContain('set_project con format "9:16"');
+    expect(request).toContain('create_sequence con from "empty", format "9:16"');
     expect(request).toContain('voice "es_AR-daniela-high"');
     expect(request).toContain('apply_video_style con style "collage"');
-    expect(request).toContain('argumento cta');
+    expect(request).toContain('texto del boton en cta');
+    expect(request).toContain('auto_sfx');
+    expect(request).toContain('export_cover');
     const prompt = buildAgentPrompt(state([]), request);
     expect(prompt.startsWith('# REQUEST FROM THE USER')).toBe(true);
     expect(prompt.indexOf('Como crear un Map')).toBeLessThan(prompt.indexOf('# HOW TO ANSWER'));

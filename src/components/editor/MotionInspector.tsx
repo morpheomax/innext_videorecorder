@@ -6,8 +6,8 @@ import { useMemo, useState, type ReactNode } from 'react';
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
 import { ELEMENT_ANIMATIONS, ELEMENT_LOOPS, hasTextAnimation, TEXT_ANIMATION_PRESETS, TEXT_ANIMATION_STYLES, TEXT_HIGHLIGHT_MODES, TEXT_LOOP_PRESETS } from '../../features/editor/model/motion';
 import { motionTemplate } from '../../features/editor/model/motion-templates';
-import { SCENE3D_LIGHT_LABELS, SCENE3D_LIGHTS, SCENE3D_STYLES, SCENE3D_WORLDS, type Scene3D } from '../../features/editor/model/scene3d';
-import type { EditorClip, MotionElement, MotionElementAnimation, MotionElementLoop, TextAnimation, TextAnimationPreset, TextAnimationUnit, TextHighlightMode, TextLoopPreset } from '../../features/editor/types';
+import { SCENE3D_LIGHT_LABELS, SCENE3D_LIGHTS, SCENE3D_STYLES, SCENE3D_WORLDS, type Scene3D, type Scene3DFace } from '../../features/editor/model/scene3d';
+import type { EditorClip, MotionElement, MotionElementAnimation, MotionElementLoop, PresenterPose, TextAnimation, TextAnimationPreset, TextAnimationUnit, TextHighlightMode, TextLoopPreset } from '../../features/editor/types';
 import { Icon } from '../ui/Icon';
 import { ClipPreviewCanvas } from './MotionPreview';
 import { ICON_NAMES } from '../../features/editor/model/icons';
@@ -233,7 +233,27 @@ const ELEMENT_LABELS: Record<MotionElement['type'], string> = {
   progress: 'Barra de progreso',
   lottie: 'Sticker animado',
   icon: 'Icono',
+  character: 'Presentador',
 };
+
+const PRESENTER_POSES: Array<{ value: PresenterPose; label: string }> = [
+  { value: 'talk', label: 'Habla' },
+  { value: 'point', label: 'Senala' },
+  { value: 'wave', label: 'Saluda' },
+  { value: 'think', label: 'Piensa' },
+  { value: 'celebrate', label: 'Celebra' },
+  { value: 'idle', label: 'Quieto' },
+];
+
+const PRESENTER_FACES: Array<{ value: Scene3DFace; label: string }> = [
+  { value: 'happy', label: 'Feliz' },
+  { value: 'laugh', label: 'Rie' },
+  { value: 'surprised', label: 'Sorprendido' },
+  { value: 'thinking', label: 'Pensando' },
+  { value: 'smug', label: 'Confiado' },
+  { value: 'worried', label: 'Preocupado' },
+  { value: 'neutral', label: 'Neutral' },
+];
 
 function elementTitle(element: MotionElement) {
   const label = ELEMENT_LABELS[element.type];
@@ -296,6 +316,20 @@ function ElementEditor({ element, onChange, onRemove, onBeginEdit, onEndEdit, fo
               </select>
             </label>
             <NumberField label="Grosor" value={element.strokeWidth ?? 2} onChange={(strokeWidth) => onChange({ strokeWidth: strokeWidth ?? 2 })} title="Grosor de la linea del icono" step={0.2} min={0.5} max={6} />
+          </div>
+        ) : null}
+        {element.type === 'character' ? (
+          <div className="grid grid-cols-2 gap-2">
+            <SelectField<PresenterPose> label="Pose" value={element.pose ?? 'talk'} options={PRESENTER_POSES} onChange={(pose) => onChange({ pose })} title="Que hace el presentador: habla (mueve la boca), senala el contenido, saluda, piensa o celebra" />
+            <SelectField<Scene3DFace> label="Cara" value={element.face ?? (element.pose === 'celebrate' ? 'laugh' : element.pose === 'think' ? 'thinking' : 'happy')} options={PRESENTER_FACES} onChange={(face) => onChange({ face })} title="Expresion del presentador" />
+            <label className="flex items-center gap-2 text-[11px] text-zinc-300" title="Espeja al presentador para que mire y senale hacia la izquierda">
+              <input type="checkbox" checked={element.flip === true} onChange={(event) => onChange({ flip: event.target.checked })} title="Mirar hacia la izquierda" />
+              Mirar a la izquierda
+            </label>
+            <label className="flex items-center gap-2 text-[11px] text-zinc-300" title="Color de la polera del presentador">
+              <input type="color" value={colorToHex(element.character?.color, '#3b82f6')} onChange={(event) => onChange({ character: { ...element.character, color: event.target.value } })} className="h-7 w-9 cursor-pointer rounded border border-white/10 bg-transparent p-0.5" title="Color de la polera" aria-label="Color de la polera" />
+              Polera
+            </label>
           </div>
         ) : null}
         {element.type === 'lottie' ? (

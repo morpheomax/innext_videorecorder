@@ -107,6 +107,8 @@ function makeEnv(clips: EditorClip[] = []) {
     ],
     importStock: async (video: { id: string; title: string; duration: number; license: string }) => ({ id: `stock-${++counter}`, name: video.title, kind: 'video', trackId: 'video-1', startTime: 0, trimStart: 0, trimEnd: video.duration, duration: video.duration, volume: 1, muted: false, x: 0.5, y: 0.5, scale: 1, opacity: 1, rotation: 0, credit: `${video.title} (${video.license})` }),
     denoise: async (clipId: string) => ({ id: `clean-${++counter}`, name: `Voz limpia: ${clipId}`, kind: 'audio', trackId: 'audio-1', startTime: 0, trimStart: 0, trimEnd: 5, duration: 5, volume: 1, muted: false, x: 0.5, y: 0.5, scale: 1, opacity: 1, rotation: 0 }),
+    renderCover: async () => new Blob(['jpeg'], { type: 'image/jpeg' }),
+    makeSfx: async (sound: string) => ({ id: `sfx-${++counter}`, name: sound, kind: 'audio', trackId: 'audio-1', startTime: 0, trimStart: 0, trimEnd: 0.5, duration: 0.5, volume: 1, muted: false, x: 0.5, y: 0.5, scale: 1, opacity: 1, rotation: 0 }),
     speak: async (text: string) => ({ id: `voice-${++counter}`, name: `Voz: ${text.slice(0, 10)}`, kind: 'audio', trackId: 'audio-1', startTime: 0, trimStart: 0, trimEnd: 3.5, duration: 3.5, volume: 1, muted: false, x: 0.5, y: 0.5, scale: 1, opacity: 1, rotation: 0 }),
     analyzeActivity: async () => ({ aspect: 16 / 9, samples: [{ t: 2, changed: 0.02, x0: 0.7, y0: 0.1, x1: 0.8, y1: 0.2 }, { t: 2.5, changed: 0.02, x0: 0.7, y0: 0.1, x1: 0.8, y1: 0.2 }] }),
   };
@@ -706,6 +708,13 @@ describe('reel beats', () => {
     expect([scene.startTime, scene.trimEnd]).toEqual([0, 3.5]);
     expect(scene.motion!.elements.filter((element) => element.type === 'icon' && element.id.startsWith('icon-')).map((element) => element.icon)).toEqual(['camera', 'mic', 'scissors']);
     expect((await runTool('add_reel_beat', { text: 'Solo una idea.' }, env)).ok).toBe(false);
+    // No footage matched: a big animated icon instead of an empty frame.
+    env.searchStock = async () => [];
+    const bare = await runTool('add_reel_beat', { text: 'Toma agua cada manana.', query: 'drink water' }, env);
+    expect(bare.message).toContain('big animated icon');
+    expect(state.clips.filter((clip) => clip.motion?.template === 'icon-hero').at(-1)?.motion?.elements.find((element) => element.id === 'icon')?.icon).toBe('droplet');
+    // Code beats carry their own graphic: no footage or scene needed.
+    expect((await runTool('add_reel_beat', { text: 'Asi se crea.', code: ['const m = new Map();'] }, env)).ok).toBe(true);
     expect((await runTool('add_reel_beat', { text: 'Hola.', scene: { template: 'nope' } }, env)).ok).toBe(false);
     expect((await runTool('add_motion', { template: 'flow', items: ['Idea', 'Video'], icons: ['lightbulb', 'video'] }, env)).ok).toBe(true);
     expect((await runTool('add_motion', { elements: [{ type: 'icon', icon: 'nope', x: 0.5, y: 0.5, width: 0.1, height: 0.1 }] }, env)).ok).toBe(false);
@@ -879,5 +888,49 @@ describe('sequences', () => {
     const { env, state } = makeEnv([videoClip('a', 0, 10)]);
     expect((await runTool('create_sequence', { from: 'empty' }, env))).toMatchObject({ ok: true, data: { clips: 0 } });
     expect(state.clips).toHaveLength(0);
+  });
+});
+
+describe('sound effects', () => {
+  it('places effects on free audio tracks, away from the voice track, and replaces automatic ones', async () => {
+    const { env, state, commits } = makeEnv();
+    await runTool('add_reel_beat', { text: 'Sin camara y sin editar.', scene: { template: 'icon-cards', items: ['✗ Camara', '✓ Ideas'] } }, env);
+    await runTool('add_reel_beat', { text: 'Pide el video y listo.', scene: { template: 'checklist', items: ['Guion', 'Voz'] } }, env);
+    const manual = await runTool('add_sfx', { sound: 'whoosh', times: [1, '00:00:02:00'] }, env);
+    expect(manual.ok, manual.message).toBe(true);
+    const whooshes = state.clips.filter((clip) => clip.name === 'SFX: Whoosh');
+    // The loudest point lands on the time: the file starts a bit before.
+    expect(whooshes.map((clip) => clip.startTime)).toEqual([0.666666667, 1.666666667].map((value) => Math.round(value * 30) / 30));
+    expect(whooshes.every((clip) => clip.trackId !== 'audio-3')).toBe(true);
+    const auto = await runTool('auto_sfx', {}, env);
+    expect(auto.ok, auto.message).toBe(true);
+    const first = state.clips.filter((clip) => clip.name.startsWith('SFX auto'));
+    expect(first.some((clip) => clip.name.endsWith('Pop'))).toBe(true);
+    expect(first.some((clip) => clip.name.endsWith('Clic'))).toBe(true);
+    await runTool('auto_sfx', { density: 'light' }, env);
+    const light = state.clips.filter((clip) => clip.name.startsWith('SFX auto'));
+    expect(light.length).toBeLessThan(first.length);
+    expect(light.every((clip) => clip.name.endsWith('Whoosh'))).toBe(true);
+    await runTool('auto_sfx', { density: 'none' }, env);
+    expect(state.clips.some((clip) => clip.name.startsWith('SFX auto'))).toBe(false);
+    expect(state.clips.filter((clip) => clip.name === 'SFX: Whoosh')).toHaveLength(2);
+    expect(commits).toHaveLength(6);
+    expect((await runTool('add_sfx', { sound: 'boom', times: [1] }, env)).ok).toBe(false);
+    expect((await runTool('auto_sfx', {}, makeEnv().env)).ok).toBe(false);
+  });
+});
+
+describe('publishing', () => {
+  it('downloads a cover and the post texts without changing the project', async () => {
+    const { env, commits, downloads } = makeEnv([videoClip('a', 0, 10)]);
+    const cover = await runTool('export_cover', { time: 2, title: 'Videos con IA\\ngratis' }, env);
+    expect(cover.ok, cover.message).toBe(true);
+    expect((await runTool('export_cover', { time: 99 }, env)).ok).toBe(false);
+    const post = await runTool('export_post_copy', { title: 'Crea videos con IA', description: 'Sin camara.', hashtags: ['ia', '#reels'] }, env);
+    expect(post.ok).toBe(true);
+    expect((post.data as { posts: Array<{ network: string }> }).posts).toHaveLength(3);
+    expect(downloads.map((name) => name.split('-').pop())).toEqual(['portada.jpg', 'publicacion.txt']);
+    expect(commits).toHaveLength(0);
+    expect((await runTool('export_cover', {}, makeEnv().env)).ok).toBe(false);
   });
 });

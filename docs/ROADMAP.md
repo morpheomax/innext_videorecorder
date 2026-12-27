@@ -28,13 +28,15 @@ Criterio que se mantiene: **gratis para quien usa la herramienta**. Todo corre e
 - Escenas ilustradas para videos explicativos (como los shorts hechos con IA): elemento `icon` con 150 iconos de Lucide (ISC) y plantillas icon-hero, icon-cards, chat, checklist, flow y versus; los tramos de Reel desde texto pueden usar una escena en vez de video de stock (`add_reel_beat` con `scene`), opción «Imagen» en el panel y subtítulos arriba (`auto_captions` con `position`).
 - Palabras clave resaltadas en subtítulos y textos: una caja de color que se anima con la palabra (`keywords` en el texto animado, `auto_captions` con `keywords`/`autoKeywords`, herramienta `highlight_keywords`, casilla en Subtítulos automáticos y campo en Texto animado); toma el acento del estilo de video.
 
+- Efectos de sonido sintetizados en el navegador (9 sonidos, sin licencias): panel en Audio, `add_sfx` y `auto_sfx` (whoosh en cortes, pops en íconos, tecleo en chats, campana en la llamada a la acción).
+- Presentador en caricatura: elemento `character` (habla, señala, saluda, piensa, celebra) y plantilla de escena `presenter`.
+- Portada (JPG 1080 sin subtítulos, con título) y texto para publicar en YouTube Shorts, TikTok e Instagram: `export_cover`, `export_post_copy` y botón en Exportar.
+- Panel IA en dos pestañas: «Crear un video» (4 pasos numerados y un solo botón «Crear el video», en una secuencia nueva) y «Editar este video». Verificado de punta a punta pegando respuestas de chat (escenas animadas, videos reales y mixto).
+
 ## Siguiente
 
-1. Efectos de sonido sincronizados (whoosh, golpe, clic) con licencia CC0 o sintetizados.
-2. Presentador en caricatura que señala o reacciona (reusando los personajes 2D de las escenas 3D).
-3. Portada y descripción para cada red al terminar un reel.
-4. Interfaz en inglés.
-5. Dividir `src/components/editor/StudioEditor.tsx` (más de 5.000 líneas) en hooks y paneles.
+1. Interfaz en inglés.
+2. Dividir `src/components/editor/StudioEditor.tsx` (más de 5.000 líneas) en hooks y paneles.
 
 ## Descartado
 

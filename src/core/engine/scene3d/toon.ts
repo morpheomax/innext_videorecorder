@@ -18,6 +18,8 @@ export interface ToonPose {
   open: boolean;
   /** Eyes closed (blink). */
   blink: boolean;
+  /** Arm angles in radians, 0 = hanging down, positive = away from the body (presenter poses). */
+  arms?: { left: number; right: number };
 }
 
 type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -228,7 +230,8 @@ export function drawToon(ctx: Ctx, character: Scene3DCharacter, pose: ToonPose) 
   }
   // Arms (behind the body edge, swing opposite to the legs)
   for (const side of [-1, 1]) {
-    limb(ctx, cx + side * 62, 300 + bob, 120, side * 0.18 - side * swing * 0.8, 22, skin);
+    const raised = pose.arms ? (side === 1 ? pose.arms.right : pose.arms.left) : null;
+    limb(ctx, cx + side * 62, 300 + bob, 120, raised === null ? side * 0.18 - side * swing * 0.8 : side * raised, 22, skin);
   }
   // Body
   ctx.fillStyle = shirt;
