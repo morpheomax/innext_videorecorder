@@ -272,7 +272,7 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
           />
         </Step>
         <Step number={2} title={t('Como se ve')}>
-          <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label={t('Imagen del video')}>
+          <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label={t('Imagen del video')}>
             {REEL_VISUALS.map((entry) => (
               <button
                 key={entry.id}

@@ -656,6 +656,7 @@ test('cameras and microphones are listed, and an unplugged device is reported', 
 });
 
 test('analytics load only after consent, and never off the production host', async ({ page }) => {
+  test.skip(Boolean(process.env.E2E_BASE_URL), 'Checks the behavior off the production host.');
   const google: string[] = [];
   await page.route('**://www.googletagmanager.com/**', (route) => {
     google.push(route.request().url());

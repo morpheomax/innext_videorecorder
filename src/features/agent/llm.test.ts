@@ -195,6 +195,19 @@ describe('copy/paste prompt for a chat', () => {
     expect(prompt).not.toContain('"tool":"get_story_guide"');
   });
 
+  it('asks for a 3D story with add_reel_beat story beats, times as fractions, and attaches the story recipe', () => {
+    const request = buildReelRequest({ idea: 'Un perro que aprende a volar', seconds: 40, format: '9:16', visual: 'story', voice: 'es_MX-claude-high' });
+    expect(request).toContain('"Un perro que aprende a volar"');
+    expect(request).toContain('add_reel_beat por tramo');
+    expect(request).toContain('voice "es_MX-claude-high"');
+    expect(request).toContain('van de 0 a 1');
+    expect(request).toContain('No uses query ni scene');
+    expect(request).toContain('unos 8 tramos');
+    const prompt = buildAgentPrompt(state([]), request);
+    expect(prompt).toContain('get_story_guide {"kind": "animated"}');
+    expect(prompt).toContain('one add_reel_beat per beat with text (the narration) and story');
+  });
+
   it('adds only the references a request names', () => {
     expect(referenceFor('agrega un titulo')).toEqual([]);
     expect(referenceFor('Sigue la receta get_story_guide (kind "animated")').map((block) => block.label)).toEqual(['get_story_guide {"kind": "animated"} (recipe for an animated story short)']);

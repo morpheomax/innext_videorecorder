@@ -1,0 +1,17 @@
+[
+{"tool":"create_sequence","args":{"from":"empty","format":"9:16","name":"Map en JavaScript"}},
+{"tool":"add_reel_beat","args":{"text":"¿Guardas datos en objetos? Hay algo mejor: el Map de JavaScript.","voice":"es_MX-claude-high","accentColor":"#22d3ee","scene":{"template":"icon-hero","title":"Map en JavaScript","subtitle":"clave y valor, en orden","icons":["braces"]}}},
+{"tool":"add_reel_beat","args":{"text":"Un Map guarda pares de clave y valor, y recuerda el orden en que los agregas.","voice":"es_MX-claude-high","accentColor":"#22d3ee","scene":{"template":"icon-cards","items":["Clave","Valor","Orden"],"icons":["key","database","list-ordered"]}}},
+{"tool":"add_reel_beat","args":{"text":"Créalo con new Map y agrega datos con set.","voice":"es_MX-claude-high","accentColor":"#22d3ee","codeTitle":"app.js","code":["const precios = new Map();","precios.set('café', 2500);","precios.set('té', 1800);","precios.set('jugo', 3000);"]}},
+{"tool":"add_reel_beat","args":{"text":"Para leer un valor usa get, y con size sabes cuántos hay.","voice":"es_MX-claude-high","accentColor":"#22d3ee","codeTitle":"app.js","code":["precios.get('café'); // 2500","precios.has('té');   // true","precios.size;        // 3"]}},
+{"tool":"add_reel_beat","args":{"text":"Ahora recórrelo con for of y crea un elemento de lista por cada par.","voice":"es_MX-claude-high","accentColor":"#22d3ee","codeTitle":"app.js","code":["const lista = document","  .querySelector('#lista');","for (const [k, v] of precios) {","  const li = document","    .createElement('li');","  li.textContent = `${k}: ${v}`;","  lista.append(li);","}"]}},
+{"tool":"add_reel_beat","args":{"text":"En el HTML solo necesitas una lista vacía con su id.","voice":"es_MX-claude-high","accentColor":"#22d3ee","codeTitle":"index.html","code":["<h1>Precios</h1>","<ul id=\"lista\"></ul>","<script src=\"app.js\">","</script>"]}},
+{"tool":"add_reel_beat","args":{"text":"Y con un poco de CSS, cada fila se ve como una tarjeta.","voice":"es_MX-claude-high","accentColor":"#22d3ee","codeTitle":"styles.css","code":["#lista { list-style: none; }","#lista li {","  padding: 12px;","  margin: 8px 0;","  border-radius: 10px;","  background: #0b1324;","}"]}},
+{"tool":"add_reel_beat","args":{"text":"Este es el resultado: los datos del Map, ordenados en tu página.","voice":"es_MX-claude-high","accentColor":"#22d3ee","result":{"title":"Precios","items":["café: 2500","té: 1800","jugo: 3000"],"url":"mi-pagina.html"}}},
+{"tool":"add_reel_beat","args":{"text":"Guárdalo para tu próximo proyecto y sígueme para más trucos de JavaScript.","voice":"es_MX-claude-high","accentColor":"#22d3ee","cta":"Sígueme para más","scene":{"template":"presenter","title":"Map + HTML + CSS","subtitle":"guárdalo para después"}}},
+{"tool":"auto_captions","args":{"look":"word-pop","position":"top","autoKeywords":true,"keywords":["Map","set","get","size","HTML","CSS"]}},
+{"tool":"apply_video_style","args":{"style":"futurista"}},
+{"tool":"auto_sfx","args":{}},
+{"tool":"export_cover","args":{"time":1.6,"title":"Map en\nJavaScript"}},
+{"tool":"export_post_copy","args":{"title":"Map en JavaScript en 30 segundos","description":"Crea un Map, recórrelo con for of y muéstralo en tu página con HTML y CSS. Guárdalo y sígueme para más.","hashtags":["javascript","programacion","webdev","html","css","aprendeaprogramar","codigo"]}}
+]

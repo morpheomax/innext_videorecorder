@@ -47,7 +47,7 @@ test('transcribes speech locally, makes auto captions and removes words by text'
   const after = (await page.evaluate(() => window.studioRecorder!.call('get_transcript', {}))).data as { words: unknown[] };
   expect(after.words.length).toBe(before - 1);
   await page.screenshot({ path: testInfo.outputPath('transcript-panel.png') });
-  const external = [...hosts].filter((host) => host !== '127.0.0.1' && host !== 'localhost' && host !== '');
+  const external = [...hosts].filter((host) => host !== '127.0.0.1' && host !== 'localhost' && host !== '' && host !== new URL(test.info().project.use.baseURL!).hostname);
   console.log('External hosts:', external.join(', '));
   external.forEach((host) => expect(host).toMatch(/(^|\.)(huggingface\.co|hf\.co)$/));
 });
@@ -92,7 +92,7 @@ test('voice-over from text: a Piper voice speaks in the browser and Whisper unde
     expect(heard, word).toContain(word);
   }
 
-  const external = [...hosts].filter((host) => host !== '127.0.0.1' && host !== 'localhost' && host !== '');
+  const external = [...hosts].filter((host) => host !== '127.0.0.1' && host !== 'localhost' && host !== '' && host !== new URL(test.info().project.use.baseURL!).hostname);
   console.log('External hosts:', external.join(', '));
   external.forEach((host) => expect(host).toMatch(/(^|\.)(huggingface\.co|hf\.co|xethub\.hf\.co)$/));
   await page.screenshot({ path: testInfo.outputPath('voiceover-panel.png') });

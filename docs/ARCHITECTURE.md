@@ -88,5 +88,6 @@ Las rutas están en `ROUTES` (`src/i18n/index.ts`). El layout agrega los enlaces
 ## Pruebas
 
 - `npm test`: Vitest, solo bajo `src/**`.
-- `npm run test:e2e`: Playwright contra el sitio construido (`npm run build` antes).
+- `npm run test:e2e`: Playwright contra el sitio construido (`npm run build` antes). Con `E2E_BASE_URL=https://video.innext.cl` corre las mismas pruebas contra el sitio publicado, sin servidor local.
+- `npm run tutorial`: vuelve a generar el tutorial en video de la IA (ver [DEMOS.md](DEMOS.md)).
 - `npx astro check` y `npm run lint` antes de cada commit.

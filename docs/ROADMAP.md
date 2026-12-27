@@ -32,6 +32,8 @@ Criterio que se mantiene: **gratis para quien usa la herramienta**. Todo corre e
 - Presentador en caricatura: elemento `character` (habla, señala, saluda, piensa, celebra) y plantilla de escena `presenter`.
 - Portada (JPG 1080 sin subtítulos, con título) y texto para publicar en YouTube Shorts, TikTok e Instagram: `export_cover`, `export_post_copy` y botón en Exportar.
 - Panel IA en dos pestañas: «Crear un video» (4 pasos numerados y un solo botón «Crear el video», en una secuencia nueva) y «Editar este video». Verificado de punta a punta pegando respuestas de chat (escenas animadas, videos reales y mixto).
+- Opción «Historia» en «Crear un video»: el usuario escribe su historia y la IA la cuenta con escenas 3D (personajes, cámara, expresiones) usando `add_reel_beat` con `story`, cuyos tiempos van en fracciones del tramo y el editor los ajusta a la voz. No hay que dibujar ni grabar nada.
+- Tutorial en video de 1 minuto (`npm run tutorial`), hecho con el propio editor, en la página de inicio y la guía.
 
 - Interfaz en inglés: sitio en `/en/` (inicio, estudio, guía y privacidad) con hreflang y selector ES/EN; toda la app traducida con `t()` y `src/i18n/en.ts`, y un test que exige traducción para cada texto.
 - Estructura: `StudioEditor.tsx` bajó de 5.700 a unas 2.800 líneas, con 14 controladores en `components/editor/controller/`; paneles, inspector, diálogos y barra en subcarpetas; el modelo del editor en `timeline/`, `motion/`, `audio/`, `captions/` y `look/`. Convenciones en `docs/ARCHITECTURE.md`.

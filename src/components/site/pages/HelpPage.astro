@@ -332,9 +332,15 @@ const allShortcutGroups = [...STUDIO_SHORTCUTS.map((group) => ({ ...group, title
           <p>{t('Para pedir algo sobre una parte concreta, señálala antes de escribir: selecciona un clip, marca entrada y salida (')}<kbd>I</kbd> / <kbd>O</kbd>{t(') o pulsa')} <strong>{t('Marcar zona en la vista previa')}</strong> {t('y arrastra un rectángulo sobre el video. El panel muestra lo señalado y lo envía junto con tu pedido, así basta con escribir «destaca esto», «pon el título aquí» o «quita este tramo».')}</p>
           <h3 id="reel-desde-texto">{t('Crear un video desde una idea (sin material propio)')}</h3>
           <p>{t('En el panel')} <strong>{t('IA')}</strong>{t(', la pestaña')} <strong>{t('Crear un video')}</strong> {t('te lleva en cuatro pasos:')}</p>
+          {locale === 'es' && (
+            <figure class="not-prose my-6">
+              <video class="aspect-video w-full rounded-2xl border border-white/10 bg-black" src="/demos/demo-tutorial-ia.mp4" poster="/demos/demo-tutorial-ia.jpg" controls playsinline preload="none" aria-label={t('Tutorial: crea un video con IA en 4 pasos')}></video>
+              <figcaption class="mt-2 text-sm text-slate-400">{t('Tutorial en video (1 min): los cuatro pasos en el editor real y el video que resulta. Hecho con Studio Recorder.')}</figcaption>
+            </figure>
+          )}
           <ol>
             <li><strong>{t('De qué trata tu video:')}</strong> {t('escribe el tema, para quién es y cualquier dato que quieras incluir.')}</li>
-            <li><strong>{t('Cómo se ve:')}</strong> <strong>{t('Animado')}</strong> {t('(escenas ilustradas que se animan solas: íconos, tarjetas, chat, listas, flujos, antes y después y un presentador en caricatura; no necesita videos ni claves),')} <strong>{t('Videos reales')}</strong> {t('(videos de archivo gratis recortados a cada frase) o')} <strong>{t('Mixto')}</strong>{t('. Elige también estilo, formato, duración y voz.')}</li>
+            <li><strong>{t('Cómo se ve:')}</strong> <strong>{t('Animado')}</strong> {t('(escenas ilustradas que se animan solas: íconos, tarjetas, chat, listas, flujos, antes y después y un presentador en caricatura; no necesita videos ni claves),')} <strong>{t('Videos reales')}</strong> {t('(videos de archivo gratis recortados a cada frase),')} <strong>{t('Mixto')}</strong> {t('o')} <strong>{t('Historia')}</strong> {t('(tu historia contada con personajes animados en 3D: la IA escribe la narración y arma cada escena con su mundo, cámara y expresiones; tú no dibujas nada). Elige también estilo, formato, duración y voz.')}</li>
             <li><strong>{t('Elige tu IA:')}</strong> {t('toca Claude, Gemini o ChatGPT. El pedido se copia y se abre el chat en otra pestaña: pégalo y espera la respuesta. Con tu API key, la IA lo hace sola.')}</li>
             <li><strong>{t('Pega la respuesta y crea el video:')}</strong> {t('pega la respuesta completa y pulsa')} <strong>{t('Crear el video')}</strong>{t('. El editor genera la voz, pone las escenas o videos, los subtítulos con palabras clave, el estilo y los efectos de sonido, y descarga la portada y el texto para publicar en YouTube Shorts, TikTok e Instagram.')}</li>
           </ol>

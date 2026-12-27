@@ -638,6 +638,31 @@ const SCENE3D_FIELDS: Record<string, JsonSchema> = {
   shakes: { type: 'array', items: { type: 'number' }, description: 'Camera shake times (impacts).' },
 };
 
+/**
+ * A story beat's scene is written before the voice exists (a chat writes every step at once), so
+ * its times are fractions of the beat: they become seconds of the spoken sentence here.
+ */
+export function storyTimesToSeconds(scene: Record<string, unknown>, length: number) {
+  const at = (value: unknown) => Math.round(Math.min(1, Math.max(0, Number(value) || 0)) * length * 1000) / 1000;
+  const list = (value: unknown) => (Array.isArray(value) ? value : []);
+  return {
+    ...scene,
+    characters: list(scene.characters).map((entry) => {
+      const character = entry as Record<string, unknown>;
+      return {
+        ...character,
+        moves: list(character.moves).map((move) => ({ ...(move as object), t: at((move as { t?: unknown }).t) })),
+        faces: list(character.faces).map((face) => ({ ...(face as object), t: at((face as { t?: unknown }).t) })),
+        ...(character.start !== undefined ? { start: at(character.start) } : {}),
+        ...(character.end !== undefined ? { end: at(character.end) } : {}),
+      };
+    }),
+    camera: list(scene.camera).map((key) => ({ ...(key as object), t: at((key as { t?: unknown }).t) })),
+    flashes: list(scene.flashes).map(at),
+    shakes: list(scene.shakes).map(at),
+  };
+}
+
 function findMotionClip(state: AgentState, clipId: unknown) {
   const clip = findClip(state, clipId);
   if (clip.kind !== 'motion' || !clip.motion) {
@@ -1888,6 +1913,13 @@ export const AGENT_TOOLS: AgentTool[] = [
           additionalProperties: false,
           description: 'Optional illustrated scene that replaces the stock footage in this beat: no search, it draws over the style background (apply_video_style adds it).',
         },
+        story: {
+          type: 'object',
+          properties: SCENE3D_FIELDS,
+          required: ['world', 'characters', 'camera'],
+          description:
+            'Optional animated 3D story scene for this beat (the same scene as add_story_scene: world, props, cartoon characters, camera), sized to the voice: no footage, nothing to draw. Every time in it (camera t, moves t, faces t, character start/end, flashes, shakes) is a FRACTION of the beat from 0 to 1, because the voice length is only known when it is spoken. Keep each character the same in every beat (id, colors, hair, hat), change the camera angle from beat to beat and the faces on every new fact.',
+        },
         headline: { type: 'string', description: 'Optional 2–5 word kinetic title for this beat (the hook or a key idea).' },
         accentColor: { type: 'string', description: 'Highlight color of the headline. Default #34d399.' },
         code: { type: 'array', items: { type: 'string' }, description: 'Optional code lines (max 14, short: under ~32 characters in 9:16) typed in an editor window during this beat. Use real, correct code for what the voice explains.' },
@@ -1915,10 +1947,11 @@ export const AGENT_TOOLS: AgentTool[] = [
       const text = String(args.text ?? '').trim();
       const query = String(args.query ?? '').trim();
       const scene = args.scene as { template: string; title?: string; subtitle?: string; items?: unknown[]; icons?: unknown[] } | undefined;
-      const onScreen = (Array.isArray(args.code) && args.code.length > 0) || Boolean(args.result);
-      // Code and result beats carry their own graphic: footage behind them is optional.
+      const story = args.story && typeof args.story === 'object' ? (args.story as Record<string, unknown>) : undefined;
+      const onScreen = (Array.isArray(args.code) && args.code.length > 0) || Boolean(args.result) || Boolean(story);
+      // Code, result and story beats carry their own graphic: footage behind them is optional.
       if (!text || (!query && !scene && !onScreen)) {
-        throw new ToolError('Pass the text to say and a stock query, an illustrated scene, code or a result.');
+        throw new ToolError('Pass the text to say and a stock query, an illustrated scene, a 3D story scene, code or a result.');
       }
       const first = env.getState();
       const voiceEnd = first.clips.filter((clip) => clip.trackId === 'audio-3').reduce((max, clip) => Math.max(max, clipEnd(clip)), 0);
@@ -1976,6 +2009,16 @@ export const AGENT_TOOLS: AgentTool[] = [
         const placed = placeNew({ ...state, clips }, clip);
         clips = placed.clips;
         ids[role] = placed.placed.id;
+      }
+      // The 3D scene fills the frame: it goes first, so the headline and the rest land on tracks above it.
+      if (story) {
+        const storyClip = createScene3DClip(state.format, { id: env.makeId('motion'), trackId: '', startTime: start, duration: length, name: 'Historia' }, normalizeScene3D(storyTimesToSeconds(story, length)));
+        state = { ...env.getState(), clips };
+        storyClip.trackId = resolveTrack(state, 'motion', undefined, start, length, () => env.addTrack('overlay'));
+        state = env.getState();
+        const placed = placeNew({ ...state, clips }, storyClip);
+        clips = placed.clips;
+        ids.story = placed.placed.id;
       }
       if (typeof args.headline === 'string' && args.headline.trim()) {
         const title = createMotionClip('hook', { title: args.headline.trim().toUpperCase(), accentColor: args.accentColor as string | undefined }, state.format, { id: env.makeId('motion'), trackId: '', startTime: start, duration: length })!;
@@ -2046,12 +2089,12 @@ export const AGENT_TOOLS: AgentTool[] = [
         clips = placed.clips;
         ids.scene = placed.placed.id;
       }
-      env.commit({ clips, select: [ids.video ?? ids.scene ?? ids.voice] });
+      env.commit({ clips, select: [ids.video ?? ids.story ?? ids.scene ?? ids.voice] });
       const backdropOnly = Array.isArray(args.code) || Boolean(args.result);
-      const noFootage = footage || scene || (backdropOnly && !query) ? '' : backdropOnly ? ' No stock library footage for the backdrop (add a free Pixabay key in Medios → Videos de stock): the window shows over the style background.' : ` No stock footage matched "${query}" (${searchError || (found.length === 0 ? 'no match' : skipped[0])}): a big animated icon shows instead. A free Pixabay key (Medios → Videos de stock) gives much more footage, or try add_stock_video with other English words.`;
+      const noFootage = footage || scene || story || (backdropOnly && !query) ? '' : backdropOnly ? ' No stock library footage for the backdrop (add a free Pixabay key in Medios → Videos de stock): the window shows over the style background.' : ` No stock footage matched "${query}" (${searchError || (found.length === 0 ? 'no match' : skipped[0])}): a big animated icon shows instead. A free Pixabay key (Medios → Videos de stock) gives much more footage, or try add_stock_video with other English words.`;
       return {
         ok: true,
-        message: `Beat at ${formatTimecode(start, state.fps)}: ${length.toFixed(1)} s of voice${footage ? ` over "${footage.title}"` : ''}${ids.headline ? ' with a headline' : ''}${ids.code ? ' and a code window' : ''}${ids.result ? ' and the result page' : ''}${ids.scene ? (scene ? ` and an illustrated ${scene.template} scene` : ' and a big animated icon (no footage matched)') : ''}${ids.cta ? ' and the call to action' : ''}.${footage?.creditRequired ? ' The footage needs a credit (get_credits).' : ''}${noFootage}`,
+        message: `Beat at ${formatTimecode(start, state.fps)}: ${length.toFixed(1)} s of voice${footage ? ` over "${footage.title}"` : ''}${ids.headline ? ' with a headline' : ''}${ids.code ? ' and a code window' : ''}${ids.result ? ' and the result page' : ''}${ids.story ? ' and a 3D story scene' : ''}${ids.scene ? (scene ? ` and an illustrated ${scene.template} scene` : ' and a big animated icon (no footage matched)') : ''}${ids.cta ? ' and the call to action' : ''}.${footage?.creditRequired ? ' The footage needs a credit (get_credits).' : ''}${noFootage}`,
         data: { start, end: start + length, clipIds: ids, footage: footage ? { title: footage.title, license: footage.license } : null },
       };
     },

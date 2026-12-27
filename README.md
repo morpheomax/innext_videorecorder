@@ -160,9 +160,11 @@ npm run lint        # ESLint
 npm run check       # astro check (types)
 npm test            # unit tests (Vitest)
 npm run test:e2e    # end-to-end tests (Playwright, fake camera/mic/screen)
+E2E_BASE_URL=https://video.innext.cl npm run test:e2e   # the same tests against the live site
 npm run build       # production build in dist/
 npm run test:speech # real local transcription and voice-over (downloads the Whisper and Piper models)
 npm run demos       # rebuilds the demo videos in public/demos (see docs/DEMOS.md)
+npm run tutorial    # rebuilds the AI video tutorial (public/demos/demo-tutorial-ia.mp4)
 ```
 
 The first time, install the e2e browser with `npx playwright install chromium`.
@@ -233,7 +235,7 @@ src/
   site.ts          site metadata, feature list and FAQ (pages + structured data)
 public/            static files (icons, og-image, webmanifest), .htaccess, demos/ (videos on the home page)
 scripts/           build-hosting
-tests/e2e/         Playwright specs (studio, opt-in speech and demos)
+tests/e2e/         Playwright specs (studio, opt-in speech, demos and the AI tutorial)
 docs/              current docs (index in docs/README.md; layers and conventions in docs/ARCHITECTURE.md)
 archive/           history: first static prototype, old docs and a state backup (not built or linted)
 ```
@@ -265,7 +267,7 @@ implementation phase:
 
 ## Roadmap
 
-Done: robust recording, local media store, frame-exact editor, WebCodecs export, keyframes, transitions, effects, audio tools, motion graphics, local auto captions and edit by text, AI panel (free chat or own API key, point and ask), freeze frame, auto zoom, 4:5, demo videos, 3D story scenes, voice-over from text, noise reduction, reels from text with stock footage, 21 video styles, FCPXML/EDL export, color scopes, preview proxies, animated stickers (Noto emoji and Lottie), multiple sequences per project, Gemini as an AI provider, illustrated explainer scenes for reels from text, key word captions, synthesized sound effects, cartoon presenter, cover and post texts per network, step-by-step "create a video" flow in the AI panel, English UI, English narration voices, editor split into controllers.
+Done: robust recording, local media store, frame-exact editor, WebCodecs export, keyframes, transitions, effects, audio tools, motion graphics, local auto captions and edit by text, AI panel (free chat or own API key, point and ask), freeze frame, auto zoom, 4:5, demo videos, 3D story scenes, voice-over from text, noise reduction, reels from text with stock footage, 21 video styles, FCPXML/EDL export, color scopes, preview proxies, animated stickers (Noto emoji and Lottie), multiple sequences per project, Gemini as an AI provider, illustrated explainer scenes for reels from text, key word captions, synthesized sound effects, cartoon presenter, cover and post texts per network, step-by-step "create a video" flow in the AI panel, English UI, English narration voices, editor split into controllers, animated 3D stories from a written idea ("Story" in the create-a-video flow), a one-minute AI video tutorial made with the editor, e2e tests runnable against the live site.
 
 Next: see `docs/ROADMAP.md`.
 

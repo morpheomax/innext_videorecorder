@@ -720,6 +720,37 @@ describe('reel beats', () => {
     expect((await runTool('add_motion', { elements: [{ type: 'icon', icon: 'nope', x: 0.5, y: 0.5, width: 0.1, height: 0.1 }] }, env)).ok).toBe(false);
   });
 
+  it('tells a story beat with a 3D scene sized to the voice (times as fractions of the beat)', async () => {
+    const { env, state, commits } = makeEnv();
+    const story = {
+      world: 'park',
+      characters: [{ id: 'ana', x: -1, z: 0, color: '#e85d75', face: 'happy', faces: [{ t: 0.5, face: 'surprised' }], moves: [{ t: 1, x: 1, z: 0 }] }],
+      camera: [
+        { t: 0, position: [0, 3, 10], target: [0, 1.2, 0] },
+        { t: 1, position: [0, 1.5, 4], target: [0, 1.3, 0] },
+      ],
+      flashes: [0.2],
+    };
+    const beat = await runTool('add_reel_beat', { text: 'Ana encontro un mapa en el parque.', story, headline: 'El mapa' }, env);
+    expect(beat.ok, beat.message).toBe(true);
+    expect(beat.message).toContain('3D story scene');
+    expect(commits).toHaveLength(1);
+    expect(state.clips.some((clip) => clip.kind === 'video')).toBe(false);
+    const clip = state.clips.find((entry) => entry.motion?.scene3d)!;
+    expect([clip.startTime, clip.trimEnd]).toEqual([0, 3.5]);
+    const scene = clip.motion!.scene3d!;
+    expect(scene.camera.map((key) => key.t)).toEqual([0, 3.5]);
+    expect(scene.characters[0].faces?.[0].t).toBe(1.75);
+    expect(scene.flashes).toEqual([0.7]);
+    // The headline draws over the scene: its track is listed above the scene's.
+    const order = state.tracks.map((track) => track.id);
+    const headline = state.clips.find((entry) => entry.motion?.template === 'hook')!;
+    expect(order.indexOf(headline.trackId)).toBeLessThan(order.indexOf(clip.trackId));
+    // The next beat starts where this voice ends.
+    const next = await runTool('add_reel_beat', { text: 'Y lo siguio.', story }, env);
+    expect((next.data as { start: number }).start).toBe(3.5);
+  });
+
   it('returns the footage recipe', async () => {
     const { env } = makeEnv();
     const guide = await runTool('get_story_guide', { kind: 'footage' }, env);
