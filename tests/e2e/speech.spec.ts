@@ -174,3 +174,32 @@ test('reel from text: voice, stock footage from Wikimedia Commons and headlines 
     writeFileSync(testInfo.outputPath(`reel-${index}.jpg`), Buffer.from(frame.image!.split(',')[1], 'base64'));
   }
 });
+
+test('more voices: Argentina and Spain (θ, ʎ) speak in the browser and Whisper understands each', async ({ page }) => {
+  test.setTimeout(1_200_000);
+  await page.goto('/studio/');
+  await page.getByRole('button', { name: 'Editor', exact: true }).first().click();
+  await page.waitForFunction(() => Boolean(window.studioRecorder));
+  const lines: Record<string, { text: string; words: string[] }> = {
+    'es_AR-daniela-high': { text: 'La plaza estaba llena de gente que miraba el cielo rojo.', words: ['plaza', 'llena', 'gente', 'cielo', 'rojo'] },
+    'es_ES-sharvard-medium-F': { text: 'En la ciudad, las calles se llenaron de luz al atardecer.', words: ['ciudad', 'calles', 'luz', 'tarde'] },
+    'es_ES-davefx-medium': { text: 'El volcán estaba a doce horas de distancia en barco.', words: ['volcán', 'horas', 'distancia', 'barco'] },
+  };
+  let start = 0;
+  for (const [voice, line] of Object.entries(lines)) {
+    const began = Date.now();
+    const spoken = await page.evaluate(([text, id, at]) => window.studioRecorder!.call('add_voiceover', { text, voice: id, start: at }), [line.text, voice, start] as const);
+    expect(spoken.ok, spoken.message).toBe(true);
+    const { clipId, duration } = spoken.data as { clipId: string; duration: number };
+    console.log(`${voice}: ${duration.toFixed(1)} s of voice in ${((Date.now() - began) / 1000).toFixed(1)} s`);
+    const transcribed = await page.evaluate((id) => window.studioRecorder!.call('transcribe', { clipId: id, language: 'spanish', quality: 'fast' }), clipId);
+    expect(transcribed.ok, transcribed.message).toBe(true);
+    const words = ((await page.evaluate(() => window.studioRecorder!.call('get_transcript', {}))).data as { words: Array<{ text: string; start: number }> }).words;
+    const heard = words.filter((word) => word.start >= start - 0.05 && word.start < start + duration + 0.5).map((word) => word.text).join(' ').toLowerCase();
+    console.log(`${voice} heard: ${heard}`);
+    // Piper varies a little on each run (noise): most key words, not every one.
+    const found = line.words.filter((word) => heard.includes(word));
+    expect(found.length, `${voice} understood ${found.join(', ')}`).toBeGreaterThanOrEqual(Math.ceil(line.words.length * 0.75));
+    start += Math.ceil(duration) + 2;
+  }
+});

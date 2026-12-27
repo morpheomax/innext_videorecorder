@@ -221,6 +221,8 @@ const allShortcutGroups = [...STUDIO_SHORTCUTS.map((group) => ({ ...group, title
             <li><strong>Modos de fusión:</strong> multiplicar, trama, superponer y otros, para mezclar un clip con lo que hay debajo.</li>
             <li><strong>Capa de ajuste:</strong> un clip que aplica sus efectos a todas las pistas de abajo mientras dura. Ideal para dar el mismo color a varias tomas.</li>
           </ul>
+          <h3 id="scopes">Scopes de color</h3>
+          <p>En <strong>Efectos → Scopes de color</strong> ves la <strong>forma de onda</strong> (brillo de cada columna, de 0 a 100), el <strong>vectorscopio</strong> (tono y saturación; la línea amarilla marca el tono de piel) y el <strong>histograma RGB</strong> del cuadro que está en la vista previa, con todo el color y los efectos aplicados. Se actualizan solos mientras reproduces y avisan si hay blancos quemados o negros aplastados.</p>
         </section>
 
         <section id="audio" class="scroll-mt-24">
@@ -235,8 +237,9 @@ const allShortcutGroups = [...STUDIO_SHORTCUTS.map((group) => ({ ...group, title
             <li><strong>Salida de audio:</strong> en Chrome y Edge, el selector 🔈 bajo la timeline elige los parlantes o audífonos por los que suena la vista previa. Si los desconectas, vuelve a la salida del sistema. No cambia el video exportado.</li>
           </ul>
           <h3 id="voz-desde-texto">Voz desde texto</h3>
-          <p>En <strong>Audio → Voz desde texto</strong> escribe un guion, elige la velocidad y pulsa <strong>Generar voz en el playhead</strong>: una voz natural en español lo lee y queda como clip en la pista <strong>A3 Voz</strong>. Los números se leen en palabras. Después puedes subtitularla con <a href="#subtitulos-automaticos">Subtítulos automáticos</a>.</p>
-          <p>Es <strong>gratis y privado</strong>: la voz (Piper, de código abierto) se genera en tu navegador y el texto no sale de tu equipo. La primera vez se descarga la voz (unos 63 MB) y luego queda guardada. Una IA también puede ponerla con la herramienta <code>add_voiceover</code>.</p>
+          <p>En <strong>Audio → Voz desde texto</strong> escribe un guion, elige la voz y la velocidad y pulsa <strong>Generar voz en el playhead</strong>: una voz natural en español lo lee y queda como clip en la pista <strong>A3 Voz</strong>. Los números se leen en palabras. Después puedes subtitularla con <a href="#subtitulos-automaticos">Subtítulos automáticos</a>.</p>
+          <p>Es <strong>gratis y privado</strong>: la voz (Piper, de código abierto) se genera en tu navegador y el texto no sale de tu equipo. La primera vez se descarga la voz (entre 63 y 114 MB) y luego queda guardada. Una IA también puede ponerla con la herramienta <code>add_voiceover</code>.</p>
+          <p>Hay cuatro voces: <strong>Latino · hombre</strong> (Apache-2.0), <strong>Argentina · mujer</strong> (CC BY-SA 4.0), <strong>España · mujer</strong> (CC BY 3.0) y <strong>España · hombre</strong> (CC0); las de España pronuncian la c y la z como en España. Si publicas audio con la voz de Argentina o la de España mujer, su licencia pide dar crédito: el panel muestra el texto.</p>
         </section>
 
         <section id="texto" class="scroll-mt-24">
@@ -267,6 +270,9 @@ const allShortcutGroups = [...STUDIO_SHORTCUTS.map((group) => ({ ...group, title
             <li>Encima puedes poner textos animados, subtítulos y voz como en cualquier clip.</li>
             <li>El motor 3D (three.js) se descarga solo la primera vez que usas una escena, y todo se dibuja en tu navegador.</li>
           </ul>
+                  <h3 id="estilos">Estilos de video</h3>
+          <p>Arriba del panel <strong>Motion</strong>, <strong>Estilo del video</strong> le da al video completo un look de una sola vez: colores, tipografía, cómo entran los textos y las formas, transiciones, subtítulos, un fondo animado (si no hay video grabado) y un acabado de color y efectos. Hay 21: Collage, Futurista, Minimal, Neón, Retro VHS, Editorial, Cómic pop, Documental, 8-bit, Papel pastel, Brutalista, Lujo, Corporativo, Vaporwave, Pizarra, Orgánico, Cristal, Tipográfico, Infantil, Terminal hacker y Deportivo. Puedes probar varios: cada uno reemplaza al anterior y se deshace con <kbd>Ctrl/Cmd</kbd> + <kbd>Z</kbd>.</p>
+          <p>La IA también los usa: en <strong>Reel desde texto</strong> elige el estilo, o pídele «haz un video animado estilo collage». Las herramientas son <code>list_video_styles</code> y <code>apply_video_style</code>.</p>
         </section>
 
         <section id="proyectos" class="scroll-mt-24">
@@ -287,6 +293,13 @@ const allShortcutGroups = [...STUDIO_SHORTCUTS.map((group) => ({ ...group, title
             <li><strong>Qué exportar:</strong> la timeline completa o solo el rango entre entrada y salida.</li>
           </ul>
           <p>El video se descarga al terminar. Se exporta sin marca de agua.</p>
+          <h3 id="otro-editor">Abrir en otro editor (FCPXML y EDL)</h3>
+          <p>En el mismo diálogo, <strong>Abrir en otro editor</strong> descarga la timeline para seguir en un programa profesional:</p>
+          <ul>
+            <li><strong>FCPXML</strong> (DaVinci Resolve, Final Cut Pro y Premiere): todas las pistas, cortes, velocidad, volumen y textos.</li>
+            <li><strong>EDL</strong> (Premiere, Avid, DaVinci): solo los cortes de la pista de video principal.</li>
+          </ul>
+          <p>Marca <strong>Incluir los archivos de medios</strong> para descargar también cada video, audio e imagen con el nombre que usa la timeline; guárdalos en la misma carpeta y, si el otro programa lo pide, vuelve a vincularlos. Los motion graphics, las capas de ajuste, los efectos y los keyframes no pasan: para eso exporta el video. La IA lo hace con <code>export_timeline</code>.</p>
         </section>
 
         <section id="ia" class="scroll-mt-24">

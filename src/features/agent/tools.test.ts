@@ -28,6 +28,7 @@ function makeEnv(clips: EditorClip[] = []) {
     selectedClipIds: [],
   };
   const commits: number[] = [];
+  const downloads: string[] = [];
   const env: AgentEnv = {
     getState: () => ({ ...state, duration: state.clips.reduce((max, clip) => Math.max(max, clip.startTime + (clip.trimEnd - clip.trimStart) / (clip.speed ?? 1)), 0) }),
     commit: (changes) => {
@@ -47,6 +48,9 @@ function makeEnv(clips: EditorClip[] = []) {
     normalize: async () => 'ok',
     exportVideo: async () => ({ fileName: 'x.mp4', sizeBytes: 1, seconds: 1 }),
     saveProject: async () => 'saved',
+    download: (fileName: string) => {
+      downloads.push(fileName);
+    },
     setProject: () => undefined,
     captureFrame: async () => 'data:image/jpeg;base64,AAAA',
     getPeaks: async () => null,
@@ -62,7 +66,7 @@ function makeEnv(clips: EditorClip[] = []) {
     speak: async (text: string) => ({ id: `voice-${++counter}`, name: `Voz: ${text.slice(0, 10)}`, kind: 'audio', trackId: 'audio-1', startTime: 0, trimStart: 0, trimEnd: 3.5, duration: 3.5, volume: 1, muted: false, x: 0.5, y: 0.5, scale: 1, opacity: 1, rotation: 0 }),
     analyzeActivity: async () => ({ aspect: 16 / 9, samples: [{ t: 2, changed: 0.02, x0: 0.7, y0: 0.1, x1: 0.8, y1: 0.2 }, { t: 2.5, changed: 0.02, x0: 0.7, y0: 0.1, x1: 0.8, y1: 0.2 }] }),
   };
-  return { env, state, commits };
+  return { env, state, commits, downloads };
 }
 
 describe('agent schema validation', () => {
@@ -630,5 +634,70 @@ describe('adjustment layers', () => {
     const result = await runTool('add_adjustment_layer', { duration: 2, effects: [{ type: 'grain', params: { nope: 1 } }] }, env);
     expect(result.ok).toBe(false);
     expect(commits).toHaveLength(0);
+  });
+});
+
+describe('timeline export for other editors', () => {
+  it('downloads an FCPXML or EDL, and the media files on request, without committing', async () => {
+    const { env, commits, downloads } = makeEnv();
+    expect((await runTool('export_timeline', { format: 'fcpxml' }, env)).ok).toBe(false);
+    await runTool('add_media', { mediaId: 'pool:a', start: 0 }, env);
+    const before = commits.length;
+    const fcpxml = await runTool('export_timeline', { format: 'fcpxml' }, env);
+    expect(fcpxml.ok, fcpxml.message).toBe(true);
+    const edl = await runTool('export_timeline', { format: 'edl', media: true }, env);
+    expect(edl.ok, edl.message).toBe(true);
+    expect(commits.length).toBe(before);
+    expect(downloads[0]).toBe('prueba.fcpxml');
+    expect(downloads[1]).toBe('prueba.edl');
+    expect((edl.data as { media: string[] }).media).toEqual(['entrevista.webm']);
+  });
+});
+
+describe('video styles', () => {
+  it('lists every style with palette, fonts, animations and guidance', async () => {
+    const { env } = makeEnv();
+    const result = await runTool('list_video_styles', {}, env);
+    const styles = (result.data as { styles: Array<{ id: string; palette: { accent: string }; guidance: string }> }).styles;
+    expect(styles.length).toBeGreaterThanOrEqual(20);
+    expect(styles.map((style) => style.id)).toEqual(expect.arrayContaining(['collage', 'futurista', 'neon', 'retro-vhs', 'vaporwave', 'minimal']));
+    styles.forEach((style) => expect(style.guidance.length).toBeGreaterThan(40));
+  });
+
+  it('restyles texts, shapes and captions, adds background and finish, and replaces them on a second style', async () => {
+    const { env, state, commits } = makeEnv();
+    await runTool('add_motion', { template: 'title-card', title: 'Hola mundo', start: 0, duration: 3 }, env);
+    expect((await runTool('add_captions', { captions: [{ text: 'Hola', start: 0, end: 1 }] }, env)).ok).toBe(true);
+    const before = commits.length;
+    const applied = await runTool('apply_video_style', { style: 'futurista' }, env);
+    expect(applied.ok, applied.message).toBe(true);
+    expect(commits.length).toBe(before + 1);
+    const motion = state.clips.find((clip) => clip.kind === 'motion' && !clip.name.startsWith('Fondo'))!;
+    const title = motion.motion!.elements.find((element) => element.type === 'text')!;
+    expect(title.fontFamily).toContain('Courier New');
+    expect(title.text).toBe('HOLA MUNDO');
+    expect(title.color).toBe('#e0f2fe');
+    const background = state.clips.find((clip) => clip.name.startsWith('Fondo de estilo'))!;
+    expect(background.motion!.elements.length).toBeGreaterThan(10);
+    expect(background.duration).toBe(3);
+    const finish = state.clips.find((clip) => clip.name.startsWith('Acabado de estilo'))!;
+    expect(finish.kind).toBe('adjustment');
+    expect(finish.effects?.[0].type).toBe('glow');
+    const caption = state.clips.find((clip) => clip.caption)!;
+    expect(caption.color).toBe('#e0f2fe');
+
+    await runTool('apply_video_style', { style: 'collage' }, env);
+    expect(state.clips.filter((clip) => clip.name.startsWith('Fondo de estilo'))).toHaveLength(1);
+    expect(state.clips.filter((clip) => clip.name.startsWith('Acabado de estilo'))).toHaveLength(1);
+    expect(state.clips.find((clip) => clip.name.startsWith('Fondo de estilo'))!.name).toContain('Collage');
+  });
+
+  it('skips the background over footage unless asked, and refuses an empty timeline', async () => {
+    const { env, state } = makeEnv();
+    expect((await runTool('apply_video_style', { style: 'neon' }, env)).ok).toBe(false);
+    await runTool('add_media', { mediaId: 'pool:a', start: 0 }, env);
+    expect((await runTool('apply_video_style', { style: 'documental' }, env)).ok).toBe(true);
+    expect(state.clips.some((clip) => clip.name.startsWith('Fondo de estilo'))).toBe(false);
+    expect(state.clips.some((clip) => clip.name.startsWith('Acabado de estilo'))).toBe(true);
   });
 });

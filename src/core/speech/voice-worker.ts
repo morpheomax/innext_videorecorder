@@ -120,6 +120,9 @@ async function speak(request: SpeakRequest) {
       input_lengths: new ort.Tensor('int64', BigInt64Array.from([BigInt(ids.length)]), [1]),
       scales: new ort.Tensor('float32', Float32Array.from([voice.noiseScale, lengthScale, voice.noiseW]), [3]),
     };
+    if (request.voice.speaker !== undefined && voice.session.inputNames.includes('sid')) {
+      feeds.sid = new ort.Tensor('int64', BigInt64Array.from([BigInt(request.voice.speaker)]), [1]);
+    }
     const output = await voice.session.run(feeds);
     const audio = output[voice.session.outputNames[0]].data as Float32Array;
     if (chunks.length > 0) {

@@ -15,17 +15,20 @@ Criterio que se mantiene: **gratis para quien usa la herramienta**. Todo corre e
 - Prototipo de escenas 3D animadas (three.js, carga bajo demanda): mundo estilo caricatura, personajes 2D con expresiones, cámara con tomas, cortes y destellos; herramientas `add_story_scene` y `update_story_scene`.
 - Reducción de ruido de voz en el navegador (RNNoise wasm, `@shiguredo/rnnoise-wasm`, Apache-2.0), herramienta `denoise_voice`.
 - Reel desde texto: la IA del usuario escribe el guion y por cada parte el editor genera voz, busca video de archivo (Wikimedia Commons sin cuenta, Pexels con la key gratuita del usuario), lo recorta y agrega el titular; créditos automáticos. Herramientas `search_stock_video`, `add_stock_video`, `add_reel_beat`, `get_credits`.
+- Capa de ajuste para la IA (`add_adjustment_layer`) y demos con acabado de motion design (historia 3D y reel desde texto incluidos).
+- Exportar la timeline a FCPXML 1.10 (todas las pistas) y EDL CMX 3600 (pista principal), con descarga opcional de los medios; herramienta `export_timeline`.
+- Scopes de color (forma de onda, vectorscopio, histograma RGB) con aviso de blancos quemados y negros aplastados.
+- Más voces: Argentina (mujer), España (mujer y hombre) con pronunciación castellana (θ, ʎ) en el conversor propio; selector en el panel y argumento `voice`.
+- 21 estilos de video (collage, futurista, neón, retro VHS, vaporwave, editorial, cómic, documental, 8-bit, etc.): paleta, tipografía, animaciones, transiciones, subtítulos, fondo animado y acabado; galería en el panel Motion, selector en Reel desde texto, herramientas `list_video_styles` y `apply_video_style`.
 
 ## Siguiente
 
 1. Proxies para que 4K y 1080p60 se muevan fluidos en la vista previa.
 2. Stickers e íconos animados con Lottie (`dotlottie-web`, MIT).
-3. Exportar FCPXML/EDL para DaVinci o Premiere.
-4. Scopes de color (forma de onda, vectorscopio, histograma).
-5. Varias secuencias en un proyecto.
-6. Interfaz en inglés.
-7. Más voces para la voz desde texto (mujer, España, Argentina), revisando la licencia de cada una.
-8. Dividir `src/components/editor/StudioEditor.tsx` (más de 5.000 líneas) en hooks y paneles.
+3. Varias secuencias en un proyecto.
+4. Interfaz en inglés.
+5. Más voces para la voz desde texto (mujer, España, Argentina), revisando la licencia de cada una.
+6. Dividir `src/components/editor/StudioEditor.tsx` (más de 5.000 líneas) en hooks y paneles.
 
 ## Descartado
 

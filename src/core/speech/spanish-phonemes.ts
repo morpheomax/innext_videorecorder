@@ -25,7 +25,7 @@ const LETTERS: Record<string, string> = {
 function spelledPhonemes(token: string): string[] {
   const letters = [...token].filter((letter) => letter in LETTERS);
   return letters.flatMap((letter, index) => {
-    const name = [...LETTERS[letter]];
+    const name = [...(castilian && (letter === 'c' || letter === 'z') ? LETTERS[letter].replace('s', 'θ') : LETTERS[letter])];
     const last = index === letters.length - 1;
     const vowelAt = name.findIndex((symbol) => 'aeiou'.includes(symbol));
     const out = [...name];
@@ -100,6 +100,12 @@ export function normalizeSpanishText(text: string) {
     .trim();
 }
 
+/**
+ * Spain (espeak-ng "es"): distinción and lleísmo, so c before e/i and z are θ and ll is ʎ. Latin
+ * America ("es-419", the default): seseo, ll like y. Set for the duration of one spanishPhonemes call.
+ */
+let castilian = false;
+
 /** Letters of one lowercase word to sound units (vowels kept apart for syllables). */
 function wordUnits(word: string): Unit[] {
   const units: Unit[] = [];
@@ -147,7 +153,7 @@ function wordUnits(word: string): Unit[] {
           units.push({ sounds: ['t', 'ʃ'], vowel: false });
           i += 1;
         } else if (/[eéií]/.test(next)) {
-          units.push({ sounds: ['s'], vowel: false });
+          units.push({ sounds: [castilian ? 'θ' : 's'], vowel: false });
         } else {
           units.push({ sounds: ['k'], vowel: false });
         }
@@ -166,14 +172,14 @@ function wordUnits(word: string): Unit[] {
         units.push({ sounds: next === 't' ? ['p', 'ː'] : ['p'], vowel: false });
         break;
       case 's':
-        // "sc" before e/i is a single s with seseo (escena).
-        if (next === 'c' && /[eéií]/.test(at(i + 2))) {
+        // "sc" before e/i is a single s with seseo (escena); in Spain both are said (esθena).
+        if (!castilian && next === 'c' && /[eéií]/.test(at(i + 2))) {
           break;
         }
         units.push({ sounds: ['s'], vowel: false });
         break;
       case 'z':
-        units.push({ sounds: ['s'], vowel: false });
+        units.push({ sounds: [castilian ? 'θ' : 's'], vowel: false });
         break;
       case 'x':
         units.push({ sounds: i === 0 ? ['s'] : ['k', 's'], vowel: false });
@@ -185,7 +191,7 @@ function wordUnits(word: string): Unit[] {
         break;
       case 'l':
         if (next === 'l') {
-          units.push({ sounds: i === 0 ? ['ʝ'] : ['j', 'j'], vowel: false });
+          units.push({ sounds: castilian ? ['ʎ'] : i === 0 ? ['ʝ'] : ['j', 'j'], vowel: false });
           i += 1;
         } else {
           units.push({ sounds: ['l'], vowel: false });
@@ -336,7 +342,7 @@ function wordPhonemes(word: string, stress: 'full' | 'weak' | 'none'): string[] 
       // Stressed e before n + consonant is open (ˈɛnte).
       const nextUnit = units[index + 1];
       const afterNext = units[index + 2];
-      const open = unit.letter === 'e' && mark === 'ˈ' && nextUnit?.sounds[0] === 'n' && afterNext && ['t', 'D', 's'].includes(afterNext.sounds[0]) && word !== 'mente';
+      const open = unit.letter === 'e' && mark === 'ˈ' && nextUnit?.sounds[0] === 'n' && afterNext && ['t', 'D', 's', 'θ'].includes(afterNext.sounds[0]) && word !== 'mente';
       out.push(open ? 'ɛ' : unit.letter!);
       // Accented i before another vowel: a short glide (día -> ˈiʲa).
       if (unit.accent && (unit.letter === 'i' || unit.letter === 'u') && units[index + 1]?.vowel) {
@@ -479,8 +485,15 @@ export function sentencePhonemes(sentence: string): string[] {
 }
 
 /** Text to phoneme symbol lists, one per sentence. */
-export function spanishPhonemes(text: string): string[][] {
-  return splitSentences(text).map(sentencePhonemes);
+export type SpanishDialect = 'latam' | 'spain';
+
+export function spanishPhonemes(text: string, dialect: SpanishDialect = 'latam'): string[][] {
+  castilian = dialect === 'spain';
+  try {
+    return splitSentences(text).map((sentence) => sentencePhonemes(sentence));
+  } finally {
+    castilian = false;
+  }
 }
 
 /** Seconds of silence the voice worker puts between sentences (keep in sync with voice-worker.ts). */

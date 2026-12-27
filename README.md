@@ -55,6 +55,10 @@ Studio Recorder aims to be a lightweight open source alternative for:
 - Voice-over from text: a natural Spanish neural voice (Piper `es_MX-claude-high`, Apache-2.0) generated in the browser with ONNX Runtime; our own rule-based Spanish phonemizer (no espeak-ng/GPL code), the voice model (~63 MB) is downloaded once
 - Voice noise reduction in the browser (RNNoise wasm); the clean copy goes to a voice track and the original is muted
 - Reels from text: the user's own AI writes the script; per beat the editor speaks it, finds stock footage (Wikimedia Commons without an account, Pexels with the user's free key, both fetched directly from the browser), trims it to the line and adds the headline; credits are collected for the post description
+- Timeline export for other editors: FCPXML 1.10 (all tracks, trims, speed, volume, titles) and CMX 3600 EDL (main video track), optionally with the media files named as the timeline references them
+- Color scopes: luma waveform, vectorscope with skin-tone line and RGB histogram of the preview frame, with clipping warnings
+- 21 whole-video styles (collage, futuristic, neon, retro VHS, vaporwave, editorial, comic, documentary, 8-bit...): palette, type, animations, transitions, captions, animated background and finishing pass in one click or one AI call
+- Four voices for voice-over: Latin American (male), Argentina (female), Spain (female, male) with Castilian pronunciation; licenses Apache-2.0, CC BY-SA 4.0, CC BY 3.0 and CC0 (credits shown when required)
 - Motion graphics: animated templates (title, lower third, reel hook, counter, call to action, steps, callout, progress bar), custom scenes of shapes/text/counters, kinetic text per letter/word/line, reel structure and social safe zones; whole videos can be made of motion graphics only
 - Animated 3D story scenes (three.js, loaded on demand): a toon world with ink outlines (town, park, room), props, 2D cartoon characters that walk and change expression, and a keyframed camera with glides, cuts, white flashes, push-in holds and shakes
 - Projects saved in the browser with autosave drafts, and portable `.srproj` files (project + media) for backup or moving to another computer
@@ -96,7 +100,7 @@ await studioRecorder.run([{ tool: 'remove_range', args: { start: 12, end: 15 } }
 ```
 
 - Each edit is one undo step and uses the same model operations as the UI (locked tracks, source limits and overlap rules apply). `list_capabilities` describes templates, effects, transitions and formats.
-- About 50 tools: reading (`get_project`, `get_frame`, `find_silences`, `get_transcript`), speech (`transcribe`, `auto_captions`, `remove_words`, `remove_ranges`), motion graphics (`add_motion`, `add_motion_element`, `update_motion_element`, `set_text_animation`, `add_reel_kit`), animated 3D story scenes (`add_story_scene`, `update_story_scene`, `get_story_guide`), voice-over (`add_voiceover`), noise reduction (`denoise_voice`), reels from text with stock footage (`add_reel_beat`, `search_stock_video`, `add_stock_video`, `get_credits`), editing (`split_clip`, `freeze_frame`, `auto_zoom`, `trim_clip`, `move_clip`, `set_keyframe`, `add_effect`, `add_adjustment_layer`, `set_transition`...), transport and output (`export_video`, `save_project`).
+- About 50 tools: reading (`get_project`, `get_frame`, `find_silences`, `get_transcript`), speech (`transcribe`, `auto_captions`, `remove_words`, `remove_ranges`), motion graphics (`add_motion`, `add_motion_element`, `update_motion_element`, `set_text_animation`, `add_reel_kit`), animated 3D story scenes (`add_story_scene`, `update_story_scene`, `get_story_guide`), voice-over (`add_voiceover`, four voices), video styles (`list_video_styles`, `apply_video_style`), noise reduction (`denoise_voice`), reels from text with stock footage (`add_reel_beat`, `search_stock_video`, `add_stock_video`, `get_credits`), editing (`split_clip`, `freeze_frame`, `auto_zoom`, `trim_clip`, `move_clip`, `set_keyframe`, `add_effect`, `add_adjustment_layer`, `set_transition`...), transport and output (`export_video`, `export_timeline`, `save_project`).
 - With WebMCP (`navigator.modelContext`, experimental) the same tools are registered as `studio_*`.
 
 See `docs/SECURITY.md` for the current privacy and security notes.
@@ -253,7 +257,7 @@ implementation phase:
 
 Done: robust recording, local media store, frame-exact editor, WebCodecs export, keyframes, transitions, effects, audio tools, motion graphics, local auto captions and edit by text, AI panel (free chat or own API key, point and ask), freeze frame, auto zoom, 4:5, demo videos.
 
-Next (see `docs/ROADMAP.md`): proxies for 4K, Lottie stickers, FCPXML/EDL export, color scopes, multiple sequences, English UI, more voices, and splitting `StudioEditor.tsx`.
+Next (see `docs/ROADMAP.md`): proxies for 4K, Lottie stickers, multiple sequences, English UI, and splitting `StudioEditor.tsx`.
 
 ## Contributing
 

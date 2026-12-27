@@ -21,10 +21,13 @@ import { CAPTION_STYLE, TEXT_TEMPLATES } from '../editor/model/presets';
 import { ELEMENT_ANIMATIONS, ELEMENT_LOOPS, hasTextAnimation, TEXT_ANIMATION_PRESETS, TEXT_ANIMATION_STYLES, TEXT_HIGHLIGHT_MODES, TEXT_LOOP_PRESETS } from '../editor/model/motion';
 import { normalizeScene3D, SCENE3D_FACES, SCENE3D_HATS, SCENE3D_LIGHTS, SCENE3D_PROPS, SCENE3D_STYLES, SCENE3D_WORLDS } from '../editor/model/scene3d';
 import { estimateWordTimings } from '../../core/speech/spanish-phonemes';
+import { VOICES } from '../../core/speech/voices';
 import { REEL_GUIDE, STORY_GUIDE } from './story-guide';
 import type { StockOrientation, StockSearch, StockVideo } from '../../core/stock/stock';
 import { buildReelKit, createMotionClip, createScene3DClip, MOTION_TEMPLATES, type MotionTemplateParams } from '../editor/model/motion-templates';
-import { socialSafeZones } from '../editor/model/format';
+import { formatDimensions, socialSafeZones } from '../editor/model/format';
+import { toEdl, toFcpxml } from '../editor/model/interchange';
+import { describeStyle, restyleClips, STYLE_BACKGROUND_NAME, STYLE_FINISH_NAME, styleBackgroundElements, VIDEO_STYLES, videoStyle } from '../editor/model/video-styles';
 import { extractRange, liftRange, removeRanges } from '../editor/model/range';
 import { buildCaptionClips, CAPTION_LOOKS, captionGroupsFor, findFillers, freeCaptionTrack, isAutoCaption, timelineWords, wordRanges, type CaptionLook, type TimelineWord } from '../editor/model/transcript';
 import { SPEECH_LANGUAGES } from '../../core/speech/models';
@@ -98,12 +101,15 @@ export interface AgentEnv {
   normalize(clipId: string, target: string): Promise<string>;
   exportVideo(options: ExportOptions): Promise<{ fileName: string; sizeBytes: number; seconds: number }>;
   saveProject(name?: string): Promise<string>;
+  /** Downloads a file the tools made (a timeline XML or EDL, or a clip's media under a given name). */
+  download(fileName: string, content: Blob | string, type?: string): void;
   setProject(patch: { name?: string; format?: StudioFormat; fps?: number }): void;
   /** JPEG data URL of the composed frame at a timeline time. */
   captureFrame(time: number, maxWidth: number): Promise<string>;
   /** Peak levels (0..1, 50 per second of source media) of a clip's media, or null. */
   getPeaks(clipId: string): Promise<Float32Array | null>;
-  addTrack(kind: 'video' | 'audio' | 'overlay'): string;
+  /** A new track on top of its group, or at the bottom of it (drawn under the rest). */
+  addTrack(kind: 'video' | 'audio' | 'overlay', position?: 'top' | 'bottom'): string;
   /**
    * Recognizes speech locally (Whisper) in a clip's source, or the main voice source, and stores
    * the transcript on the clips (one undo step). Null when there is no audio.
@@ -114,7 +120,7 @@ export interface AgentEnv {
   /** Where a video clip's picture changes over its media range (auto zoom). Null without video. */
   analyzeActivity(clipId: string): Promise<{ samples: ActivitySample[]; aspect: number } | null>;
   /** Spanish text spoken by a local neural voice (Piper): a new audio clip, not placed yet. */
-  speak(text: string, options: { speed?: number }): Promise<EditorClip>;
+  speak(text: string, options: { speed?: number; voice?: string }): Promise<EditorClip>;
   /** The audio a clip uses (its trimmed range) without background noise: a new audio clip, not placed. */
   denoise(clipId: string, strength: number): Promise<EditorClip>;
   /** Free stock video search (Pexels with the user's own key, Wikimedia Commons without one). */
@@ -1135,6 +1141,107 @@ export const AGENT_TOOLS: AgentTool[] = [
     },
   },
   {
+    name: 'list_video_styles',
+    title: 'Ver los estilos de video',
+    readOnly: true,
+    description:
+      'Lists the visual styles for whole videos (collage, futurista, neon, retro-vhs, editorial, comic, vaporwave, minimal and more): palette, fonts, how text and shapes animate, transitions, caption look, 3D scene style and composition guidance. Pick one before building scenes and use its colors, fonts and animations in add_motion; apply_video_style then adds its background and finishing pass and recolors what is already there.',
+    inputSchema: { type: 'object', properties: { style: { type: 'string', enum: VIDEO_STYLES.map((style) => style.id), description: 'Only this style.' } }, additionalProperties: false },
+    run: (args) => {
+      const list = (args.style ? VIDEO_STYLES.filter((style) => style.id === args.style) : VIDEO_STYLES).map(describeStyle);
+      return { ok: true, message: `${list.length} style(s): ${list.map((style) => `${style.id} (${style.hint})`).join('; ')}.`, data: { styles: list } };
+    },
+  },
+  {
+    name: 'apply_video_style',
+    title: 'Aplicar un estilo de video',
+    description:
+      'Gives the whole video one visual style in one undo step: texts take its font, colors and text animation; shapes and highlights its accents; captions its caption look; transitions its transition list; 3D scenes its scene style; plus an animated background (on a track under everything; default only when there is no video or image footage) and a finishing adjustment layer (grade, glow, grain, glitch...). Applying another style replaces the previous background and finish.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        style: { type: 'string', enum: VIDEO_STYLES.map((style) => style.id) },
+        background: { type: 'boolean', description: 'Add the animated background. Default: true when the timeline has no video or image clips.' },
+        finish: { type: 'boolean', description: 'Add the finishing layer. Default true.' },
+      },
+      required: ['style'],
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const style = videoStyle(String(args.style));
+      if (!style) {
+        throw new ToolError(`Unknown style. Styles: ${VIDEO_STYLES.map((entry) => entry.id).join(', ')}.`);
+      }
+      const before = env.getState();
+      const isStyleClip = (clip: EditorClip) => clip.name.startsWith(STYLE_BACKGROUND_NAME) || clip.name.startsWith(STYLE_FINISH_NAME);
+      const previousBackground = before.clips.find((clip) => clip.kind === 'motion' && clip.name.startsWith(STYLE_BACKGROUND_NAME));
+      const rest = before.clips.filter((clip) => !isStyleClip(clip));
+      const end = rest.reduce((latest, clip) => Math.max(latest, clipEnd(clip)), 0);
+      if (end <= 0) {
+        throw new ToolError('The timeline is empty: build the scenes first, then apply the style.');
+      }
+      const hasFootage = rest.some((clip) => clip.kind === 'video' || clip.kind === 'image');
+      const wantBackground = typeof args.background === 'boolean' ? args.background : !hasFootage;
+      const backgroundTrack = wantBackground ? (previousBackground?.trackId ?? env.addTrack('overlay', 'bottom')) : undefined;
+      const state = env.getState();
+      const clips = restyleClips(rest, style);
+      const added: string[] = [];
+      if (backgroundTrack) {
+        clips.push({
+          id: env.makeId('motion'),
+          name: `${STYLE_BACKGROUND_NAME}: ${style.label}`,
+          kind: 'motion',
+          trackId: backgroundTrack,
+          startTime: 0,
+          trimStart: 0,
+          trimEnd: end,
+          duration: end,
+          volume: 1,
+          muted: false,
+          x: 0.5,
+          y: 0.5,
+          scale: 1,
+          opacity: 1,
+          rotation: 0,
+          motion: { elements: styleBackgroundElements(style, state.format, () => env.makeId('el')) },
+        });
+        added.push('background');
+      }
+      if (args.finish !== false && (style.finish.color || style.finish.effects?.length)) {
+        const effects = (style.finish.effects ?? []).map((entry) => {
+          const effect = createEffect(entry.type, env.makeId('fx'));
+          Object.assign(effect.params, entry.params ?? {});
+          return effect;
+        });
+        const layer: EditorClip = {
+          id: env.makeId('adjust'),
+          name: `${STYLE_FINISH_NAME}: ${style.label}`,
+          kind: 'adjustment',
+          trackId: '',
+          startTime: 0,
+          trimStart: 0,
+          trimEnd: end,
+          duration: end,
+          volume: 1,
+          muted: false,
+          opacity: 1,
+          ...(style.finish.color ? { adjustments: { ...style.finish.color } } : {}),
+          ...(effects.length ? { effects } : {}),
+        };
+        layer.trackId = resolveTrack({ ...state, clips }, 'adjustment', undefined, 0, end, () => env.addTrack('overlay'));
+        clips.push(layer);
+        added.push('finishing layer');
+      }
+      env.commit({ clips });
+      const restyled = rest.filter((clip) => clip.kind === 'text' || clip.kind === 'motion').length;
+      return {
+        ok: true,
+        message: `Style "${style.label}" applied: ${restyled} text/motion clip(s) restyled${added.length ? `, ${added.join(' and ')} added` : ''}. Caption look for new captions: ${style.caption.look}. Check frames with get_frame.`,
+        data: { style: describeStyle(style) },
+      };
+    },
+  },
+  {
     name: 'add_reel_kit',
     title: 'Agregar estructura de reel',
     description: 'Adds the usual short-video structure fitted to the timeline length: a hook (big kinetic text) in the first seconds, a call to action at the end and a progress bar over the whole video. Hook and call to action share one overlay track, the progress bar uses another (created when needed).',
@@ -1232,13 +1339,14 @@ export const AGENT_TOOLS: AgentTool[] = [
     name: 'add_voiceover',
     title: 'Voz en off desde texto',
     description:
-      'Speaks Spanish text with a natural neural voice that runs in the browser (free, private; the voice model, about 63 MB, downloads once) and adds it as an audio clip, on the voice track A3 when it is free. Numbers and abbreviations are read aloud. Returns the clip id and its duration, so you can time scenes and then run auto_captions on it. One voice-over per paragraph or scene keeps edits easy.',
+      'Speaks Spanish text with a natural neural voice that runs in the browser (free, private; each voice model, 63 to 114 MB, downloads once) and adds it as an audio clip, on the voice track A3 when it is free. Numbers and abbreviations are read aloud. Returns the clip id and its duration, so you can time scenes and then run auto_captions on it. One voice-over per paragraph or scene keeps edits easy.',
     inputSchema: {
       type: 'object',
       properties: {
         text: { type: 'string', description: 'What to say, in Spanish (up to 5000 characters).' },
         start: time('Timeline start. Default: playhead.'),
         speed: { type: 'number', minimum: 0.5, maximum: 2, description: 'Speaking speed: 1 normal, 1.1 a bit faster (good for shorts).' },
+        voice: { type: 'string', enum: VOICES.map((voice) => voice.id), description: `Voice: ${VOICES.map((voice) => `${voice.id} (${voice.label})`).join(', ')}. Default ${VOICES[0].id}.` },
         trackId: { type: 'string' },
       },
       required: ['text'],
@@ -1251,7 +1359,7 @@ export const AGENT_TOOLS: AgentTool[] = [
       }
       const before = env.getState();
       const start = snapToFrame(args.start === undefined ? before.playhead : seconds(args.start, before.fps, 'start'), before.fps);
-      const spoken = await env.speak(text, { speed: typeof args.speed === 'number' ? args.speed : undefined });
+      const spoken = await env.speak(text, { speed: typeof args.speed === 'number' ? args.speed : undefined, voice: args.voice as string | undefined });
       const state = env.getState();
       const length = clipEnd({ ...spoken, startTime: 0 });
       const voiceTrack = state.tracks.find((track) => track.id === 'audio-3');
@@ -1397,6 +1505,7 @@ export const AGENT_TOOLS: AgentTool[] = [
         accentColor: { type: 'string', description: 'Highlight color of the headline. Default #34d399.' },
         start: time('Default: right after the last voice-over on the voice track (or 0).'),
         speed: { type: 'number', minimum: 0.5, maximum: 2, description: 'Voice speed, default 1.1 (shorts).' },
+        voice: { type: 'string', enum: VOICES.map((voice) => voice.id), description: `Voice: ${VOICES.map((voice) => `${voice.id} (${voice.label})`).join(', ')}. Default ${VOICES[0].id}.` },
       },
       required: ['text', 'query'],
       additionalProperties: false,
@@ -1412,7 +1521,7 @@ export const AGENT_TOOLS: AgentTool[] = [
       const start = snapToFrame(args.start === undefined ? voiceEnd : seconds(args.start, first.fps, 'start'), first.fps);
       const orientation: StockOrientation = first.format === '9:16' || first.format === '4:5' ? 'portrait' : first.format === '1:1' ? 'square' : 'landscape';
       // Voice and footage are fetched before anything is committed.
-      const spoken = await env.speak(text, { speed: typeof args.speed === 'number' ? args.speed : 1.1 });
+      const spoken = await env.speak(text, { speed: typeof args.speed === 'number' ? args.speed : 1.1, voice: args.voice as string | undefined });
       const length = clipEnd({ ...spoken, startTime: 0 });
       const found = await env.searchStock({ query, orientation, minDuration: Math.min(8, length), limit: 3 });
       found.forEach((entry) => stockCache.set(entry.id, entry));
@@ -1988,6 +2097,49 @@ export const AGENT_TOOLS: AgentTool[] = [
     description: 'Saves the project in this browser (with its media), optionally under a new name.',
     inputSchema: { type: 'object', properties: { name: { type: 'string' } }, additionalProperties: false },
     run: async (args, env) => ({ ok: true, message: await env.saveProject(args.name as string | undefined) }),
+  },
+  {
+    name: 'export_timeline',
+    title: 'Exportar la timeline para otro editor',
+    description:
+      'Downloads the timeline for DaVinci Resolve, Final Cut Pro or Premiere: "fcpxml" (all tracks, trims, speed, volume, titles) or "edl" (CMX 3600, main video track only). Media is referenced by file name next to the file; with media: true each source file is downloaded too, under that name, so the other program can relink. Motion graphics, adjustment layers, effects and keyframes are not carried over: export the video for those.',
+    inputSchema: {
+      type: 'object',
+      properties: { format: { type: 'string', enum: ['fcpxml', 'edl'] }, media: { type: 'boolean', description: 'Also download the media files. Default false.' } },
+      required: ['format'],
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const { width, height } = formatDimensions(state.format);
+      const project = { name: state.name, fps: state.fps, width, height, clips: state.clips, tracks: state.tracks };
+      const result = args.format === 'edl' ? toEdl(project) : toFcpxml(project);
+      if (result.media.length === 0) {
+        throw new ToolError(args.format === 'edl' ? 'There are no video or image clips on the main video track.' : 'There are no media clips to export.');
+      }
+      const safe = (state.name || 'studio-recorder').trim().replace(/[^a-z0-9-_ ]/gi, '').replace(/\s+/g, '-').toLowerCase() || 'studio-recorder';
+      const fileName = `${safe}.${args.format}`;
+      env.download(fileName, result.content, args.format === 'edl' ? 'text/plain' : 'application/xml');
+      let downloaded = 0;
+      if (args.media) {
+        for (const entry of result.media) {
+          if (entry.clip.blob) {
+            env.download(entry.fileName, entry.clip.blob);
+            downloaded += 1;
+          }
+        }
+      }
+      const notes = [
+        result.skipped.generated ? `${result.skipped.generated} generated clip(s) (motion graphics, adjustment layers) skipped` : '',
+        result.skipped.reversed ? `${result.skipped.reversed} reversed clip(s) skipped` : '',
+        result.skipped.offMainTrack ? `${result.skipped.offMainTrack} clip(s) off the main video track not in the EDL` : '',
+      ].filter(Boolean);
+      return {
+        ok: true,
+        message: `${fileName} downloaded with ${result.media.length} media file reference(s)${downloaded ? `; ${downloaded} media file(s) downloaded` : ''}.${notes.length ? ` ${notes.join('; ')}.` : ''}`,
+        data: { fileName, media: result.media.map((entry) => entry.fileName), skipped: result.skipped },
+      };
+    },
   },
   {
     name: 'export_video',

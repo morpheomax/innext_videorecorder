@@ -40,5 +40,5 @@ export const REEL_GUIDE = {
     'get_credits and tell the user to paste the credits in the post description when any footage needs them.',
     'Finish with get_frame at 2–3 moments to check that texts are readable over the footage.',
   ],
-  style: 'Professional short-form editing: a cut every 2–4 s, motion in every shot, big bold captions in the middle third, one accent color, no more than one headline on screen at once.',
+  style: 'Professional short-form editing: a cut every 2–4 s, motion in every shot, big bold captions in the middle third, one accent color, no more than one headline on screen at once. For a named look (collage, documental, futurista...), read list_video_styles and end with apply_video_style.',
 };

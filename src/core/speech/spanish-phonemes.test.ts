@@ -188,3 +188,16 @@ describe('spanish phonemes', () => {
     expect(words[4].end - words[4].start).toBeGreaterThan(words[1].end - words[1].start);
   });
 });
+
+describe('Spanish from Spain (distinción, lleísmo)', () => {
+  it('says c before e/i and z as θ and ll as ʎ, like espeak-ng "es"', () => {
+    expect(spanishPhonemes('El cielo de la calle se volvió rojo.', 'spain').map((s) => s.join(''))).toEqual(['el θjˈelo ðe la kˈaʎe se βolβjˈo rˈoxo.']);
+    expect(spanishPhonemes('Zapato, cereza y llave.', 'spain').map((s) => s.join(''))).toEqual(['θapˈato, θeɾˈeθa i ʎˈaβe.']);
+    expect(spanishPhonemes('Hacia la ciudad de Valencia, yo me voy.', 'spain').map((s) => s.join(''))).toEqual(['ˌaθja la θjuðˈad ðe βalˈɛnθja, ʝˈo me βˈoɪ.']);
+    expect(spanishPhonemes('CBD', 'spain')[0].join('')).toBe('θˌeβˌeðˈe');
+  });
+
+  it('keeps seseo by default', () => {
+    expect(spanishPhonemes('Zapato, cereza y llave.').map((s) => s.join(''))).toEqual(['sapˈato, seɾˈesa i ʝˈaβe.']);
+  });
+});

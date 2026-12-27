@@ -54,7 +54,7 @@ export function encodeWav(samples: Float32Array, sampleRate: number) {
 /** Speaks `text` and returns a WAV blob with its length in seconds. */
 export function synthesizeSpeech(text: string, options: { voice?: string; speed?: number } = {}, onProgress?: (progress: SpeakProgress) => void, signal?: AbortSignal) {
   return new Promise<{ blob: Blob; duration: number }>((resolve, reject) => {
-    const sentences = spanishPhonemes(text.slice(0, MAX_SPEECH_CHARS)).filter((sentence) => sentence.some((symbol) => /\p{L}/u.test(symbol)));
+    const sentences = spanishPhonemes(text.slice(0, MAX_SPEECH_CHARS), voiceInfo(options.voice ?? DEFAULT_VOICE).dialect).filter((sentence) => sentence.some((symbol) => /\p{L}/u.test(symbol)));
     if (sentences.length === 0) {
       reject(new Error('Escribe el texto que quieres convertir en voz.'));
       return;

@@ -7,15 +7,49 @@ export interface VoiceInfo {
   url: string;
   sizeMb: number;
   license: string;
+  /** Pronunciation the voice was trained with: Latin American (seseo) or Spain (θ, ʎ). */
+  dialect: 'latam' | 'spain';
+  /** Speaker id for voices trained with several speakers. */
+  speaker?: number;
+  /** Credit the license asks for, if any. */
+  credit?: string;
 }
 
 export const VOICES: VoiceInfo[] = [
   {
     id: 'es_MX-claude-high',
-    label: 'Espanol latino (natural)',
+    label: 'Latino · hombre',
     url: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/es/es_MX/claude/high/es_MX-claude-high',
     sizeMb: 63,
     license: 'Apache-2.0',
+    dialect: 'latam',
+  },
+  {
+    id: 'es_AR-daniela-high',
+    label: 'Argentina · mujer',
+    url: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/es/es_AR/daniela/high/es_AR-daniela-high',
+    sizeMb: 114,
+    license: 'CC BY-SA 4.0',
+    dialect: 'latam',
+    credit: 'Voz "daniela" de Piper (datos OpenSLR 61, Google, CC BY-SA 4.0)',
+  },
+  {
+    id: 'es_ES-sharvard-medium-F',
+    label: 'España · mujer',
+    url: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/es/es_ES/sharvard/medium/es_ES-sharvard-medium',
+    sizeMb: 77,
+    license: 'CC BY 3.0',
+    dialect: 'spain',
+    speaker: 1,
+    credit: 'Voz "sharvard" de Piper (Sharvard corpus, Universidad de Edimburgo, CC BY 3.0)',
+  },
+  {
+    id: 'es_ES-davefx-medium',
+    label: 'España · hombre',
+    url: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/es/es_ES/davefx/medium/es_ES-davefx-medium',
+    sizeMb: 63,
+    license: 'CC0',
+    dialect: 'spain',
   },
 ];
 

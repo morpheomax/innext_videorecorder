@@ -24,6 +24,8 @@ import {
 import { SidebarSectionIcon, ToolbarIcon, type SidebarSection } from './EditorIcons';
 import { EditorTopBar } from './EditorTopBar';
 import { ExportDialog, type ExportSettings } from './ExportDialog';
+import { ScopesPanel } from './ScopesPanel';
+import { StylesPanel } from './StylesPanel';
 import { ClipInspector } from './ClipInspector';
 import { AiPanel, type AiPointer } from './AiPanel';
 import { RegionPicker } from './RegionPicker';
@@ -353,6 +355,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const exportFormat: ExportFormat = exportSettings.container;
   const exportQuality: ExportQuality = exportSettings.quality;
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [scopesOpen, setScopesOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const closeShortcuts = useCallback(() => setShortcutsOpen(false), []);
   const [exportResult, setExportResult] = useState<{ url: string; fileName: string; sizeBytes: number; seconds: number } | null>(null);
@@ -3326,12 +3329,12 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   }
 
   /** Spoken audio as a new clip (not placed). Used by the add_voiceover tool. */
-  async function speakToClip(text: string, speed?: number) {
+  async function speakToClip(text: string, speed?: number, voice?: string) {
     const controller = new AbortController();
     voiceAbortRef.current = controller;
     setVoiceStatus('Preparando la voz...');
     try {
-      const { blob, duration } = await synthesizeSpeech(text, { speed }, (progress) => setVoiceStatus(describeVoiceProgress(progress)), controller.signal);
+      const { blob, duration } = await synthesizeSpeech(text, { speed, voice }, (progress) => setVoiceStatus(describeVoiceProgress(progress)), controller.signal);
       const name = `Voz: ${text.replace(/\s+/g, ' ').trim().slice(0, 28)}`;
       return await createClipFromBlob(new File([blob], `${name}.wav`, { type: 'audio/wav' }), name, 'audio', false, duration);
     } finally {
@@ -3340,12 +3343,12 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     }
   }
 
-  async function generateVoiceover(text: string, speed: number) {
+  async function generateVoiceover(text: string, speed: number, voice: string) {
     const env = agentEnvRef.current;
     if (!env || !text.trim()) {
       return;
     }
-    const result = await runTool('add_voiceover', { text, speed }, env);
+    const result = await runTool('add_voiceover', { text, speed, voice }, env);
     if (result.ok) {
       const duration = (result.data as { duration?: number } | undefined)?.duration ?? 0;
       ensureToast(`Voz agregada (${duration.toFixed(1)} s). Para subtitularla usa Subtitulos automaticos.`);
@@ -3362,6 +3365,36 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     ensureToast('Limpiando la voz...');
     const result = await runTool('denoise_voice', { clipId }, env);
     ensureToast(result.ok ? 'Voz limpia: el audio nuevo quedo en su lugar y el original en silencio. Deshaz con Ctrl/Cmd + Z.' : `No fue posible limpiar la voz: ${result.message}`);
+  }
+
+  /** One visual style for the whole video (Motion panel). */
+  async function applyVideoStyle(styleId: string) {
+    const env = agentEnvRef.current;
+    if (!env) {
+      return;
+    }
+    const result = await runTool('apply_video_style', { style: styleId }, env);
+    ensureToast(result.ok ? `Estilo aplicado. Deshaz con Ctrl/Cmd + Z.` : `No fue posible aplicar el estilo: ${result.message}`);
+  }
+
+  /** FCPXML or EDL for DaVinci, Final Cut or Premiere (export dialog). */
+  async function exportInterchange(format: 'fcpxml' | 'edl', media: boolean) {
+    const env = agentEnvRef.current;
+    if (!env) {
+      return;
+    }
+    const result = await runTool('export_timeline', { format, media }, env);
+    if (!result.ok) {
+      ensureToast(`No fue posible exportar la timeline: ${result.message}`);
+      return;
+    }
+    const { skipped } = result.data as { skipped: { generated: number; reversed: number; offMainTrack: number } };
+    const notes = [
+      skipped.generated ? `${skipped.generated} motion graphics o capas de ajuste no se incluyen` : '',
+      skipped.reversed ? `${skipped.reversed} clip(s) en reversa no se incluyen` : '',
+      skipped.offMainTrack ? `${skipped.offMainTrack} clip(s) fuera de la pista principal no van en el EDL` : '',
+    ].filter(Boolean);
+    ensureToast(`${format.toUpperCase()} descargado. Abrelo en tu otro editor y vuelve a vincular los medios.${notes.length ? ` ${notes.join('; ')}.` : ''}`);
   }
 
   async function autoZoom(clipId: string, strength: number | null) {
@@ -3604,7 +3637,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     setDropIndicator(null);
   }
 
-  function addTrack(kind: EditorTrackDefinition['kind']) {
+  function addTrack(kind: EditorTrackDefinition['kind'], position: 'top' | 'bottom' = 'top') {
     const prefix = kind === 'audio' ? 'audio' : kind === 'overlay' ? 'overlay' : 'video';
     const count = tracks.filter((track) => track.kind === kind).length + 1;
     const id = `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
@@ -3612,7 +3645,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
     endHistoryTransaction();
     pushHistorySnapshot(clips);
-    setTracks((current) => insertTrack(current, { id, label, kind }));
+    setTracks((current) => insertTrack(current, { id, label, kind }, position));
     ensureToast(`Canal agregado: ${label}.`);
     return id;
   }
@@ -4201,6 +4234,14 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       }
       return { fileName: result.fileName, sizeBytes: result.sizeBytes, seconds: Math.round(result.seconds * 10) / 10 };
     },
+    download: (fileName, content, type) => {
+      const url = URL.createObjectURL(typeof content === 'string' ? new Blob([content], { type: type ?? 'text/plain' }) : content);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+    },
     saveProject: async (name) => {
       const finalName = (name ?? projectName).trim() || 'Proyecto sin titulo';
       if (!(await saveProject(finalName))) {
@@ -4250,10 +4291,10 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       const clip = clipsRef.current.find((entry) => entry.id === clipId);
       return clip?.blob ? getAssetPeaks(waveformKeyFor(clip.blob, clip.assetId), clip.blob) : null;
     },
-    addTrack: (kind) => {
+    addTrack: (kind, position) => {
       let id = '';
       flushSync(() => {
-        id = addTrack(kind);
+        id = addTrack(kind, position);
       });
       return id;
     },
@@ -4295,7 +4336,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     },
     speak: async (text, options) => {
       try {
-        return await speakToClip(text, options.speed);
+        return await speakToClip(text, options.speed, options.voice);
       } catch (error) {
         throw error instanceof SpeakCancelled ? new Error('Voz cancelada.') : error;
       }
@@ -4373,6 +4414,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
         })()}
         rangeOnly={exportRangeOnly}
         onRangeOnlyChange={setExportRangeOnly}
+        onExportInterchange={(format, media) => void exportInterchange(format, media)}
       />
 
       <section className="flex h-full min-h-0 flex-col overflow-hidden bg-[#0b0c0f]">
@@ -4541,7 +4583,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                     <p className="mt-1 text-xs text-slate-500">Importa musica, fx o voz y ubicalos en A1, A2 o A3.</p>
                     <button type="button" className="mt-4 rounded-md border border-white/10 px-3 py-1.5 text-[13px] text-slate-200" onClick={() => fileInputRef.current?.click()} title="Agrega musica, locucion o efectos de sonido">Importar audio</button>
                   </div>
-                  <VoiceoverPanel status={voiceStatus} onGenerate={(text, speed) => void generateVoiceover(text, speed)} onCancel={() => voiceAbortRef.current?.abort()} />
+                  <VoiceoverPanel status={voiceStatus} onGenerate={(text, speed, voice) => void generateVoiceover(text, speed, voice)} onCancel={() => voiceAbortRef.current?.abort()} />
                   <div className="grid gap-3">
                     {clips.filter((clip) => clip.kind === 'audio').map((clip) => (
                       <button key={clip.id} type="button" className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4 text-left text-sm text-slate-300" onClick={() => setSelectedClipId(clip.id)} title="Seleccionar este clip de audio en la timeline">
@@ -4567,6 +4609,11 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                 />
               ) : null}
 
+              {activeSidebarSection === 'motion' ? (
+                <div className="mb-4">
+                  <StylesPanel onApply={(styleId) => void applyVideoStyle(styleId)} disabled={clips.length === 0} />
+                </div>
+              ) : null}
               {activeSidebarSection === 'motion' ? (
                 <MotionPanel
                   format={projectFormat}
@@ -4694,7 +4741,16 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
               ) : null}
 
               {activeSidebarSection === 'effects' ? (
-                <EffectsPanel selected={selectedClip} onUpdate={(patch) => selectedClip && updateClip(selectedClip.id, patch)} onToggleReverse={() => selectedClip && toggleClipReverse(selectedClip)} onAddAdjustmentLayer={addAdjustmentLayer} onAddEffect={addEffectToSelected} />
+                <>
+                  <EffectsPanel selected={selectedClip} onUpdate={(patch) => selectedClip && updateClip(selectedClip.id, patch)} onToggleReverse={() => selectedClip && toggleClipReverse(selectedClip)} onAddAdjustmentLayer={addAdjustmentLayer} onAddEffect={addEffectToSelected} />
+                  <div className="mt-4 border-t border-white/10 pt-3">
+                    <button type="button" className="ui-btn w-full justify-between" aria-expanded={scopesOpen} onClick={() => setScopesOpen((open) => !open)} title="Forma de onda, vectorscopio e histograma del cuadro actual, para corregir color con precision">
+                      Scopes de color
+                      <span aria-hidden="true">{scopesOpen ? '▾' : '▸'}</span>
+                    </button>
+                    {scopesOpen ? <div className="mt-3"><ScopesPanel source={canvasRef} /></div> : null}
+                  </div>
+                </>
               ) : null}
 
                   </div>

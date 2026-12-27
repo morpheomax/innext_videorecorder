@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
 import { exportFrameSize, type ExportContainer, type ExportQualityLevel, type ExportResolution } from '../../core/engine/exporter';
 import { Icon } from '../ui/Icon';
@@ -28,6 +28,8 @@ interface ExportDialogProps {
   /** In/out range of the timeline, when one is marked. */
   range?: { label: string; duration: number } | null;
   rangeOnly?: boolean;
+  /** Downloads the timeline as FCPXML or EDL for another editor, with or without the media files. */
+  onExportInterchange?: (format: 'fcpxml' | 'edl', media: boolean) => void;
   onRangeOnlyChange?: (value: boolean) => void;
 }
 
@@ -63,7 +65,8 @@ function Segmented<T extends string | number>({ label, value, options, onChange,
   );
 }
 
-export function ExportDialog({ open, settings, onChange, onStart, onCancel, onClose, projectFormat, duration: fullDuration, fastEngine, exporting, progress, stage, result, range, rangeOnly, onRangeOnlyChange }: ExportDialogProps) {
+export function ExportDialog({ open, settings, onChange, onStart, onCancel, onClose, projectFormat, duration: fullDuration, fastEngine, exporting, progress, stage, result, range, rangeOnly, onRangeOnlyChange, onExportInterchange }: ExportDialogProps) {
+  const [withMedia, setWithMedia] = useState(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -217,6 +220,24 @@ export function ExportDialog({ open, settings, onChange, onStart, onCancel, onCl
                 Exportar
               </button>
             </div>
+            {onExportInterchange && (
+              <div className="border-t border-white/10 pt-4">
+                <p className="text-xs font-semibold text-slate-200">Abrir en otro editor</p>
+                <p className="ui-hint mt-1">Descarga la timeline (cortes, pistas, velocidad, volumen y textos) para DaVinci Resolve, Final Cut Pro o Premiere. Los motion graphics y efectos no se incluyen.</p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button type="button" className="ui-btn" onClick={() => onExportInterchange('fcpxml', withMedia)} disabled={duration <= 0} title="FCPXML 1.10: todas las pistas, para DaVinci Resolve, Final Cut Pro y Premiere">
+                    FCPXML
+                  </button>
+                  <button type="button" className="ui-btn" onClick={() => onExportInterchange('edl', withMedia)} disabled={duration <= 0} title="EDL CMX 3600: solo la pista de video principal, para Premiere, Avid y DaVinci">
+                    EDL
+                  </button>
+                  <label className="flex items-center gap-2 text-xs text-slate-300" title="Descarga tambien cada archivo de video, audio e imagen con el nombre que usa la timeline, para volver a vincularlos">
+                    <input type="checkbox" className="h-3.5 w-3.5 accent-emerald-400" checked={withMedia} onChange={(event) => setWithMedia(event.target.checked)} />
+                    Incluir los archivos de medios
+                  </label>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

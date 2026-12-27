@@ -927,3 +927,67 @@ test('3D scene: panel button, agent tools, frames with the world drawn, and expo
     writeFileSync(testInfo.outputPath(`scene3d-${style}.jpg`), Buffer.from(frame.image!.split(',')[1], 'base64'));
   }
 });
+
+test('timeline export for other editors: FCPXML from the export dialog, EDL and media from the agent tool', async ({ page }, testInfo) => {
+  await recordClip(page, 3);
+  await openEditor(page);
+  await page.waitForFunction(() => Boolean(window.studioRecorder));
+  await page.evaluate(() => window.studioRecorder!.call('add_text', { text: 'Hola', start: 0.5 }));
+
+  await page.getByRole('button', { name: /^Exportar/ }).first().click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'FCPXML', exact: true }).click();
+  const file = testInfo.outputPath('timeline.fcpxml');
+  await (await download).saveAs(file);
+  const { readFileSync } = await import('node:fs');
+  const xml = readFileSync(file, 'utf8');
+  expect(xml).toContain('<fcpxml version="1.10">');
+  expect(xml).toMatch(/<asset id="r2" name="studio-recorder-[^"]+\.(webm|mp4)"/);
+  expect(xml).toContain('<asset-clip ref="r2" lane="1" offset="0s"');
+  expect(xml).toContain('<text-style ref="ts1">Hola</text-style>');
+  await expect(page.getByText(/FCPXML descargado/)).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  const names: string[] = [];
+  page.on('download', (event) => names.push(event.suggestedFilename()));
+  const result = await page.evaluate(() => window.studioRecorder!.call('export_timeline', { format: 'edl', media: true }));
+  expect(result.ok, result.message).toBe(true);
+  await expect.poll(() => names.length).toBe(2);
+  expect(names[0]).toMatch(/\.edl$/);
+  expect(names[1]).toMatch(/^studio-recorder-.*\.(webm|mp4)$/);
+});
+
+test('color scopes measure the preview frame', async ({ page }) => {
+  await recordClip(page, 2);
+  await openEditor(page);
+  await page.getByRole('button', { name: 'Efectos', exact: true }).click();
+  await page.getByRole('button', { name: 'Scopes de color' }).click();
+  const scopes = page.getByTestId('color-scopes');
+  await expect(scopes).toBeVisible();
+  // The waveform has light pixels drawn from the frame (not just the empty background).
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const canvas = document.querySelector<HTMLCanvasElement>('canvas[aria-label="Forma de onda de luma"]')!;
+        const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
+        let lit = 0;
+        for (let index = 0; index < data.length; index += 4) if (data[index + 1] > 60) lit += 1;
+        return lit;
+      }),
+    )
+    .toBeGreaterThan(50);
+});
+
+test('video styles: the Motion panel gallery restyles the edit with background and finish', async ({ page }) => {
+  await page.goto('/studio/');
+  await page.getByRole('button', { name: 'Editor', exact: true }).first().click();
+  await page.waitForFunction(() => Boolean(window.studioRecorder));
+  await page.evaluate(() => window.studioRecorder!.call('add_motion', { template: 'title-card', title: 'Hola', start: 0, duration: 3 }));
+  await page.getByRole('button', { name: 'Motion', exact: true }).click();
+  await page.getByRole('button', { name: 'Aplicar estilo Vaporwave' }).click();
+  await expect(page.getByText('Estilo aplicado.', { exact: false })).toBeVisible();
+  const names = await page.evaluate(() => (window.studioRecorder!.getState()!.clips as { name: string }[]).map((clip) => clip.name));
+  expect(names).toEqual(expect.arrayContaining(['Fondo de estilo: Vaporwave', 'Acabado de estilo: Vaporwave']));
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => page.evaluate(() => (window.studioRecorder!.getState()!.clips as { name: string }[]).some((clip) => clip.name.startsWith('Fondo de estilo')))).toBe(false);
+});
