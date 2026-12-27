@@ -11,7 +11,7 @@ Las dependencias van en un solo sentido: `pages` → `components` → `features`
 | `src/core/` | Motores sin React: captura, compositor, render y exportación, audio, voz, stock, almacenamiento. | Sin estado de UI. Lo que se puede probar sin navegador se prueba con Vitest. |
 | `src/features/editor/model/` | Lógica pura del editor: funciones que reciben datos y devuelven datos nuevos. | Sin React y sin DOM. Cada función nueva lleva su test al lado. |
 | `src/features/editor/hooks/` | Hooks de React del editor: historial, reproducción, proyectos. | Un hook por tema. |
-| `src/features/agent/` | Herramientas para la IA (JSON Schema), puente `window.studioRecorder`, prompts y loops de Claude, Gemini y OpenAI. | Los textos que lee la IA quedan en español y **no** se traducen. |
+| `src/features/agent/` | Herramientas para la IA (JSON Schema), puente `window.studioRecorder`, prompts y loops de Claude, Gemini y OpenAI. `script-check.ts` revisa una respuesta pegada contra esos mismos esquemas antes de ejecutarla (y propone correcciones); `rollbackScript` en `bridge.ts` deshace una ejecución a medias. | Los textos que lee la IA quedan en español y **no** se traducen. Un argumento nuevo va solo en el `inputSchema` de su herramienta: el prompt y la validación lo leen de ahí. |
 | `src/features/publish/` | Intercambio con otros editores (FCPXML, EDL), portada y textos para publicar. | |
 | `src/components/` | Interfaz React y componentes Astro del sitio. | |
 | `src/i18n/` | Traducción de la interfaz. | Ver más abajo. |

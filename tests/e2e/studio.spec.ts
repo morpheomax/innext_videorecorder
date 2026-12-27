@@ -624,6 +624,44 @@ test('an AI agent edits through window.studioRecorder and the script panel', asy
   expect((await download).suggestedFilename()).toMatch(/\.mp4$/);
 });
 
+test('a pasted AI answer is checked before it runs, fixed in one click and taken back after a failure', async ({ page }) => {
+  await recordClip(page, 3);
+  await openEditor(page);
+  await page.waitForFunction(() => Boolean(window.studioRecorder));
+  const texts = () => page.evaluate(() => (window.studioRecorder!.getState()?.clips ?? []).map((clip) => (clip as { text?: string }).text ?? '').filter(Boolean));
+  const before = await texts();
+
+  await page.getByRole('button', { name: 'IA', exact: true }).click();
+  await page.getByRole('radio', { name: 'Editar este video' }).click();
+  // As chats copy it: Markdown escapes, a key one level too deep, a value in the wrong case, a number out of range.
+  const answer = String.raw`\[{"tool":"add\_text","args":{"text":"Titulo IA","start":0.5,"template":"Title","fontSize":900}},{"tool":"add_marker","args":{"time":1,"label":"Uno","colour":"red"}},{"tool":"get_project","args":{}}\]`;
+  await page.getByLabel('Respuesta JSON de la IA').fill(answer);
+  await page.getByRole('button', { name: 'Revisar pasos' }).click();
+  const check = page.getByTestId('script-check');
+  await expect(check).toContainText('3 pasos revisados: 1 listos y 2 con errores');
+  await expect(check).toContainText('Se arreglaron caracteres');
+  await expect(check).toContainText('quitar "colour"');
+  await expect(page.getByRole('button', { name: /^Ejecutar \d+ paso/ })).toBeDisabled();
+  expect(await texts()).toEqual(before);
+
+  await page.getByRole('button', { name: 'Corregir automaticamente' }).click();
+  await expect(check).toContainText('2 pasos revisados: todos listos');
+  await page.getByRole('button', { name: 'Ejecutar 2 paso(s)' }).click();
+  await expect(page.getByLabel('Resultado del script')).toContainText('2. add_marker');
+  expect(await texts()).toContain('Titulo IA');
+
+  // A step that fails while running: what ran before it can be taken back in one click.
+  await page.getByLabel('Respuesta JSON de la IA').fill('[{"tool":"add_text","args":{"text":"Uno IA","start":1}},{"tool":"add_text","args":{"text":"Dos IA","start":1.5}},{"tool":"split_clip","args":{"clipId":"no-existe","time":1}}]');
+  await page.getByRole('button', { name: 'Revisar pasos' }).click();
+  await page.getByRole('button', { name: 'Ejecutar 3 paso(s)' }).click();
+  await expect(page.getByLabel('Resultado del script')).toContainText('3. split_clip');
+  expect(await texts()).toEqual(expect.arrayContaining(['Uno IA', 'Dos IA']));
+  await page.getByRole('button', { name: 'Deshacer lo que se alcanzo a hacer' }).click();
+  await expect.poll(texts).not.toContain('Uno IA');
+  expect(await texts()).not.toContain('Dos IA');
+  expect(await texts()).toContain('Titulo IA');
+});
+
 test('cameras and microphones are listed, and an unplugged device is reported', async ({ page }) => {
   await page.addInitScript(() => {
     const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);

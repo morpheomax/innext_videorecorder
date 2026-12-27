@@ -11,7 +11,8 @@ import { VOICES, defaultVoiceFor } from '../../../core/speech/voices';
 import { buildReelRequest, REEL_VISUALS, type ReelVisual } from '../../../features/agent/reel-request';
 import type { StudioFormat } from '../../../core/compositor/stream-compositor';
 import { useEffect, useRef, useState } from 'react';
-import { extractScript, parseScript, type ScriptReport, type ScriptStep } from '../../../features/agent/bridge';
+import { extractScript, parseAnswer, rollbackScript, timelineSignature, type ScriptReport, type ScriptStep } from '../../../features/agent/bridge';
+import { applyFixes, checkScript, type ScriptCheck, type StepFix, type StepIssue } from '../../../features/agent/script-check';
 import { AgentStopped, buildTaskMessage, LLM_PROVIDERS, runEditingAgent, type AgentEvent, type AgentFocus, type FrameRegion, type LlmProvider, type LlmSettings } from '../../../features/agent/llm';
 import { buildAgentPrompt } from '../../../features/agent/prompt';
 import { AGENT_TOOLS, type AgentState } from '../../../features/agent/tools';
@@ -78,6 +79,29 @@ function loadSettings(): StoredSettings {
 
 const toolTitle = (name: string) => AGENT_TOOLS.find((tool) => tool.name === name)?.title ?? name;
 
+function pathLabel(path: Array<string | number>) {
+  return path.reduce<string>((text, part) => (typeof part === 'number' ? `${text}[${part}]` : text ? `${text}.${part}` : part), '');
+}
+
+/** The suggested fix in the interface language. */
+function fixLabel(fix: StepFix) {
+  switch (fix.kind) {
+    case 'remove':
+      return t('quitar "{path}"', { path: pathLabel(fix.path) });
+    case 'move':
+      return t('mover "{path}" a "{to}"', { path: pathLabel(fix.path), to: pathLabel(fix.to ?? []) });
+    case 'set':
+      return t('usar {value}', { value: JSON.stringify(fix.value) });
+    default:
+      return t('omitir este paso');
+  }
+}
+
+/** A message to paste back in the chat so it fixes the steps the editor could not. */
+function issuesForChat(issues: StepIssue[]) {
+  return [t('El editor encontro estos errores en tu respuesta. Corrigelos y vuelve a enviar la respuesta completa, solo el JSON:'), ...issues.map((issue) => `- ${t('Paso')} ${issue.index + 1} (${issue.tool}): ${issue.message}`)].join('\n');
+}
+
 function describeArgs(args: Record<string, unknown> | undefined) {
   const text = JSON.stringify(args ?? {});
   return text === '{}' ? '' : text.length > 140 ? `${text.slice(0, 140)}...` : text;
@@ -116,6 +140,12 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
   const [report, setReport] = useState<ScriptReport | null>(null);
   /** Step indices that ran, in order (report results follow this order). */
   const [ran, setRan] = useState<number[]>([]);
+  /** Problems found before running (nothing runs while a chosen step has a blocking one). */
+  const [check, setCheck] = useState<ScriptCheck | null>(null);
+  const [repaired, setRepaired] = useState(false);
+  /** The open sequence and timeline before the run, to come back to them when the run is taken back. */
+  const beforeRef = useRef<{ sequence: string | null; timeline: string | null }>({ sequence: null, timeline: null });
+  const [rolledBack, setRolledBack] = useState(false);
 
   const [settings, setSettings] = useState<StoredSettings>(() => ({ provider: 'claude', model: LLM_PROVIDERS.claude.models[0].id, remember: false }));
   const [apiKey, setApiKey] = useState('');
@@ -170,16 +200,56 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
     }
   }
 
+  function showSteps(next: ScriptStep[]) {
+    setSteps(next);
+    setChosen(new Set(next.map((_, index) => index)));
+    setCheck(checkScript(next));
+  }
+
   function review(text = answer) {
     setReport(null);
+    setRolledBack(false);
     try {
-      const parsed = parseScript(extractScript(text));
-      setSteps(parsed);
-      setChosen(new Set(parsed.map((_, index) => index)));
+      const parsed = parseAnswer(extractScript(text));
+      showSteps(parsed.steps);
+      setRepaired(parsed.repaired);
       setParseError('');
     } catch (error) {
       setSteps(null);
+      setCheck(null);
       setParseError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  function fixAll() {
+    if (!steps || !check) {
+      return;
+    }
+    showSteps(applyFixes(steps, check.issues));
+    setReport(null);
+  }
+
+  async function copyIssues(issues: StepIssue[]) {
+    try {
+      await navigator.clipboard.writeText(issuesForChat(issues));
+      notify(t('Errores copiados. Pegalos en tu chat y trae la respuesta corregida.'));
+    } catch {
+      notify(t('No se pudo copiar al portapapeles.'));
+    }
+  }
+
+  async function takeBack() {
+    const api = window.studioRecorder;
+    if (!api || !steps || !report) {
+      return;
+    }
+    setRunning(true);
+    try {
+      const result = await rollbackScript(ran.map((index) => steps[index]), report, beforeRef.current, (name, args) => api.call(name, args), () => timelineSignature(api.getState()));
+      setRolledBack(result.ok);
+      notify(result.ok ? t('Listo: la timeline quedo como antes de crear el video.') : t('No se pudo deshacer todo: {message}', { message: result.message }));
+    } finally {
+      setRunning(false);
     }
   }
 
@@ -203,7 +273,18 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
       return;
     }
     const selected = indices.map((index) => steps[index]);
+    const blocking = checkScript(selected).issues.filter((issue) => issue.blocking);
+    if (blocking.length > 0) {
+      notify(t('Hay {count} error(es) en los pasos: corrigelos antes de crear el video.', { count: blocking.length }));
+      return;
+    }
+    const sequences = await api.call('list_sequences');
+    beforeRef.current = {
+      sequence: (sequences.data as { sequences?: Array<{ id: string; active?: boolean }> } | undefined)?.sequences?.find((sequence) => sequence.active)?.id ?? null,
+      timeline: timelineSignature(api.getState()),
+    };
     setRan(indices);
+    setRolledBack(false);
     setRunning(true);
     try {
       const result = await api.run(selected);
@@ -241,6 +322,10 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
   }
 
   const provider = LLM_PROVIDERS[settings.provider];
+  const blockingChosen = check ? check.issues.filter((issue) => issue.blocking && chosen.has(issue.index)) : [];
+  const fixable = check ? check.issues.filter((issue) => issue.fix) : [];
+  const issuesByStep = new Map<number, StepIssue[]>();
+  check?.issues.forEach((issue) => issuesByStep.set(issue.index, [...(issuesByStep.get(issue.index) ?? []), issue]));
 
   return (
     <section className="space-y-3" aria-labelledby="ai-panel-title">
@@ -433,8 +518,42 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
             </button>
           </div>
           {parseError ? <p className="text-[11px] text-orange-200">{parseError}</p> : null}
+          {steps && check ? (
+            <div className={['space-y-1.5 rounded-md border px-2 py-1.5 text-[11px] leading-4', blockingChosen.length > 0 ? 'border-orange-400/40 text-orange-100' : 'border-emerald-400/30 text-emerald-100'].join(' ')} role="status" data-testid="script-check">
+              <p>
+                {blockingChosen.length > 0
+                  ? t('{total} pasos revisados: {valid} listos y {broken} con errores. La timeline no se toca hasta corregirlos.', { total: steps.length, valid: check.valid, broken: steps.length - check.valid })
+                  : t('{total} pasos revisados: todos listos.', { total: steps.length })}
+                {check.estimatedSeconds > 0 ? ` ${t('Duracion estimada de la voz: unos {seconds} s.', { seconds: check.estimatedSeconds })}` : ''}
+                {repaired ? ` ${t('Se arreglaron caracteres que el chat agrega al copiar.')}` : ''}
+              </p>
+              {check.issues.length > 0 ? (
+                <ul className="max-h-32 space-y-1 overflow-auto" aria-label={t('Errores de los pasos')}>
+                  {check.issues.map((issue, index) => (
+                    <li key={index} className={issue.blocking ? 'text-orange-100' : 'text-zinc-400'}>
+                      <span className="font-medium">
+                        {t('Paso')} {issue.index + 1} · {issue.tool}:
+                      </span>{' '}
+                      <span className="break-words font-mono">{issue.message}</span>
+                      {issue.fix ? <span className="text-emerald-200"> → {fixLabel(issue.fix)}</span> : null}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {check.issues.length > 0 ? (
+                <div className="grid gap-1.5">
+                  <button type="button" className="ui-btn w-full" onClick={fixAll} disabled={fixable.length === 0 || running} title={t('Aplica las correcciones sugeridas y vuelve a revisar los pasos')}>
+                    {t('Corregir automaticamente')}
+                  </button>
+                  <button type="button" className="ui-btn ui-btn-ghost w-full" onClick={() => void copyIssues(check.issues.filter((issue) => issue.blocking))} disabled={blockingChosen.length === 0} title={t('Copia los errores para pedirle a tu chat que corrija su respuesta')}>
+                    {t('Copiar errores para el chat')}
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           {steps && creating ? (
-            <button type="button" className="ui-btn ui-btn-primary w-full" onClick={() => void runSteps()} disabled={running || chosen.size === 0} title={t('Crea el video con todos los pasos de la respuesta. Cada paso se deshace con Ctrl/Cmd + Z')}>
+            <button type="button" className="ui-btn ui-btn-primary w-full" onClick={() => void runSteps()} disabled={running || chosen.size === 0 || blockingChosen.length > 0} title={t('Crea el video con todos los pasos de la respuesta. Cada paso se deshace con Ctrl/Cmd + Z')}>
               {running ? t('Creando el video... (la voz tarda unos segundos por frase)') : t('Crear el video ({size} pasos)', { size: chosen.size })}
             </button>
           ) : null}
@@ -448,7 +567,7 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
                   const position = ran.indexOf(index);
                   const result = position >= 0 ? report?.results[position] : undefined;
                   return (
-                    <li key={index} className={['flex items-start gap-2 rounded-md border px-2 py-1.5 text-[11px]', result ? (result.ok ? 'border-emerald-400/30' : 'border-orange-400/40') : 'border-white/[0.06]'].join(' ')}>
+                    <li key={index} className={['flex items-start gap-2 rounded-md border px-2 py-1.5 text-[11px]', result ? (result.ok ? 'border-emerald-400/30' : 'border-orange-400/40') : issuesByStep.get(index)?.some((issue) => issue.blocking) ? 'border-orange-400/40' : 'border-white/[0.06]'].join(' ')}>
                       <input
                         type="checkbox"
                         className="mt-0.5"
@@ -478,7 +597,7 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
                 })}
               </ol>
               {creating ? null : (
-                <button type="button" className="ui-btn ui-btn-primary w-full" onClick={() => void runSteps()} disabled={running || chosen.size === 0} title={t('Ejecuta los pasos marcados en orden; se detiene en el primer error')}>
+                <button type="button" className="ui-btn ui-btn-primary w-full" onClick={() => void runSteps()} disabled={running || chosen.size === 0 || blockingChosen.length > 0} title={t('Ejecuta los pasos marcados en orden; se detiene en el primer error')}>
                   {running ? t('Ejecutando...') : t('Ejecutar {size} paso(s)', { size: chosen.size })}
                 </button>
               )}
@@ -488,6 +607,11 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
             <p className={['rounded-md border px-2 py-1.5 text-[11px] leading-4', report.ok ? 'border-emerald-400/30 text-emerald-100' : 'border-orange-400/40 text-orange-100'].join(' ')} role="status">
               {report.ok ? t('Listo: el video esta en la timeline. Dale ▶ para verlo y usa Exportar para descargarlo. La portada y el texto para redes se descargaron aparte.') : t('Se detuvo en el paso {v0}: {v1} Lo hecho hasta ahi quedo en la timeline; puedes pedirle a tu chat que corrija ese paso.', { v0: report.completed + 1, v1: report.results[report.results.length - 1]?.message ?? '' })}
             </p>
+          ) : null}
+          {report && !report.ok && report.completed > 0 && !rolledBack ? (
+            <button type="button" className="ui-btn w-full" onClick={() => void takeBack()} disabled={running} title={t('Quita lo que alcanzo a crearse, para reintentar sin duplicar')}>
+              {t('Deshacer lo que se alcanzo a hacer')}
+            </button>
           ) : null}
           {report ? (
             <ol className="max-h-40 space-y-1 overflow-auto text-[11px]" aria-label={t('Resultado del script')}>

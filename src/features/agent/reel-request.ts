@@ -43,8 +43,8 @@ export function buildReelRequest({ idea, seconds, format, style, voice, visual =
         : t('En cada tramo usa query (un video de stock que muestre lo que se dice) y en el gancho un titular corto en headline.');
   const captions = visual === 'footage' ? t('auto_captions con look "word-pop" y autoKeywords true') : t('auto_captions con look "word-pop", position "top" y autoKeywords true');
   const styleStep = style
-    ? t('Estilo "{style}": usa su color de acento (accentColor) en los tramos y aplica apply_video_style con style "{style}".', { style })
-    : t('Elige en list_video_styles el estilo que mejor calce con el tema, usa su color de acento (accentColor) en los tramos y aplica apply_video_style con ese estilo.');
+    ? t('Estilo "{style}": pon su color de acento en accentColor de cada add_reel_beat (al nivel de text, no dentro de scene) y aplica apply_video_style con style "{style}".', { style })
+    : t('Elige en list_video_styles el estilo que mejor calce con el tema, pon su color de acento en accentColor de cada add_reel_beat (al nivel de text, no dentro de scene) y aplica apply_video_style con ese estilo.');
   const lines = [
     t('Crea un video de unos {seconds} segundos en formato {format} sobre esta idea (no tengo material propio):', { seconds, format }),
     `"${idea.trim()}"`,

@@ -14,75 +14,100 @@ export type JsonSchema =
 
 export class ArgumentError extends Error {}
 
-function check(schema: JsonSchema, value: unknown, path: string): void {
+/** One problem in the arguments. `path` is the keys and indices from the root (empty for the root). */
+export interface ArgIssue {
+  path: Array<string | number>;
+  message: string;
+  /** Set when the problem is a key the schema does not allow (it can be removed or moved). */
+  unknownKey?: string;
+}
+
+function label(path: Array<string | number>) {
+  if (path.length === 0) {
+    return 'args';
+  }
+  return path.reduce<string>((text, part) => (typeof part === 'number' ? `${text}[${part}]` : text ? `${text}.${part}` : part), '');
+}
+
+function check(schema: JsonSchema, value: unknown, path: Array<string | number>, issues: ArgIssue[]): void {
+  const at = label(path);
   if (Array.isArray(schema.type)) {
     if (typeof value !== 'number' && typeof value !== 'string') {
-      throw new ArgumentError(`${path} must be a number of seconds or a timecode string.`);
+      issues.push({ path, message: `${at} must be a number of seconds or a timecode string.` });
     }
     return;
   }
   switch (schema.type) {
     case 'object': {
       if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-        throw new ArgumentError(`${path} must be an object.`);
+        issues.push({ path, message: `${at} must be an object.` });
+        return;
       }
       const record = value as Record<string, unknown>;
       for (const key of schema.required ?? []) {
         if (record[key] === undefined) {
-          throw new ArgumentError(`Missing required argument "${path === 'args' ? key : `${path}.${key}`}".`);
+          issues.push({ path: [...path, key], message: `Missing required argument "${label([...path, key])}".` });
         }
       }
       for (const [key, entry] of Object.entries(record)) {
         const child = schema.properties[key];
         if (!child) {
           if (schema.additionalProperties === false) {
-            throw new ArgumentError(`Unknown argument "${key}". Allowed: ${Object.keys(schema.properties).join(', ')}.`);
+            issues.push({ path: [...path, key], unknownKey: key, message: `Unknown argument "${label([...path, key])}". Allowed: ${Object.keys(schema.properties).join(', ')}.` });
           }
           continue;
         }
         if (entry !== undefined) {
-          check(child, entry, path === 'args' ? key : `${path}.${key}`);
+          check(child, entry, [...path, key], issues);
         }
       }
       return;
     }
     case 'array':
       if (!Array.isArray(value)) {
-        throw new ArgumentError(`${path} must be an array.`);
+        issues.push({ path, message: `${at} must be an array.` });
+        return;
       }
       if (schema.minItems !== undefined && value.length < schema.minItems) {
-        throw new ArgumentError(`${path} needs at least ${schema.minItems} item(s).`);
+        issues.push({ path, message: `${at} needs at least ${schema.minItems} item(s).` });
       }
-      value.forEach((item, index) => check(schema.items, item, `${path}[${index}]`));
+      value.forEach((item, index) => check(schema.items, item, [...path, index], issues));
       return;
     case 'string':
       if (typeof value !== 'string') {
-        throw new ArgumentError(`${path} must be a string.`);
-      }
-      if (schema.enum && !schema.enum.includes(value)) {
-        throw new ArgumentError(`${path} must be one of: ${schema.enum.join(', ')}.`);
+        issues.push({ path, message: `${at} must be a string.` });
+      } else if (schema.enum && !schema.enum.includes(value)) {
+        issues.push({ path, message: `${at} must be one of: ${schema.enum.join(', ')}.` });
       }
       return;
     case 'number':
     case 'integer':
       if (typeof value !== 'number' || !Number.isFinite(value) || (schema.type === 'integer' && !Number.isInteger(value))) {
-        throw new ArgumentError(`${path} must be ${schema.type === 'integer' ? 'an integer' : 'a number'}.`);
-      }
-      if (schema.minimum !== undefined && value < schema.minimum) {
-        throw new ArgumentError(`${path} must be >= ${schema.minimum}.`);
-      }
-      if (schema.maximum !== undefined && value > schema.maximum) {
-        throw new ArgumentError(`${path} must be <= ${schema.maximum}.`);
+        issues.push({ path, message: `${at} must be ${schema.type === 'integer' ? 'an integer' : 'a number'}.` });
+      } else if (schema.minimum !== undefined && value < schema.minimum) {
+        issues.push({ path, message: `${at} must be >= ${schema.minimum}.` });
+      } else if (schema.maximum !== undefined && value > schema.maximum) {
+        issues.push({ path, message: `${at} must be <= ${schema.maximum}.` });
       }
       return;
     case 'boolean':
       if (typeof value !== 'boolean') {
-        throw new ArgumentError(`${path} must be true or false.`);
+        issues.push({ path, message: `${at} must be true or false.` });
       }
   }
 }
 
+/** Every problem in the arguments, in schema order (empty when they are valid). */
+export function collectArgIssues(schema: JsonSchema, value: unknown): ArgIssue[] {
+  const issues: ArgIssue[] = [];
+  check(schema, value ?? {}, [], issues);
+  return issues;
+}
+
 /** Throws an ArgumentError describing the first problem found. */
 export function validateArgs(schema: JsonSchema, value: unknown) {
-  check(schema, value ?? {}, 'args');
+  const [first] = collectArgIssues(schema, value);
+  if (first) {
+    throw new ArgumentError(first.message);
+  }
 }

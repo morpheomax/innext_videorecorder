@@ -705,8 +705,8 @@ export const en: Record<string, string> = {
   'El video pesa {v0} MB: elige uno mas corto.': 'The video is {v0} MB: pick a shorter one.',
   'El worker de almacenamiento fallo.': 'The storage worker failed.',
   'Elegir pantalla': 'Choose screen',
-  'Elige en list_video_styles el estilo que mejor calce con el tema, usa su color de acento (accentColor) en los tramos y aplica apply_video_style con ese estilo.':
-    'Pick the style from list_video_styles that best fits the topic, use its accent color (accentColor) in the beats and apply apply_video_style with that style.',
+  'Elige en list_video_styles el estilo que mejor calce con el tema, pon su color de acento en accentColor de cada add_reel_beat (al nivel de text, no dentro de scene) y aplica apply_video_style con ese estilo.':
+    'Pick the style from list_video_styles that best fits the topic, put its accent color in accentColor of each add_reel_beat (next to text, not inside scene) and apply apply_video_style with that style.',
   'Elige que compartir: pantalla completa, una ventana o una pestana del navegador':
     'Choose what to share: the whole screen, a window or a browser tab',
   'Elige tu IA': 'Choose your AI',
@@ -802,8 +802,8 @@ export const en: Record<string, string> = {
     'This browser has no WebGL2: color, chroma key and distortion effects are computed on the processor. They look the same, but the preview may be slower.',
   'Este tipo de clip no va en esta pista': 'This kind of clip does not go on this track',
   Estilo: 'Style',
-  'Estilo "{style}": usa su color de acento (accentColor) en los tramos y aplica apply_video_style con style "{style}".':
-    'Style "{style}": use its accent color (accentColor) in the beats and apply apply_video_style with style "{style}".',
+  'Estilo "{style}": pon su color de acento en accentColor de cada add_reel_beat (al nivel de text, no dentro de scene) y aplica apply_video_style con style "{style}".':
+    'Style "{style}": put its accent color in accentColor of each add_reel_beat (next to text, not inside scene) and apply apply_video_style with style "{style}".',
   'Estilo aplicado a todos los subtitulos.': 'Style applied to every caption.',
   'Estilo aplicado. Deshaz con Ctrl/Cmd + Z.': 'Style applied. Undo with Ctrl/Cmd + Z.',
   'Estilo de subtitulos': 'Caption style',
@@ -3104,6 +3104,27 @@ export const en: Record<string, string> = {
   ',': ',',
   '(dominio público). Ninguna pide crédito. Para pronunciarlas bien, la primera vez se descarga también un diccionario de pronunciación del inglés (unos 900 KB, desde este mismo sitio), el CMU Pronouncing Dictionary de Carnegie Mellon.':
     "(public domain). None of them asks for credit. To pronounce English well, the first time an English pronunciation dictionary also downloads (about 900 KB, from this same site): Carnegie Mellon's CMU Pronouncing Dictionary.",
+  'quitar "{path}"': 'remove "{path}"',
+  'mover "{path}" a "{to}"': 'move "{path}" to "{to}"',
+  'usar {value}': 'use {value}',
+  'omitir este paso': 'skip this step',
+  'El editor encontro estos errores en tu respuesta. Corrigelos y vuelve a enviar la respuesta completa, solo el JSON:': 'The editor found these errors in your answer. Fix them and send the whole answer again, only the JSON:',
+  'Paso': 'Step',
+  'Errores copiados. Pegalos en tu chat y trae la respuesta corregida.': 'Errors copied. Paste them in your chat and bring back the fixed answer.',
+  'Listo: la timeline quedo como antes de crear el video.': 'Done: the timeline is back to how it was before the video was created.',
+  'No se pudo deshacer todo: {message}': 'Could not undo everything: {message}',
+  'Hay {count} error(es) en los pasos: corrigelos antes de crear el video.': 'There are {count} error(s) in the steps: fix them before creating the video.',
+  '{total} pasos revisados: {valid} listos y {broken} con errores. La timeline no se toca hasta corregirlos.': '{total} steps checked: {valid} ready and {broken} with errors. The timeline is not touched until they are fixed.',
+  '{total} pasos revisados: todos listos.': '{total} steps checked: all ready.',
+  'Duracion estimada de la voz: unos {seconds} s.': 'Estimated voice length: about {seconds} s.',
+  'Se arreglaron caracteres que el chat agrega al copiar.': 'Characters the chat adds when copying were fixed.',
+  'Errores de los pasos': 'Step errors',
+  'Aplica las correcciones sugeridas y vuelve a revisar los pasos': 'Applies the suggested fixes and checks the steps again',
+  'Corregir automaticamente': 'Fix automatically',
+  'Copia los errores para pedirle a tu chat que corrija su respuesta': 'Copies the errors so your chat can fix its answer',
+  'Copiar errores para el chat': 'Copy errors for the chat',
+  'Quita lo que alcanzo a crearse, para reintentar sin duplicar': 'Removes what was already created, so a retry does not duplicate it',
+  'Deshacer lo que se alcanzo a hacer': 'Undo what was already done',
 };
 
 /** Keys translated with a dynamic t(value) call: their keys are not literals in the source. */

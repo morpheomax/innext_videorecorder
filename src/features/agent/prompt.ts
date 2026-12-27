@@ -6,6 +6,18 @@ import { AGENT_TOOLS, describeProject, type AgentState } from './tools';
 const READ_ONLY_TOOLS = AGENT_TOOLS.filter((tool) => tool.readOnly || tool.name === 'transcribe').map((tool) => tool.name);
 
 /**
+ * Tools a reel from text uses (see buildReelRequest). A reel request sends only these: the full
+ * catalog is ~73 KB and long prompts make chats skip instructions or cut their answer.
+ */
+export const REEL_TOOLS = ['create_sequence', 'add_reel_beat', 'auto_captions', 'apply_video_style', 'auto_sfx', 'add_sfx', 'set_transition', 'add_text', 'export_cover', 'export_post_copy'];
+
+/** The tools a pasted script may use for this request. */
+export function toolsForRequest(request: string) {
+  const writable = AGENT_TOOLS.filter((tool) => !READ_ONLY_TOOLS.includes(tool.name));
+  return /\badd_reel_beat\b/.test(request) ? writable.filter((tool) => REEL_TOOLS.includes(tool.name)) : writable;
+}
+
+/**
  * Results of read-only tools the request names (the recipe of a story or reel, a video style),
  * read here because a pasted script cannot read anything back. Returns labelled JSON blocks.
  */
@@ -33,7 +45,7 @@ export function referenceFor(request: string) {
  * read results back) and what the request needs from them is included instead.
  */
 export function buildAgentPrompt(state: AgentState, request = '', focus?: AgentFocus) {
-  const tools = AGENT_TOOLS.filter((tool) => !READ_ONLY_TOOLS.includes(tool.name)).map((tool) => ({
+  const tools = toolsForRequest(request).map((tool) => ({
     tool: tool.name,
     description: tool.description,
     args: tool.inputSchema.properties,
