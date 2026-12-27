@@ -3,7 +3,7 @@
  * Until it is loaded, renderScene3D returns null and the caller draws nothing for the world;
  * onScene3DReady lets the preview draw again once it arrives. The export waits for ensureScene3D.
  */
-import type { Scene3D } from '../../../features/editor/model/scene3d';
+import type { Scene3D } from '../../../features/editor/model/motion/scene3d';
 
 type RendererModule = typeof import('./renderer');
 

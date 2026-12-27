@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void };
 
 export class StorageError extends Error {
@@ -31,11 +32,11 @@ export class OpfsClient {
       if (ok) {
         entry.resolve(event.data.result);
       } else {
-        entry.reject(new StorageError(event.data.message ?? 'Error de almacenamiento', event.data.name ?? 'Error'));
+        entry.reject(new StorageError(event.data.message ?? t('Error de almacenamiento'), event.data.name ?? 'Error'));
       }
     };
     this.worker.onerror = (event) => {
-      const error = new StorageError(event.message || 'El worker de almacenamiento fallo.', 'WorkerError');
+      const error = new StorageError(event.message || t('El worker de almacenamiento fallo.'), 'WorkerError');
       this.pending.forEach((entry) => entry.reject(error));
       this.pending.clear();
     };

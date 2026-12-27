@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 export interface MediaDeviceOption {
   deviceId: string;
   label: string;
@@ -49,7 +50,7 @@ function listKind(devices: DeviceInfoLike[], kind: MediaDeviceKind, fallback: st
 export function normalizeDevices(devices: DeviceInfoLike[]): DeviceList {
   const cameras = listKind(devices, 'videoinput', 'Camara');
   const mics = listKind(devices, 'audioinput', 'Microfono');
-  const speakers = listKind(devices, 'audiooutput', 'Salida de audio');
+  const speakers = listKind(devices, 'audiooutput', t('Salida de audio'));
   return {
     cameras: cameras.options,
     mics: mics.options,

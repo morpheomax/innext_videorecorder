@@ -1,0 +1,26 @@
+---
+import SiteLayout from '../../../layouts/SiteLayout.astro';
+import { routeFor, translator, type Locale } from '../../../i18n';
+import StudioApp from '../../studio/StudioApp';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = translator(locale);
+
+const title = t('Estudio de grabación y editor | Studio Recorder');
+const description =
+  t('Abre el estudio para grabar tu pantalla, cámara, micrófono y audio del sistema, y edita el resultado en una timeline multipista. Gratis y sin subir tus archivos.');
+---
+
+<SiteLayout locale={locale} route="studio" title={title} description={description}>
+  <main class="app-root h-screen overflow-hidden">
+    <h1 class="sr-only">{t('Studio Recorder: grabador de pantalla y editor de video en el navegador')}</h1>
+    <noscript>
+      <p class="p-6 text-center text-slate-300">{t('Studio Recorder necesita JavaScript activado para grabar y editar.')} <a href={routeFor('help', locale)} class="text-sky-300">{t('Ver la guía de uso')}</a>.</p>
+    </noscript>
+    <StudioApp client:only="react" />
+  </main>
+</SiteLayout>

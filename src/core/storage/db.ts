@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 export const DB_NAME = 'studio-recorder-db';
 export const DB_VERSION = 2;
 
@@ -14,15 +15,15 @@ export const STORES = {
 export function requestToPromise<T>(request: IDBRequest<T>) {
   return new Promise<T>((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('IndexedDB request failed.'));
+    request.onerror = () => reject(request.error ?? new Error(t('IndexedDB request failed.')));
   });
 }
 
 export function transactionDone(transaction: IDBTransaction) {
   return new Promise<void>((resolve, reject) => {
     transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error ?? new Error('IndexedDB transaction failed.'));
-    transaction.onabort = () => reject(transaction.error ?? new Error('IndexedDB transaction aborted.'));
+    transaction.onerror = () => reject(transaction.error ?? new Error(t('IndexedDB transaction failed.')));
+    transaction.onabort = () => reject(transaction.error ?? new Error(t('IndexedDB transaction aborted.')));
   });
 }
 
@@ -61,7 +62,7 @@ export function openDatabase(): Promise<IDBDatabase> {
     };
     request.onerror = () => {
       dbPromise = null;
-      reject(request.error ?? new Error('No fue posible abrir IndexedDB.'));
+      reject(request.error ?? new Error(t('No fue posible abrir IndexedDB.')));
     };
     request.onblocked = () => {
       console.warn('IndexedDB upgrade blocked by another open tab.');

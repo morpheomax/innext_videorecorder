@@ -1,6 +1,7 @@
+import { t } from '../../../i18n';
 import { useEffect, useState } from 'react';
-import { MARKER_COLOR_CLASS, MARKER_COLORS, type MarkerColor, type TimelineMarker } from '../../../features/editor/model/markers';
-import { usePlayheadTime, type PlayheadStore } from '../../../features/editor/playhead-store';
+import { MARKER_COLOR_CLASS, MARKER_COLORS, type MarkerColor, type TimelineMarker } from '../../../features/editor/model/timeline/markers';
+import { usePlayheadTime, type PlayheadStore } from '../../../features/editor/hooks/playhead-store';
 import { TIMELINE_LABEL_WIDTH } from './timeline-types';
 
 /** Vertical playhead line across the tracks; only this element re-renders while playing. */
@@ -119,7 +120,7 @@ export function TimelineRuler({
           <div
             className="pointer-events-none absolute bottom-0 h-2 border-x-2 border-sky-300 bg-sky-400/35"
             style={{ left: rangeStart * zoom, width: Math.max(0, rangeEnd - rangeStart) * zoom }}
-            title={`Rango ${formatTime(rangeStart)} - ${formatTime(rangeEnd)}`}
+            title={t('Rango {v0} - {v1}', { v0: formatTime(rangeStart), v1: formatTime(rangeEnd) })}
             data-testid="timeline-range"
           />
         ) : null}
@@ -129,8 +130,8 @@ export function TimelineRuler({
             type="button"
             className="absolute top-0 z-20 flex -translate-x-1/2 cursor-pointer flex-col items-center"
             style={{ left: marker.time * zoom }}
-            title={`${marker.label || 'Marcador'} · ${formatTime(marker.time)}. Arrastra para moverlo, doble clic para editarlo.`}
-            aria-label={`Marcador ${marker.label}`}
+            title={t('{v0} · {v1}. Arrastra para moverlo, doble clic para editarlo.', { v0: marker.label || 'Marcador', v1: formatTime(marker.time) })}
+            aria-label={t('Marcador {label}', { label: marker.label })}
             onPointerDown={(event) => onMarkerPointerDown(event, marker)}
             onDoubleClick={(event) => {
               event.stopPropagation();
@@ -143,7 +144,7 @@ export function TimelineRuler({
         ))}
       </div>
       <div className="absolute inset-y-0 z-30 w-px bg-rose-400" style={{ left: TIMELINE_LABEL_WIDTH + time * zoom }}>
-        <button type="button" aria-label="Mover playhead" title="Arrastra para moverte por el video" className="absolute left-1/2 top-0 h-full w-4 -translate-x-1/2 cursor-ew-resize bg-transparent" onPointerDown={onPlayheadPointerDown} />
+        <button type="button" aria-label={t('Mover playhead')} title={t('Arrastra para moverte por el video')} className="absolute left-1/2 top-0 h-full w-4 -translate-x-1/2 cursor-ew-resize bg-transparent" onPointerDown={onPlayheadPointerDown} />
         <span
           className={[
             'absolute -left-10 -top-7 rounded-lg border px-2 py-1 text-[10px] font-medium shadow-lg backdrop-blur',
@@ -182,15 +183,15 @@ export function MarkerPopover({ marker, left, top, formatTime, onChange, onDelet
       className="fixed z-[200] w-60 rounded-lg border border-white/10 bg-[#181b20] p-3 text-xs text-zinc-300 shadow-2xl shadow-black/60"
       style={{ left, top }}
       role="dialog"
-      aria-label="Editar marcador"
+      aria-label={t('Editar marcador')}
       onPointerDown={(event) => event.stopPropagation()}
     >
       <div className="mb-2 flex items-center justify-between">
-        <strong className="text-white">Marcador</strong>
+        <strong className="text-white">{t('Marcador')}</strong>
         <span className="font-mono text-[10px] text-zinc-500">{formatTime(marker.time)}</span>
       </div>
       <label className="block">
-        <span className="ui-label mb-1 block">Nombre</span>
+        <span className="ui-label mb-1 block">{t('Nombre')}</span>
         <input
           type="text"
           value={label}
@@ -210,7 +211,7 @@ export function MarkerPopover({ marker, left, top, formatTime, onChange, onDelet
           }}
         />
       </label>
-      <div className="mt-2 flex gap-1.5" role="radiogroup" aria-label="Color">
+      <div className="mt-2 flex gap-1.5" role="radiogroup" aria-label={t('Color')}>
         {MARKER_COLORS.map((color) => (
           <button
             key={color}
@@ -225,8 +226,8 @@ export function MarkerPopover({ marker, left, top, formatTime, onChange, onDelet
         ))}
       </div>
       <div className="mt-3 flex justify-between">
-        <button type="button" className="ui-btn ui-btn-sm text-rose-300" onClick={onDelete} title="Eliminar este marcador">Eliminar</button>
-        <button type="button" className="ui-btn ui-btn-sm" onClick={() => { if (label !== marker.label) onChange({ label }); onClose(); }}>Listo</button>
+        <button type="button" className="ui-btn ui-btn-sm text-rose-300" onClick={onDelete} title={t('Eliminar este marcador')}>{t('Eliminar')}</button>
+        <button type="button" className="ui-btn ui-btn-sm" onClick={() => { if (label !== marker.label) onChange({ label }); onClose(); }}>{t('Listo')}</button>
       </div>
     </div>
   );

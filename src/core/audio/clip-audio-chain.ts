@@ -1,4 +1,4 @@
-import { audioValue, dbToGain } from '../../features/editor/model/audio';
+import { audioValue, dbToGain } from '../../features/editor/model/audio/audio';
 import type { ClipAudio } from '../../features/editor/types';
 
 /**

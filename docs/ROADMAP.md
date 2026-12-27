@@ -33,10 +33,13 @@ Criterio que se mantiene: **gratis para quien usa la herramienta**. Todo corre e
 - Portada (JPG 1080 sin subtítulos, con título) y texto para publicar en YouTube Shorts, TikTok e Instagram: `export_cover`, `export_post_copy` y botón en Exportar.
 - Panel IA en dos pestañas: «Crear un video» (4 pasos numerados y un solo botón «Crear el video», en una secuencia nueva) y «Editar este video». Verificado de punta a punta pegando respuestas de chat (escenas animadas, videos reales y mixto).
 
+- Interfaz en inglés: sitio en `/en/` (inicio, estudio, guía y privacidad) con hreflang y selector ES/EN; toda la app traducida con `t()` y `src/i18n/en.ts`, y un test que exige traducción para cada texto.
+- Estructura: `StudioEditor.tsx` bajó de 5.700 a unas 2.800 líneas, con 14 controladores en `components/editor/controller/`; paneles, inspector, diálogos y barra en subcarpetas; el modelo del editor en `timeline/`, `motion/`, `audio/`, `captions/` y `look/`. Convenciones en `docs/ARCHITECTURE.md`.
+
 ## Siguiente
 
-1. Interfaz en inglés.
-2. Dividir `src/components/editor/StudioEditor.tsx` (más de 5.000 líneas) en hooks y paneles.
+1. Voces en inglés para la narración (requiere un fonetizador en inglés para Piper); hoy un pedido en inglés pide el guion en español.
+2. Seguir partiendo `StudioEditor.tsx` (el estado y los efectos que quedan) en hooks por área.
 
 ## Descartado
 

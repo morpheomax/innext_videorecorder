@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 /** Text-to-speech voices offered in the editor (no heavy imports: safe for the UI bundle). */
 
 export interface VoiceInfo {
@@ -18,7 +19,7 @@ export interface VoiceInfo {
 export const VOICES: VoiceInfo[] = [
   {
     id: 'es_MX-claude-high',
-    label: 'Latino · hombre',
+    label: t('Latino · hombre'),
     url: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/es/es_MX/claude/high/es_MX-claude-high',
     sizeMb: 63,
     license: 'Apache-2.0',
@@ -26,26 +27,26 @@ export const VOICES: VoiceInfo[] = [
   },
   {
     id: 'es_AR-daniela-high',
-    label: 'Argentina · mujer',
+    label: t('Argentina · mujer'),
     url: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/es/es_AR/daniela/high/es_AR-daniela-high',
     sizeMb: 114,
     license: 'CC BY-SA 4.0',
     dialect: 'latam',
-    credit: 'Voz "daniela" de Piper (datos OpenSLR 61, Google, CC BY-SA 4.0)',
+    credit: t('Voz "daniela" de Piper (datos OpenSLR 61, Google, CC BY-SA 4.0)'),
   },
   {
     id: 'es_ES-sharvard-medium-F',
-    label: 'España · mujer',
+    label: t('España · mujer'),
     url: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/es/es_ES/sharvard/medium/es_ES-sharvard-medium',
     sizeMb: 77,
     license: 'CC BY 3.0',
     dialect: 'spain',
     speaker: 1,
-    credit: 'Voz "sharvard" de Piper (Sharvard corpus, Universidad de Edimburgo, CC BY 3.0)',
+    credit: t('Voz "sharvard" de Piper (Sharvard corpus, Universidad de Edimburgo, CC BY 3.0)'),
   },
   {
     id: 'es_ES-davefx-medium',
-    label: 'España · hombre',
+    label: t('España · hombre'),
     url: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/es/es_ES/davefx/medium/es_ES-davefx-medium',
     sizeMb: 63,
     license: 'CC0',

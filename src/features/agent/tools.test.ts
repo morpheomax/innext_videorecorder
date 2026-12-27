@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EDITOR_TRACKS } from '../editor/tracks';
+import { EDITOR_TRACKS } from '../editor/model/timeline/tracks';
 import type { EditorClip } from '../editor/types';
 import { parseScript, runScript } from './bridge';
 import { validateArgs } from './schema';

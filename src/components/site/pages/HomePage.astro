@@ -1,0 +1,417 @@
+---
+import SiteLayout from '../../../layouts/SiteLayout.astro';
+import { routeFor, translator, type Locale } from '../../../i18n';
+import SiteHeader from '../SiteHeader.astro';
+import SiteFooter from '../SiteFooter.astro';
+import { FAQ } from '../../../site';
+import reelCredits from '../../../../public/demos/demo-reel.credits.json';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = translator(locale);
+
+const title = t('Studio Recorder: grabador de pantalla y editor de video gratis en el navegador');
+const description =
+  t('Graba tu pantalla, cámara y micrófono y edita el video en una timeline multipista, todo en tu navegador. Gratis, sin registro, sin marca de agua y sin subir tus archivos.');
+
+const steps = [
+  {
+    title: t('Prepara el set'),
+    text: t('Elige la pantalla, ventana o pestaña, activa la cámara y el micrófono, y ubica la cámara donde quieras. La vista previa es exactamente lo que se graba.'),
+  },
+  {
+    title: t('Graba'),
+    text: t('Pulsa Grabar (o Ctrl/Cmd + R). Puedes pausar, mover la cámara con Alt + 1…8 y la grabación se guarda sola en la biblioteca de tu navegador.'),
+  },
+  {
+    title: t('Edita y exporta'),
+    text: t('Abre la grabación en el editor: corta, une, agrega textos, música, transiciones y efectos. Exporta en MP4 o WebM hasta 4K.'),
+  },
+];
+
+const recorderFeatures = [
+  { icon: 'monitor', title: t('Pantalla + cámara'), text: t('Captura la pantalla, una ventana o una pestaña con tu cámara encima: circular, cuadrada o vertical, con borde y espejo.') },
+  { icon: 'mic', title: t('Micrófono y sistema'), text: t('Mezcla tu voz con el audio del computador y ajusta cada nivel antes y durante la grabación.') },
+  { icon: 'layout', title: t('Formatos listos'), text: t('16:9 para YouTube y clases, 9:16 para Reels, TikTok y Shorts, 1:1 o 4:5 para publicaciones de feed.') },
+];
+
+const editorFeatures = [
+  { icon: 'timeline', title: t('Timeline multipista'), text: t('Pistas de video, audio y overlay. Mueve clips a un fotograma exacto, con imán, ripple, cuchilla, rodar y deslizar.') },
+  { icon: 'transition', title: t('Transiciones'), text: t('Superpón dos clips y la zona compartida se convierte en una transición: disolvencia, barridos, zoom y más.') },
+  { icon: 'keyframe', title: t('Animación'), text: t('Keyframes con curvas bezier, presets de entrada y salida, máscaras, recorte y desenfoque de movimiento.') },
+  { icon: 'fx', title: t('Efectos con GPU'), text: t('Croma, LUT .cube, curvas RGB, ruedas de color, nitidez, grano, glitch, sombra, resplandor y capas de ajuste.') },
+  { icon: 'wave', title: t('Audio profesional'), text: t('Línea de volumen, normalizar a −14 LUFS, ecualizador, compresor, filtro de ruido y ducking automático.') },
+  { icon: 'text', title: t('Subtítulos automáticos'), text: t('Reconoce tu voz en el navegador, gratis y sin subir el audio, y crea subtítulos clásicos, karaoke o palabra por palabra. También SRT y VTT.') },
+  { icon: 'doc', title: t('Edita por texto'), text: t('Lee la transcripción, haz clic en una palabra para ir a ese momento, borra frases y quita las muletillas de una vez.') },
+  { icon: 'motion', title: t('Motion graphics'), text: t('Títulos animados, tercios inferiores, contadores, llamadas a la acción, barra de progreso y texto cinético estilo reels.') },
+  { icon: 'spark', title: t('Edita con IA'), text: t('Pídele cambios a Claude, Gemini o ChatGPT, el que prefieras: gratis copiando y pegando con tu chat, u opcional con tu propia API key.') },
+];
+
+const demos = [
+  { slug: 'demo-9x16', format: '9:16', label: t('Reel o TikTok'), text: t('Gancho animado, subtítulos karaoke que siguen la voz, contador, barra de progreso y llamada a la acción.'), aspect: 'aspect-[9/16]' },
+  { slug: 'demo-16x9', format: '16:9', label: t('YouTube o clase'), text: t('Título, pasos animados, subtítulos clásicos desde la voz y botón final.'), aspect: 'aspect-video' },
+  { slug: 'demo-1x1', format: '1:1', label: t('Publicación de feed'), text: t('Gancho con texto cinético, subtítulos palabra por palabra, contador y llamada a la acción.'), aspect: 'aspect-square' },
+];
+
+/** The newer pipelines: an animated 3D story and a reel made from text only. */
+const storyDemos = [
+  { slug: 'demo-story', format: '9:16', label: t('Historia animada en 3D'), text: t('Un mundo 3D con personajes, cámara con cortes y destellos, voz natural y subtítulos palabra por palabra. Lo arma la IA con «Short de historia».') },
+  { slug: 'demo-reel', format: '9:16', label: t('Reel solo con texto'), text: t('Sin material propio: la IA escribe el guion, el editor genera la voz, busca video de archivo, lo recorta a cada frase y agrega titulares, subtítulos y efectos.') },
+];
+
+/** Pure motion graphics: no recording, every frame animated in the editor. */
+const motionDemo = { slug: 'demo-motion', format: '16:9', label: t('Video animado (motion graphics)'), text: t('Sin grabar nada: escenas con formas, texto cinético, contadores y transiciones, sincronizadas con la voz. Todo armado en el editor.') };
+
+const useCases = [t('Cursos y clases online'), t('Tutoriales de software'), t('Demos de producto'), t('Onboarding y capacitación'), t('Respuestas de soporte'), t('Videos verticales para redes'), t('Presentaciones grabadas'), t('Reportes para tu equipo')];
+
+const icons: Record<string, string> = {
+  monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  layout: '<rect x="3" y="5" width="12" height="14" rx="2"/><rect x="17" y="8" width="4" height="8" rx="1"/>',
+  timeline: '<path d="M3 6h18M3 12h18M3 18h18"/><rect x="5" y="4" width="7" height="4" rx="1" fill="currentColor" stroke="none"/><rect x="10" y="10" width="9" height="4" rx="1" fill="currentColor" stroke="none"/><rect x="4" y="16" width="11" height="4" rx="1" fill="currentColor" stroke="none"/>',
+  transition: '<rect x="3" y="6" width="11" height="12" rx="2"/><rect x="10" y="6" width="11" height="12" rx="2"/>',
+  keyframe: '<path d="M12 3.5 20.5 12 12 20.5 3.5 12Z"/>',
+  fx: '<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3"/>',
+  wave: '<path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 11v2M21 12h0"/>',
+  text: '<path d="M5 6h14M12 6v13M9 19h6"/>',
+  doc: '<path d="M6 3h9l3 3v15H6z"/><path d="M9 10h6M9 13h6M9 16h3"/>',
+  motion: '<path d="M4 17c3-8 6-8 8-4s5 4 8-4"/><circle cx="6" cy="7" r="1.6"/>',
+  spark: '<path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7-4.7-1.8 4.7-1.8z"/><path d="M18 15l.8 2.2 2.2.8-2.2.8L18 21l-.8-2.2-2.2-.8 2.2-.8z"/>',
+};
+
+const faqSchema = {
+  '@type': 'FAQPage',
+  mainEntity: FAQ.map((entry) => ({
+    '@type': 'Question',
+    name: t(entry.question),
+    acceptedAnswer: { '@type': 'Answer', text: t(entry.answer) },
+  })),
+};
+
+const site = Astro.site?.href.replace(/\/$/, '') ?? '';
+const videoSchemas = [motionDemo, ...demos, ...storyDemos].map((demo) => ({
+  '@type': 'VideoObject',
+  name: t('Ejemplo {format}: {label} hecho con Studio Recorder', { format: demo.format, label: demo.label }),
+  description: demo.text,
+  thumbnailUrl: `${site}/demos/${demo.slug}.jpg`,
+  contentUrl: `${site}/demos/${demo.slug}.mp4`,
+  uploadDate: '2026-12-26',
+  inLanguage: locale,
+}));
+
+const howToSchema = {
+  '@type': 'HowTo',
+  name: t('Cómo grabar la pantalla y la cámara y editar el video con Studio Recorder'),
+  totalTime: 'PT5M',
+  tool: [{ '@type': 'HowToTool', name: t('Navegador de escritorio (Chrome o Edge recomendado)') }],
+  step: steps.map((step, index) => ({ '@type': 'HowToStep', position: index + 1, name: step.title, text: step.text })),
+};
+---
+
+<SiteLayout locale={locale} route="home" title={title} description={description} schema={[faqSchema, howToSchema, ...videoSchemas]}>
+  <SiteHeader current="home" locale={locale} />
+
+  <main>
+    <!-- Hero -->
+    <section class="hero-grid relative overflow-hidden border-b border-white/8">
+      <div class="hero-glow" aria-hidden="true"></div>
+      <div class="shell relative grid gap-12 py-16 md:py-24 lg:grid-cols-[1fr_1.05fr] lg:items-center">
+        <div>
+          <p class="inline-flex flex-wrap items-center gap-2 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-3 py-1 text-xs font-medium text-emerald-200">
+            <span class="h-1.5 w-1.5 rounded-full bg-emerald-300"></span>
+            {t('Gratis · Sin registro · 100 % en tu navegador')}
+          </p>
+          <h1 class="mt-6 text-4xl font-semibold leading-[1.08] tracking-tight text-white sm:text-5xl lg:text-6xl">
+            {t('Graba tu pantalla y cámara, y edita el video')} <span class="text-gradient">{t('sin salir del navegador')}</span>.
+          </h1>
+          <p class="mt-6 max-w-xl text-lg leading-8 text-slate-300">
+            {t('Studio Recorder es un set de grabación y un editor multipista en una sola página web. Ideal para clases, tutoriales y demos. Tus videos nunca se suben a un servidor.')}
+          </p>
+          <div class="mt-8 flex flex-wrap gap-3">
+            <a href={routeFor('studio', locale)} class="btn-primary !px-6 !py-3.5 text-base">
+              <svg viewBox="0 0 24 24" class="mr-2 h-4 w-4" aria-hidden="true"><circle cx="12" cy="12" r="6" fill="currentColor" /></svg>
+              {t('Empezar a grabar')}
+            </a>
+            <a href="#como-funciona" class="btn-secondary !px-6 !py-3.5 text-base">{t('Ver cómo funciona')}</a>
+          </div>
+          <ul class="mt-8 flex flex-wrap gap-x-5 gap-y-2 text-sm text-slate-400">
+            <li class="flex items-center gap-2"><span class="check" aria-hidden="true"></span>{t('Sin marca de agua')}</li>
+            <li class="flex items-center gap-2"><span class="check" aria-hidden="true"></span>{t('Sin instalar nada')}</li>
+            <li class="flex items-center gap-2"><span class="check" aria-hidden="true"></span>{t('Exporta MP4 hasta 4K')}</li>
+          </ul>
+        </div>
+
+        <!-- Editor mock (pure CSS, decorative) -->
+        <div class="mock relative" aria-hidden="true">
+          <div class="rounded-[22px] border border-white/10 bg-[#0b0c0f] shadow-[0_40px_120px_-30px_rgba(14,165,233,0.35)]">
+            <div class="flex items-center gap-2 border-b border-white/[0.07] px-4 py-2.5">
+              <span class="h-2.5 w-2.5 rounded-full bg-rose-400/80"></span>
+              <span class="h-2.5 w-2.5 rounded-full bg-amber-300/80"></span>
+              <span class="h-2.5 w-2.5 rounded-full bg-emerald-400/80"></span>
+              <span class="ml-3 text-[11px] text-zinc-500">{t('Tutorial de producto · 16:9')}</span>
+              <span class="ml-auto rounded bg-emerald-400 px-2 py-0.5 text-[10px] font-semibold text-black">{t('Exportar')}</span>
+            </div>
+            <div class="grid grid-cols-[1fr_120px] gap-3 p-3">
+              <div class="relative aspect-video overflow-hidden rounded-lg bg-gradient-to-br from-slate-800 via-slate-900 to-[#0b1220]">
+                <div class="absolute inset-x-[8%] top-[12%] h-[9%] rounded bg-white/15"></div>
+                <div class="absolute left-[8%] top-[28%] h-[40%] w-[52%] rounded-md border border-white/10 bg-sky-400/10">
+                  <div class="m-3 h-2 w-2/3 rounded bg-sky-300/40"></div>
+                  <div class="mx-3 h-2 w-1/2 rounded bg-sky-300/25"></div>
+                  <div class="mx-3 mt-2 h-2 w-3/5 rounded bg-sky-300/25"></div>
+                </div>
+                <div class="absolute bottom-[14%] left-[8%] rounded bg-black/60 px-2 py-1 text-[10px] font-semibold text-white">{t('Paso 1: crea tu cuenta')}</div>
+                <div class="absolute bottom-[10%] right-[6%] h-[34%] aspect-square rounded-full border-[3px] border-emerald-300 bg-gradient-to-br from-amber-200/70 to-rose-300/60"></div>
+                <div class="absolute left-0 right-0 top-0 flex items-center gap-1.5 p-2">
+                  <span class="h-2 w-2 animate-pulse rounded-full bg-red-500"></span>
+                  <span class="font-mono text-[10px] text-red-200">{t('REC 00:42')}</span>
+                </div>
+              </div>
+              <div class="space-y-2 text-[9px] text-zinc-400">
+                <div class="rounded-md border border-white/[0.07] p-2">
+                  <p class="font-semibold text-zinc-200">{t('Transformar')}</p>
+                  <div class="mt-1.5 h-1 rounded bg-white/10"><div class="h-1 w-3/5 rounded bg-emerald-400"></div></div>
+                  <div class="mt-1.5 h-1 rounded bg-white/10"><div class="h-1 w-2/5 rounded bg-emerald-400"></div></div>
+                </div>
+                <div class="rounded-md border border-white/[0.07] p-2">
+                  <p class="font-semibold text-zinc-200">{t('Efectos')}</p>
+                  <p class="mt-1">{t('Curvas RGB')}</p>
+                  <p>{t('Resplandor')}</p>
+                </div>
+                <div class="rounded-md border border-white/[0.07] p-2">
+                  <p class="font-semibold text-zinc-200">{t('Audio')}</p>
+                  <p class="mt-1">{t('−14 LUFS')}</p>
+                </div>
+              </div>
+            </div>
+            <div class="border-t border-white/[0.07] p-3">
+              <div class="relative space-y-1.5">
+                <div class="absolute bottom-0 top-0 z-10 w-px bg-rose-400" style="left: 46%"></div>
+                <div class="flex h-6 gap-1"><span class="w-[18%]"></span><span class="w-[34%] rounded bg-violet-400/60 px-1.5 text-[9px] leading-6 text-white">{t('Título')}</span></div>
+                <div class="flex h-7 gap-1"><span class="w-[44%] rounded bg-sky-500/60"></span><span class="-ml-3 w-[8%] rounded bg-gradient-to-r from-sky-400/70 to-emerald-400/70"></span><span class="-ml-3 w-[42%] rounded bg-emerald-500/50"></span></div>
+                <div class="flex h-6 gap-1"><span class="wave w-[96%] rounded bg-amber-400/25"></span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Key facts -->
+    <section class="border-b border-white/8 bg-white/[0.015]" aria-label={t('En resumen')}>
+      <dl class="shell grid grid-cols-2 gap-6 py-10 text-center md:grid-cols-4">
+        <div><dt class="text-sm text-slate-400">{t('Costo')}</dt><dd class="mt-1 text-2xl font-semibold text-white">$0</dd></div>
+        <div><dt class="text-sm text-slate-400">{t('Cuentas necesarias')}</dt><dd class="mt-1 text-2xl font-semibold text-white">{t('Ninguna')}</dd></div>
+        <div><dt class="text-sm text-slate-400">{t('Archivos subidos')}</dt><dd class="mt-1 text-2xl font-semibold text-white">{t('Cero')}</dd></div>
+        <div><dt class="text-sm text-slate-400">{t('Exportación')}</dt><dd class="mt-1 text-2xl font-semibold text-white">{t('Hasta 4K 60')}</dd></div>
+      </dl>
+    </section>
+
+    <!-- How it works -->
+    <section id="como-funciona" class="shell scroll-mt-20 py-20">
+      <div class="max-w-2xl">
+        <p class="eyebrow text-sky-300">{t('Cómo funciona')}</p>
+        <h2 class="section-title mt-3">{t('De la idea al video terminado en tres pasos')}</h2>
+        <p class="mt-4 text-lg leading-8 text-slate-300">
+          {t('Todo ocurre en la misma página: grabas, la grabación queda en tu biblioteca y la abres en el editor con un clic. No hay que descargar, convertir ni volver a subir nada.')}
+        </p>
+      </div>
+      <ol class="mt-12 grid gap-4 md:grid-cols-3">
+        {steps.map((step, index) => (
+          <li class="glass relative rounded-[24px] p-6">
+            <span class="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-400/15 font-semibold text-emerald-300">{index + 1}</span>
+            <h3 class="mt-5 text-xl font-semibold text-white">{step.title}</h3>
+            <p class="mt-3 text-sm leading-7 text-slate-400">{step.text}</p>
+          </li>
+        ))}
+      </ol>
+    </section>
+
+    <!-- Features -->
+    <section id="funciones" class="scroll-mt-20 border-y border-white/8 bg-[#050d19]/60">
+      <div class="shell py-20">
+        <div class="max-w-2xl">
+          <p class="eyebrow text-emerald-300">{t('Funciones')}</p>
+          <h2 class="section-title mt-3">{t('Un grabador tipo streaming y un editor de verdad')}</h2>
+          <p class="mt-4 text-lg leading-8 text-slate-300">{t('Las herramientas que esperas de un programa de escritorio, sin instalarlo y sin pagar licencias.')}</p>
+        </div>
+
+        <h3 class="mt-12 text-sm font-semibold uppercase tracking-[0.2em] text-slate-400">{t('Grabador')}</h3>
+        <div class="mt-4 grid gap-4 md:grid-cols-3">
+          {recorderFeatures.map((feature) => (
+            <article class="feature-card">
+              <svg viewBox="0 0 24 24" class="h-6 w-6 text-emerald-300" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" set:html={icons[feature.icon]} />
+              <h4 class="mt-4 text-lg font-semibold text-white">{feature.title}</h4>
+              <p class="mt-2 text-sm leading-7 text-slate-400">{feature.text}</p>
+            </article>
+          ))}
+        </div>
+
+        <h3 class="mt-12 text-sm font-semibold uppercase tracking-[0.2em] text-slate-400">{t('Editor')}</h3>
+        <div class="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {editorFeatures.map((feature) => (
+            <article class="feature-card">
+              <svg viewBox="0 0 24 24" class="h-6 w-6 text-sky-300" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" set:html={icons[feature.icon]} />
+              <h4 class="mt-4 text-lg font-semibold text-white">{feature.title}</h4>
+              <p class="mt-2 text-sm leading-7 text-slate-400">{feature.text}</p>
+            </article>
+          ))}
+        </div>
+        <p class="mt-8 text-sm text-slate-400">
+          {t('¿Quieres el detalle de cada herramienta y todos los atajos?')} <a href={routeFor('help', locale)} class="text-sky-300 underline-offset-4 hover:underline">{t('Lee la guía de uso')}</a>.
+        </p>
+      </div>
+    </section>
+
+    <!-- Demos -->
+    <section id="ejemplos" class="shell scroll-mt-20 py-20" aria-labelledby="ejemplos-title">
+      <div class="max-w-2xl">
+        <p class="eyebrow text-rose-300">{t('Ejemplos')}</p>
+        <h2 id="ejemplos-title" class="section-title mt-3">{t('Lo que puedes crear, en cada formato')}</h2>
+        <p class="mt-4 text-lg leading-8 text-slate-300">
+          {t('Estos videos se hicieron completos en el editor, con sus propias herramientas: una voz natural, subtítulos automáticos reconocidos en el navegador, motion graphics y exportación a MP4. Sin otros programas.')}
+        </p>
+      </div>
+      <figure class="glass mt-12 grid items-center gap-6 rounded-[24px] p-3 lg:grid-cols-[1.6fr_1fr]">
+        <video
+          class="aspect-video w-full rounded-[16px] bg-black"
+          src={`/demos/${motionDemo.slug}.mp4`}
+          poster={`/demos/${motionDemo.slug}.jpg`}
+          controls
+          playsinline
+          preload="none"
+          aria-label={t('Ejemplo: {label}', { label: motionDemo.label })}
+        ></video>
+        <figcaption class="px-3 pb-3 lg:px-4">
+          <span class="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-300">{t('Motion graphics')} · {motionDemo.format}</span>
+          <span class="mt-2 block text-2xl font-semibold text-white">{motionDemo.label}</span>
+          <span class="mt-2 block text-base leading-7 text-slate-300">{motionDemo.text}</span>
+          <span class="mt-3 block text-sm leading-6 text-slate-400">{t('También lo puede crear la IA: pídele «haz un video animado de 15 segundos sobre…» en el panel de IA.')}</span>
+        </figcaption>
+      </figure>
+      <div class="mt-6 grid items-end gap-6 md:grid-cols-[0.62fr_1.6fr_1fr]">
+        {demos.map((demo) => (
+          <figure class="glass rounded-[24px] p-3">
+            <video
+              class={`w-full rounded-[16px] bg-black ${demo.aspect}`}
+              src={`/demos/${demo.slug}.mp4`}
+              poster={`/demos/${demo.slug}.jpg`}
+              controls
+              playsinline
+              preload="none"
+              aria-label={t('Ejemplo {format}: {label}', { format: demo.format, label: demo.label })}
+            ></video>
+            <figcaption class="px-2 pb-1 pt-4">
+              <span class="text-xs font-semibold uppercase tracking-[0.2em] text-slate-400">{demo.format}</span>
+              <span class="mt-1 block text-lg font-semibold text-white">{demo.label}</span>
+              <span class="mt-1 block text-sm leading-6 text-slate-400">{demo.text}</span>
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+      <div class="mt-6 grid gap-6 sm:grid-cols-2 lg:mx-auto lg:max-w-3xl">
+        {storyDemos.map((demo) => (
+          <figure class="glass rounded-[24px] p-3">
+            <video
+              class="aspect-[9/16] w-full rounded-[16px] bg-black"
+              src={`/demos/${demo.slug}.mp4`}
+              poster={`/demos/${demo.slug}.jpg`}
+              controls
+              playsinline
+              preload="none"
+              aria-label={t('Ejemplo {format}: {label}', { format: demo.format, label: demo.label })}
+            ></video>
+            <figcaption class="px-2 pb-1 pt-4">
+              <span class="text-xs font-semibold uppercase tracking-[0.2em] text-rose-300">{t('Nuevo')} · {demo.format}</span>
+              <span class="mt-1 block text-lg font-semibold text-white">{demo.label}</span>
+              <span class="mt-1 block text-sm leading-6 text-slate-400">{demo.text}</span>
+              {demo.slug === 'demo-reel' && reelCredits.length > 0 && (
+                <details class="mt-3 text-xs leading-5 text-slate-500">
+                  <summary class="cursor-pointer text-slate-400">{t('Créditos del video de archivo')}</summary>
+                  <ul class="mt-2 space-y-1 [overflow-wrap:anywhere]">
+                    {reelCredits.map((credit) => <li>{locale === 'en' ? credit.replace('" de ', '" by ') : credit}</li>)}
+                  </ul>
+                </details>
+              )}
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+      <p class="mt-8 text-sm text-slate-400">
+        <a href={routeFor('studio', locale)} class="text-sky-300 underline-offset-4 hover:underline">{t('Crea el tuyo gratis')}</a> {t('o mira en la')} <a href={`${routeFor('help', locale)}#motion`} class="text-sky-300 underline-offset-4 hover:underline">{t('guía')}</a> {t('cómo se arma cada parte.')}
+      </p>
+    </section>
+
+    <!-- Use cases -->
+    <section class="shell py-20" aria-labelledby="usos-title">
+      <div class="grid gap-10 lg:grid-cols-[1fr_1.2fr] lg:items-center">
+        <div>
+          <p class="eyebrow text-violet-300">{t('Para quién')}</p>
+          <h2 id="usos-title" class="section-title mt-3">{t('Para quien explica cosas con video')}</h2>
+          <p class="mt-4 text-lg leading-8 text-slate-300">
+            {t('Docentes, creadores, equipos de producto y soporte que necesitan grabar con cámara y pantalla y dejar el video listo sin depender de software caro ni de un editor profesional.')}
+          </p>
+        </div>
+        <ul class="flex flex-wrap gap-2.5">
+          {useCases.map((useCase) => (
+            <li class="rounded-full border border-white/10 bg-white/[0.03] px-4 py-2 text-sm text-slate-200">{useCase}</li>
+          ))}
+        </ul>
+      </div>
+    </section>
+
+    <!-- Privacy -->
+    <section class="shell pb-20">
+      <div class="privacy-band rounded-[28px] border border-emerald-400/20 p-8 md:p-12">
+        <div class="grid gap-8 md:grid-cols-[auto_1fr] md:items-center">
+          <span class="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-400/15 text-emerald-300">
+            <svg viewBox="0 0 24 24" class="h-7 w-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
+          </span>
+          <div>
+            <h2 class="text-2xl font-semibold text-white md:text-3xl">{t('Tus videos nunca salen de tu equipo')}</h2>
+            <p class="mt-3 max-w-3xl leading-7 text-slate-300">
+              {t('No hay servidor que reciba tus grabaciones ni cuentas que crear, y la analítica de visitas solo se activa si la aceptas. La cámara, el micrófono y la pantalla se procesan en tu navegador y los archivos se guardan en su almacenamiento privado.')}{' '}
+              <a href={routeFor('privacy', locale)} class="text-emerald-300 underline-offset-4 hover:underline">{t('Lee cómo tratamos tus datos')}</a>.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section id="preguntas" class="scroll-mt-20 border-t border-white/8 bg-[#050d19]/60">
+      <div class="shell grid gap-10 py-20 lg:grid-cols-[0.8fr_1.2fr]">
+        <div>
+          <p class="eyebrow text-amber-300">{t('Preguntas frecuentes')}</p>
+          <h2 class="section-title mt-3">{t('Lo que más nos preguntan')}</h2>
+          <p class="mt-4 leading-7 text-slate-400">{t('¿Tienes otra duda? La')} <a href={routeFor('help', locale)} class="text-sky-300 hover:underline">{t('guía de uso')}</a> {t('explica cada herramienta.')}</p>
+        </div>
+        <div class="space-y-3">
+          {FAQ.map((entry) => (
+            <details class="faq group rounded-2xl border border-white/8 bg-white/[0.02] px-5 py-4 open:bg-white/[0.04]">
+              <summary class="flex cursor-pointer list-none items-center justify-between gap-4 text-left font-medium text-white [&::-webkit-details-marker]:hidden">
+                <h3 class="text-base">{t(entry.question)}</h3>
+                <span class="text-xl leading-none text-slate-400 transition-transform group-open:rotate-45" aria-hidden="true">+</span>
+              </summary>
+              <p class="mt-3 text-sm leading-7 text-slate-300">{t(entry.answer)}</p>
+            </details>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- Final CTA -->
+    <section class="shell py-20 text-center">
+      <h2 class="section-title mx-auto max-w-2xl">{t('Tu próximo video empieza con un clic')}</h2>
+      <p class="mx-auto mt-4 max-w-xl text-lg text-slate-300">{t('Abre el estudio, permite la cámara y el micrófono, y pulsa Grabar.')}</p>
+      <div class="mt-8 flex flex-wrap justify-center gap-3">
+        <a href={routeFor('studio', locale)} class="btn-primary !px-6 !py-3.5 text-base">{t('Abrir el estudio')}</a>
+        <a href={routeFor('help', locale)} class="btn-secondary !px-6 !py-3.5 text-base">{t('Leer la guía')}</a>
+      </div>
+    </section>
+  </main>
+
+  <SiteFooter locale={locale} />
+</SiteLayout>

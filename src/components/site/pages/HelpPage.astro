@@ -1,0 +1,408 @@
+---
+import SiteLayout from '../../../layouts/SiteLayout.astro';
+import { routeFor, translator, type Locale } from '../../../i18n';
+import SiteHeader from '../SiteHeader.astro';
+import SiteFooter from '../SiteFooter.astro';
+import { EDITOR_SHORTCUTS, STUDIO_SHORTCUTS } from '../../../features/shortcuts';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = translator(locale);
+
+const title = t('Guía de uso y atajos | Studio Recorder');
+const description =
+  t('Cómo funciona Studio Recorder: grabar pantalla y cámara, editar en la timeline multipista, animar, aplicar efectos, mejorar el audio, exportar y todos los atajos de teclado.');
+
+const toc = [
+  { id: 'como-funciona', label: t('Cómo funciona') },
+  { id: 'requisitos', label: t('Requisitos') },
+  { id: 'grabar', label: t('Grabar') },
+  { id: 'biblioteca', label: t('Biblioteca') },
+  { id: 'editor', label: t('El editor') },
+  { id: 'edicion', label: t('Editar en la timeline') },
+  { id: 'transiciones', label: t('Transiciones') },
+  { id: 'animacion', label: t('Animación') },
+  { id: 'efectos', label: t('Efectos y color') },
+  { id: 'audio', label: t('Audio') },
+  { id: 'texto', label: t('Texto y subtítulos') },
+  { id: 'motion', label: t('Motion graphics') },
+  { id: 'proyectos', label: t('Proyectos y guardado') },
+  { id: 'exportar', label: t('Exportar') },
+  { id: 'ia', label: t('Editar con IA') },
+  { id: 'atajos', label: t('Atajos de teclado') },
+  { id: 'glosario', label: t('Glosario') },
+  { id: 'problemas', label: t('Solución de problemas') },
+];
+
+const glossary = [
+  { term: t('Timeline'), text: t('La línea de tiempo donde ordenas los clips en pistas. De izquierda a derecha avanza el tiempo; las pistas de arriba se dibujan sobre las de abajo.') },
+  { term: t('Playhead'), text: t('La línea roja vertical que marca el fotograma que ves en la vista previa. Casi todo lo que agregas se inserta en el playhead.') },
+  { term: t('Keyframe'), text: t('Un valor guardado en un momento. Con dos o más keyframes, la propiedad se anima de uno a otro.') },
+  { term: t('Ripple'), text: t('Modo en que borrar o insertar un clip mueve los siguientes para no dejar huecos.') },
+  { term: t('Imán'), text: t('Hace que los clips se peguen a bordes, playhead y marcadores cercanos al moverlos.') },
+  { term: t('Capa de ajuste'), text: t('Un clip sin imagen que aplica sus efectos y color a todo lo que está debajo mientras dura.') },
+  { term: t('Croma (chroma key)'), text: t('Vuelve transparente un color, normalmente el verde de un fondo, para poner otra imagen detrás.') },
+  { term: t('LUT .cube'), text: t('Una tabla de color exportada de DaVinci Resolve, Premiere u otras herramientas, que aplica un look completo.') },
+  { term: t('LUFS'), text: t('Unidad de sonoridad percibida. YouTube y Spotify normalizan cerca de −14 LUFS; los podcasts suelen usar −16.') },
+  { term: t('Ducking'), text: t('Bajar automáticamente la música mientras se escucha una voz.') },
+  { term: t('Compresor'), text: t('Reduce la diferencia entre partes fuertes y suaves para que la voz suene pareja.') },
+  { term: t('.srproj'), text: t('Archivo de proyecto de Studio Recorder con la timeline y todos sus medios, para respaldarlo o abrirlo en otro equipo.') },
+];
+
+const problems = [
+  {
+    q: t('El navegador no me pide permiso o no aparece la cámara'),
+    a: t('Revisa el ícono de cámara en la barra de direcciones y permite cámara y micrófono para este sitio. En macOS también debes permitir el navegador en Ajustes del Sistema › Privacidad y seguridad › Cámara, Micrófono y Grabación de pantalla. Luego pulsa «Permitir cámara y micrófono» en el panel Fuentes.'),
+  },
+  {
+    q: t('La grabación no tiene el audio del computador'),
+    a: t('Al elegir qué compartir, activa «Compartir audio». En Chrome y Edge funciona siempre con una pestaña; con la pantalla completa depende del sistema operativo. Firefox y Safari no capturan el audio del sistema: usa el micrófono.'),
+  },
+  {
+    q: t('La exportación tarda tanto como el video'),
+    a: t('Firefox y Safari exportan en tiempo real. En Chrome o Edge el render es acelerado (WebCodecs) y normalmente termina antes que la duración del video.'),
+  },
+  {
+    q: t('Los efectos van lentos en la vista previa'),
+    a: t('Los efectos usan la GPU (WebGL2). Si tu navegador no la ofrece, se calculan con el procesador y la vista previa puede ir más lenta con varios efectos a 1080p o 4K, aunque el video exportado se ve igual. Activa la aceleración por hardware en los ajustes del navegador.'),
+  },
+  {
+    q: t('Me quedo sin espacio o desaparecieron mis grabaciones'),
+    a: t('Las grabaciones viven en el almacenamiento del navegador. Pulsa «Evitar que el navegador lo borre» en la biblioteca, borra lo que no uses y exporta tus proyectos importantes como .srproj. Borrar los datos del sitio elimina también las grabaciones.'),
+  },
+  {
+    q: t('Una tecla de atajo no responde'),
+    a: t('Los atajos no funcionan mientras escribes en un campo de texto. Haz clic en la timeline o pulsa Esc y vuelve a intentarlo. Pulsa ? dentro de la app para ver la lista.'),
+  },
+];
+
+const breadcrumbSchema = {
+  '@type': 'BreadcrumbList',
+  itemListElement: [
+    { '@type': 'ListItem', position: 1, name: t('Inicio'), item: new URL(routeFor('home', locale), Astro.site).toString() },
+    { '@type': 'ListItem', position: 2, name: t('Guía de uso'), item: new URL(routeFor('help', locale), Astro.site).toString() },
+  ],
+};
+
+const glossarySchema = {
+  '@type': 'DefinedTermSet',
+  name: t('Glosario de Studio Recorder'),
+  hasDefinedTerm: glossary.map((entry) => ({ '@type': 'DefinedTerm', name: entry.term, description: entry.text })),
+};
+
+const allShortcutGroups = [...STUDIO_SHORTCUTS.map((group) => ({ ...group, title: t('Estudio: {v0}', { v0: t(group.title).toLowerCase() }) })), ...EDITOR_SHORTCUTS.map((group) => ({ ...group, title: t('Editor: {v0}', { v0: t(group.title).toLowerCase() }) }))];
+---
+
+<SiteLayout locale={locale} route="help" title={title} description={description} schema={[breadcrumbSchema, glossarySchema]}>
+  <SiteHeader current="help" locale={locale} />
+
+  <main class="shell py-12 md:py-16">
+    <nav aria-label={t('Ruta')} class="text-sm text-slate-400">
+      <a href={routeFor('home', locale)} class="hover:text-white">{t('Inicio')}</a> <span aria-hidden="true">/</span> <span class="text-slate-200">{t('Guía de uso')}</span>
+    </nav>
+
+    <header class="mt-6 max-w-3xl">
+      <p class="eyebrow text-emerald-300">{t('Guía de uso')}</p>
+      <h1 class="mt-3 text-4xl font-semibold tracking-tight text-white md:text-5xl">{t('Cómo usar Studio Recorder')}</h1>
+      <p class="mt-5 text-lg leading-8 text-slate-300">
+        {t('Todo lo que necesitas para grabar, editar y exportar tus videos. Dentro de la app, pasa el puntero sobre cualquier botón para ver qué hace y pulsa')} <kbd class="rounded border border-white/15 bg-slate-950/60 px-1.5 font-mono text-sm">?</kbd> {t('para ver los atajos.')}
+      </p>
+      <div class="mt-6 flex flex-wrap gap-3">
+        <a href={routeFor('studio', locale)} class="btn-primary">{t('Abrir el estudio')}</a>
+        <a href="#atajos" class="btn-secondary">{t('Ver atajos')}</a>
+      </div>
+    </header>
+
+    <div class="mt-12 grid gap-10 lg:grid-cols-[220px_1fr]">
+      <aside class="lg:sticky lg:top-24 lg:self-start">
+        <nav aria-label={t('Contenido de la guía')} class="rounded-2xl border border-white/8 bg-white/[0.02] p-4">
+          <p class="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">{t('En esta guía')}</p>
+          <ol class="mt-3 space-y-1 text-sm">
+            {toc.map((entry) => (
+              <li><a href={`#${entry.id}`} class="block rounded-lg px-2 py-1.5 text-slate-300 hover:bg-white/5 hover:text-white">{entry.label}</a></li>
+            ))}
+          </ol>
+        </nav>
+      </aside>
+
+      <article class="prose-site min-w-0 max-w-3xl">
+        <section id="como-funciona" class="scroll-mt-24">
+          <h2 class="!mt-0">{t('Cómo funciona')}</h2>
+          <p>
+            {t('Studio Recorder es una aplicación web que corre completa en tu navegador. Tiene tres partes conectadas:')}
+          </p>
+          <ul>
+            <li><strong>{t('Estudio:')}</strong> {t('el set de grabación. Combina en vivo tu pantalla, tu cámara y tu audio en un solo video, con la cámara en la posición y forma que elijas.')}</li>
+            <li><strong>{t('Biblioteca:')}</strong> {t('cada grabación se guarda sola en el almacenamiento privado del navegador, en tu equipo.')}</li>
+            <li><strong>{t('Editor:')}</strong> {t('una timeline multipista para cortar, ordenar, animar, agregar texto, música y efectos, y exportar el video final.')}</li>
+          </ul>
+          <p>
+            {t('No hay servidor que reciba tus videos: la captura usa las APIs del navegador (getDisplayMedia, getUserMedia, Web Audio), la composición se dibuja en un canvas, los efectos se calculan en tu GPU con WebGL2 y la exportación usa WebCodecs. Por eso funciona sin cuenta y tus archivos no salen de tu equipo.')}
+          </p>
+        </section>
+
+        <section id="requisitos" class="scroll-mt-24">
+          <h2>{t('Requisitos')}</h2>
+          <ul>
+            <li><strong>{t('Un computador')}</strong> {t('con Windows, macOS, Linux o ChromeOS. Los celulares no permiten capturar la pantalla.')}</li>
+            <li><strong>{t('Chrome o Edge actualizados')}</strong> {t('para la mejor experiencia: exportación acelerada y audio del sistema. Firefox y Safari graban y editan, pero exportan en tiempo real.')}</li>
+            <li><strong>{t('Permisos')}</strong> {t('de cámara, micrófono y captura de pantalla para este sitio (el navegador los pide la primera vez).')}</li>
+            <li><strong>{t('Espacio en disco:')}</strong> {t('los videos se guardan en el navegador. Cada minuto de grabación ocupa unos 30 MB.')}</li>
+          </ul>
+        </section>
+
+        <section id="grabar" class="scroll-mt-24">
+          <h2>{t('Grabar')}</h2>
+          <h3>{t('1. Elige qué compartir')}</h3>
+          <p>{t('En el panel')} <strong>{t('Fuentes')}</strong> {t('pulsa')} <strong>{t('Elegir pantalla')}</strong> {t('y selecciona la pantalla completa, una ventana o una pestaña. Si quieres el sonido del computador, activa «Compartir audio» en ese mismo diálogo.')}</p>
+          <h3>{t('2. Activa la cámara y el micrófono')}</h3>
+          <p>{t('Pulsa')} <strong>{t('Permitir cámara y micrófono')}</strong> {t('y elige los dispositivos en las listas. Con los controles de volumen ajustas cuánto se oye el micrófono y cuánto el sistema.')}</p>
+          <h3>{t('3. Ajusta el set')}</h3>
+          <ul>
+            <li><strong>{t('Cámara:')}</strong> {t('forma circular, cuadrada o vertical, color de borde, espejo y tamaño. Arrástrala sobre la vista previa o usa')} <kbd>{t('Alt')}</kbd> + <kbd>1</kbd>…<kbd>8</kbd> {t('para llevarla a esquinas y bordes.')}</li>
+            <li><strong>{t('Salida:')}</strong> {t('formato 16:9, 9:16, 1:1 o 4:5, y si el puntero del mouse se ve siempre, solo al moverlo o nunca.')}</li>
+          </ul>
+          <h3>{t('4. Graba')}</h3>
+          <p>{t('Pulsa')} <strong>{t('Grabar')}</strong> o <kbd>{t('Ctrl/Cmd')}</kbd> + <kbd>R</kbd>{t('. Durante la grabación,')} <kbd>{t('Espacio')}</kbd> {t('pausa y reanuda. Al detenerla, el video se guarda en la biblioteca y puedes abrirlo en el editor o descargarlo tal cual.')}</p>
+        </section>
+
+        <section id="biblioteca" class="scroll-mt-24">
+          <h2>{t('Biblioteca')}</h2>
+          <p>{t('La pestaña')} <strong>{t('Biblioteca')}</strong> {t('muestra tus grabaciones con miniatura, duración y tamaño. Desde ahí puedes abrir cada una en el editor, descargar el archivo original o eliminarla. La barra de almacenamiento indica cuánto espacio usa el sitio; pulsa')} <strong>{t('Evitar que el navegador lo borre')}</strong> {t('para pedir almacenamiento persistente.')}</p>
+        </section>
+
+        <section id="editor" class="scroll-mt-24">
+          <h2>{t('El editor')}</h2>
+          <p>{t('La pantalla del editor tiene cuatro zonas:')}</p>
+          <ul>
+            <li><strong>{t('Panel lateral')}</strong> {t('(izquierda): Medios, Audio, Texto, Subtítulos, Transiciones, Efectos y Proyectos. Desde Medios importas videos, audios e imágenes de tu equipo o los sueltas directamente.')}</li>
+            <li><strong>{t('Vista previa')}</strong> {t('(centro): muestra el fotograma del playhead. Puedes mover y escalar los clips arrastrándolos aquí. Los botones de abajo activan guías y zonas seguras, un monitor en segunda pantalla y la pantalla completa.')}</li>
+            <li><strong>{t('Inspector')}</strong> {t('(derecha): todas las propiedades del clip seleccionado, agrupadas en secciones que se abren y cierran: transformar, animación, recorte, máscara, audio, ecualizador, velocidad, transiciones, color y efectos.')}</li>
+            <li><strong>{t('Timeline')}</strong> {t('(abajo): las pistas con los clips, la regla con marcadores y la barra de herramientas.')}</li>
+          </ul>
+          <p>{t('Cada botón explica lo que hace al pasar el puntero sobre él, y el botón')} <strong>?</strong> {t('de la barra superior abre la lista de atajos.')}</p>
+        </section>
+
+        <section id="edicion" class="scroll-mt-24">
+          <h2>{t('Editar en la timeline')}</h2>
+          <ul>
+            <li><strong>{t('Agregar:')}</strong> {t('arrastra un medio desde el panel a una pista, o pulsa')} <strong>+</strong> {t('en su miniatura para insertarlo en el playhead.')}</li>
+            <li><strong>{t('Mover:')}</strong> {t('arrastra el clip. En modo')} <strong>{t('Libre')}</strong> {t('queda exactamente donde lo sueltas, alineado al fotograma; en modo')} <strong>{t('Ripple')}</strong> {t('los demás clips se desplazan para no dejar huecos. Con el clip seleccionado,')} <kbd>{t('Alt')}</kbd> + <kbd>←</kbd>/<kbd>→</kbd> {t('lo mueve un fotograma.')}</li>
+            <li><strong>{t('Recortar:')}</strong> {t('arrastra el borde izquierdo o derecho del clip.')}</li>
+            <li><strong>{t('Cortar:')}</strong> <kbd>S</kbd> {t('corta el clip seleccionado en el playhead; con la cuchilla (')}<kbd>C</kbd>{t(') haces clic donde quieras cortar.')}</li>
+            <li><strong>{t('Congelar cuadro:')}</strong> {t('con un clip de video seleccionado,')} <kbd>{t('Shift')}</kbd> + <kbd>F</kbd> (o <strong>{t('FRZ')}</strong> {t('en la barra) deja fijo el cuadro del playhead por 2 segundos; en el inspector puedes elegir otra duración. Lo que viene después se corre ese mismo tiempo en todas las pistas, así los subtítulos y la música siguen sincronizados.')}</li>
+            <li><strong>{t('Zoom automático:')}</strong> {t('en una grabación de pantalla, el botón')} <strong>{t('Zoom automático')}</strong> {t('del inspector busca dónde cambia la imagen (un clic que abre un menú, escribir en un campo) y acerca la cámara ahí, con un paneo suave, y vuelve a la vista completa al desplazarte o cambiar de ventana. Elige la intensidad (suave, media o fuerte); el resultado son keyframes de escala y posición que puedes ajustar o quitar.')}</li>
+            <li><strong>{t('Herramientas avanzadas:')}</strong> {t('rodar corte (')}<kbd>B</kbd>{t(') mueve el punto de corte entre dos clips; deslizar contenido (')}<kbd>Y</kbd>{t(') cambia qué parte del video muestra un clip sin moverlo; deslizar clip (')}<kbd>U</kbd>{t(') lo mueve entre sus vecinos sin cambiar la duración total.')}</li>
+            <li><strong>{t('Imán:')}</strong> <kbd>N</kbd> {t('lo activa o desactiva. Los clips se pegan a bordes, playhead y marcadores de todas las pistas.')}</li>
+            <li><strong>{t('Rango de entrada y salida:')}</strong> {t('marca')} <kbd>I</kbd> {t('y')} <kbd>O</kbd> {t('para quitar ese tramo (')}<kbd>;</kbd> {t('deja el hueco,')} <kbd>'</kbd> {t('lo cierra) o exportar solo esa parte.')}</li>
+            <li><strong>{t('Marcadores:')}</strong> <kbd>M</kbd> {t('agrega uno en el playhead; doble clic para cambiarle nombre y color.')}</li>
+            <li><strong>{t('Posición exacta:')}</strong> {t('escribe un tiempo en el campo de timecode (por ejemplo')} <code>00:00:12:15</code>, <code>12.5</code> o <code>45f</code>{t(') y pulsa Enter.')}</li>
+            <li><strong>{t('Deshacer:')}</strong> <kbd>{t('Ctrl/Cmd')}</kbd> + <kbd>Z</kbd>{t('; rehacer con')} <kbd>{t('Shift')}</kbd> {t('agregado.')}</li>
+          </ul>
+        </section>
+
+        <section id="transiciones" class="scroll-mt-24">
+          <h2>{t('Transiciones')}</h2>
+          <p>{t('Para pasar de un clip a otro con una transición,')} <strong>{t('superpón el comienzo de un clip sobre el final del anterior en la misma pista')}</strong>{t(': la zona superpuesta se convierte en la transición (disolvencia por defecto). Doble clic sobre ella cambia el tipo y sus bordes cambian la duración.')}</p>
+          <p>{t('Desde el panel Transiciones también puedes aplicar entradas y salidas a un clip suelto, o convertir todos los cortes de una pista en disolvencias con un botón. Hay fundidos, disolvencias, deslizamientos, barridos, zoom y desenfoque.')}</p>
+        </section>
+
+        <section id="animacion" class="scroll-mt-24">
+          <h2>{t('Animación')}</h2>
+          <p>{t('Casi todas las propiedades del inspector tienen un')} <strong>{t('rombo')}</strong>{t(': púlsalo para guardar un keyframe con el valor actual en el playhead. Mueve el playhead, cambia el valor y se crea otro keyframe; el clip se anima entre ambos.')}</p>
+          <ul>
+            <li>{t('Los keyframes se ven como rombos sobre el clip en la timeline y se pueden arrastrar.')}</li>
+            <li>{t('La sección')} <strong>{t('Curvas')}</strong> {t('ajusta la aceleración entre keyframes con tiradores bezier o presets (suave, acelerar, frenar, rebote).')}</li>
+            <li>{t('La sección')} <strong>{t('Animación')}</strong> {t('agrega animaciones listas de entrada, salida y énfasis que generan keyframes editables.')}</li>
+            <li><strong>{t('Máscara')}</strong> {t('muestra solo una zona del clip (rectángulo o elipse) y')} <strong>{t('Recorte')}</strong> {t('oculta sus bordes; ambos se pueden animar.')}</li>
+          </ul>
+        </section>
+
+        <section id="efectos" class="scroll-mt-24">
+          <h2>{t('Efectos y color')}</h2>
+          <p>{t('Cada clip tiene una')} <strong>{t('pila de efectos')}</strong> {t('que se aplica de arriba hacia abajo: croma, LUT .cube, curvas RGB, ruedas lift/gamma/gain, nitidez, grano, glitch, pixelado, sombra, resplandor y contorno. Puedes desactivarlos, reordenarlos y animar sus parámetros con el rombo.')}</p>
+          <ul>
+            <li><strong>{t('Looks y filtros:')}</strong> {t('en el panel Efectos aplicas un estilo de color con un clic. Los ajustes finos (brillo, contraste, saturación, temperatura, viñeta) están en el inspector.')}</li>
+            <li><strong>{t('Modos de fusión:')}</strong> {t('multiplicar, trama, superponer y otros, para mezclar un clip con lo que hay debajo.')}</li>
+            <li><strong>{t('Capa de ajuste:')}</strong> {t('un clip que aplica sus efectos a todas las pistas de abajo mientras dura. Ideal para dar el mismo color a varias tomas.')}</li>
+          </ul>
+          <h3 id="secuencias">{t('Varias secuencias en un proyecto')}</h3>
+          <p>{t('Un proyecto puede tener varias')} <strong>{t('secuencias')}</strong>{t(': líneas de tiempo independientes que comparten la biblioteca de medios, por ejemplo la versión larga para YouTube y el corte vertical para Shorts y Reels. Se ven como pestañas sobre la timeline. Con')} <strong>{t('+ Secuencia')}</strong> {t('duplicas la abierta (con sus clips, efectos, subtítulos y mezcla), en el mismo formato o directamente en 9:16, 1:1, 4:5 o 16:9, o empiezas una vacía. Haz clic en una pestaña para abrirla, doble clic para cambiarle el nombre y la')} <strong>×</strong> {t('para eliminarla. Cada secuencia tiene su propio formato y su propio historial de deshacer, y la exportación genera la secuencia abierta. Todas se guardan con el proyecto y viajan en el archivo .srproj. La IA las maneja con')} <code>{t('list_sequences')}</code>, <code>{t('create_sequence')}</code>, <code>{t('open_sequence')}</code>, <code>{t('rename_sequence')}</code> {t('y')} <code>{t('delete_sequence')}</code>.</p>
+
+          <h3 id="proxies">{t('Proxies (videos 4K y 60 fps)')}</h3>
+          <p>{t('Los videos pesados (4K, 1440p o 1080p a más de 40 cuadros por segundo) se ven en la vista previa desde una')} <strong>{t('copia liviana de 720p')}</strong> {t('que el editor crea en tu navegador apenas los importas. Así la reproducción y el arrastre del cabezal van fluidos. El botón')} <strong>{t('Proxy')}</strong> {t('sobre la vista previa muestra el avance y los activa o desactiva. La exportación usa siempre el archivo original, en su calidad completa. La copia queda guardada junto al medio, así que no se vuelve a crear al abrir el proyecto, y se borra cuando el medio deja de usarse. La IA los controla con')} <code>{t('set_proxies')}</code>.</p>
+
+          <h3 id="scopes">{t('Scopes de color')}</h3>
+          <p>{t('En')} <strong>{t('Efectos → Scopes de color')}</strong> {t('ves la')} <strong>{t('forma de onda')}</strong> {t('(brillo de cada columna, de 0 a 100), el')} <strong>{t('vectorscopio')}</strong> {t('(tono y saturación; la línea amarilla marca el tono de piel) y el')} <strong>{t('histograma RGB')}</strong> {t('del cuadro que está en la vista previa, con todo el color y los efectos aplicados. Se actualizan solos mientras reproduces y avisan si hay blancos quemados o negros aplastados.')}</p>
+        </section>
+
+        <section id="audio" class="scroll-mt-24">
+          <h2>{t('Audio')}</h2>
+          <ul>
+            <li><strong>{t('Línea de volumen:')}</strong> {t('la línea amarilla sobre cada clip de audio o video. Arrástrala para subir o bajar el volumen y usa')} <kbd>{t('Alt')}</kbd> {t('+ clic para agregar puntos y hacer subidas o bajadas.')}</li>
+            <li><strong>{t('Normalizar:')}</strong> {t('mide el clip y ajusta la ganancia a un pico de −1 dB o a −14, −16 o −23 LUFS, sin pasar nunca de −1 dB de pico.')}</li>
+            <li><strong>{t('Ecualizador y dinámica:')}</strong> {t('graves, medios y agudos, filtro de ruido (pasa altos) y compresor.')}</li>
+            <li><strong>{t('Ducking:')}</strong> {t('baja la música automáticamente mientras hay voz. Actívalo en un clip desde el inspector o en una pista entera desde su control de volumen.')}</li>
+            <li><strong>{t('Pistas:')}</strong> {t('cada pista tiene volumen, paneo, silencio y solo.')}</li>
+            <li><strong>{t('Reducir ruido de la voz:')}</strong> {t('en el inspector de un clip de video o audio, bajo Normalizar. Quita zumbidos, ventiladores y ruido de fondo con RNNoise, dentro de tu navegador, y deja una copia limpia en una pista de voz (el original queda silenciado, no se borra). La IA lo hace con')} <code>{t('denoise_voice')}</code>.</li>
+            <li><strong>{t('Salida de audio:')}</strong> {t('en Chrome y Edge, el selector 🔈 bajo la timeline elige los parlantes o audífonos por los que suena la vista previa. Si los desconectas, vuelve a la salida del sistema. No cambia el video exportado.')}</li>
+          </ul>
+          <h3 id="efectos-de-sonido">{t('Efectos de sonido')}</h3>
+          <p>{t('En')} <strong>{t('Audio → Efectos de sonido')}</strong> {t('hay nueve sonidos creados en tu navegador (gratis, sin créditos ni descargas): whoosh, swipe, pop, clic, golpe, ding, éxito, subida y tecleo. Escúchalos con ▶ y agrégalos en el playhead con su nombre.')} <strong>{t('Poner efectos automáticos')}</strong> {t('pone un whoosh en cada corte, un golpe en el gancho, una campana en la llamada a la acción y pops, clics y tecleo cuando aparecen íconos, checks y chats de las escenas; si lo vuelves a pulsar, reemplaza los anteriores. La IA usa')} <code>{t('add_sfx')}</code> {t('y')} <code>{t('auto_sfx')}</code>.</p>
+          <h3 id="voz-desde-texto">{t('Voz desde texto')}</h3>
+          <p>{t('En')} <strong>{t('Audio → Voz desde texto')}</strong> {t('escribe un guion, elige la voz y la velocidad y pulsa')} <strong>{t('Generar voz en el playhead')}</strong>{t(': una voz natural en español lo lee y queda como clip en la pista')} <strong>{t('A3 Voz')}</strong>{t('. Los números se leen en palabras. Después puedes subtitularla con')} <a href="#subtitulos-automaticos">{t('Subtítulos automáticos')}</a>.</p>
+          <p>{t('Es')} <strong>{t('gratis y privado')}</strong>{t(': la voz (Piper, de código abierto) se genera en tu navegador y el texto no sale de tu equipo. La primera vez se descarga la voz (entre 63 y 114 MB) y luego queda guardada. Una IA también puede ponerla con la herramienta')} <code>{t('add_voiceover')}</code>.</p>
+          <p>{t('Hay cuatro voces:')} <strong>{t('Latino · hombre')}</strong> {t('(Apache-2.0),')} <strong>{t('Argentina · mujer')}</strong> {t('(CC BY-SA 4.0),')} <strong>{t('España · mujer')}</strong> {t('(CC BY 3.0) y')} <strong>{t('España · hombre')}</strong> {t('(CC0); las de España pronuncian la c y la z como en España. Si publicas audio con la voz de Argentina o la de España mujer, su licencia pide dar crédito: el panel muestra el texto.')}</p>
+        </section>
+
+        <section id="texto" class="scroll-mt-24">
+          <h2>{t('Texto y subtítulos')}</h2>
+          <p>{t('El panel')} <strong>{t('Texto')}</strong> {t('tiene plantillas de títulos, tercios inferiores y textos libres. En el inspector cambias tipografía, colores, caja de fondo, borde y sombra; la propiedad «Revelar texto» crea el efecto máquina de escribir.')}</p>
+          <p>{t('El panel')} <strong>{t('Subtítulos')}</strong> {t('crea subtítulos en el playhead, importa archivos SRT o VTT y exporta los tuyos en ambos formatos. «Usar el estilo de este subtítulo en todos» unifica el formato.')}</p>
+          <h3 id="subtitulos-automaticos">{t('Subtítulos automáticos')}</h3>
+          <p>{t('En')} <strong>{t('Subtítulos → Subtítulos automáticos')}</strong> {t('elige un estilo (')}<strong>{t('Clásico')}</strong>, <strong>{t('Karaoke')}</strong> o <strong>{t('Palabra por palabra')}</strong>{t('), el idioma y la calidad, y pulsa')} <strong>{t('Generar subtítulos desde la voz')}</strong>{t('. El editor reconoce lo que se dice en el clip seleccionado (o, si no hay ninguno, en el video principal) y crea los subtítulos sincronizados palabra por palabra. En formato vertical quedan por encima de los botones de Reels y TikTok. Marca')} <strong>{t('Resaltar palabras clave')}</strong> {t('para que la palabra más importante de cada subtítulo (una cifra, o la palabra con más peso) aparezca en una caja de color, como en los shorts explicativos. En')} <strong>{t('Texto animado')}</strong> {t('puedes cambiar esas palabras (separadas por comas) y el color de la caja, en subtítulos y en cualquier texto; al aplicar un estilo de video, la caja toma su color de acento.')}</p>
+          <p>{t('Es')} <strong>{t('gratis y privado')}</strong>{t(': el reconocimiento (Whisper) corre en tu navegador y el audio no sale de tu equipo. La primera vez se descarga el modelo (unos 80 MB en Rápido o 230 MB en Preciso) y luego queda guardado. Con GPU (WebGPU) es mucho más rápido. Si vuelves a generarlos, se reemplazan los subtítulos automáticos anteriores.')}</p>
+          <h3 id="transcripcion">{t('Editar por texto')}</h3>
+          <p>{t('El panel')} <strong>{t('Transcripción')}</strong> {t('muestra lo que se dice como un texto. Haz clic en una palabra para ir a ese momento; con')} <kbd>{t('Mayús')}</kbd> {t('+ clic seleccionas un tramo, y')} <strong>{t('Quitar selección')}</strong> {t('corta ese tiempo del video (en todas las pistas no bloqueadas) y junta lo que queda.')} <strong>{t('Quitar muletillas')}</strong> {t('corta de una vez los «eh», «em», «mm» y los «este» o «bueno» dichos entre pausas, marcados en amarillo.')} <strong>{t('Copiar texto')}</strong> {t('sirve para pedirle a Claude, Gemini o ChatGPT un título, una descripción o los mejores momentos.')}</p>
+          <p>{t('En el inspector,')} <strong>{t('Texto animado')}</strong> {t('anima un texto letra por letra, palabra por palabra o por líneas: rebote, subir, impacto, enfoque, máquina de escribir y más, con movimiento continuo (onda, flotar, pulso) y')} <strong>{t('resaltado tipo karaoke')}</strong> {t('de la palabra que se está diciendo, ideal para subtítulos de reels. Pasa el mouse sobre cada estilo para verlo.')}</p>
+        </section>
+
+        <section id="motion" class="scroll-mt-24">
+          <h2>{t('Motion graphics')}</h2>
+          <p>{t('El panel')} <strong>{t('Motion')}</strong> {t('tiene plantillas animadas: título palabra por palabra, tercio inferior, gancho de reel, contador, llamada a la acción, lista de pasos, destacar una zona de la pantalla y barra de progreso. También tiene')} <strong>{t('escenas ilustradas')}</strong> {t('para videos explicativos sin grabar nada: icono grande con titular, tarjetas con iconos (empieza un texto con «✓ » para marcarlo como listo o con «✗ » para tacharlo), chat en un celular que se escribe solo, lista que se marca, flujo de pasos con flechas, antes y después y un')} <strong>{t('presentador')}</strong> {t('en caricatura que habla y señala una tarjeta (en el inspector cambias su pose: habla, señala, saluda, piensa o celebra; su cara y el color de su polera). Usan 150 iconos de línea de')} <strong>{t('Lucide')}</strong> {t('(licencia ISC, gratis, sin crédito obligatorio); el icono de cada tarjeta se elige solo según el texto o lo cambias en el inspector. Cada tarjeta muestra su animación al pasar el mouse y se adapta al formato del proyecto (16:9, 9:16, 1:1 o 4:5).')}</p>
+          <ul>
+            <li>{t('Al agregarla, el inspector muestra cada')} <strong>{t('elemento')}</strong> {t('del gráfico: cambia su texto, color, tamaño, cuándo aparece y se va, y su animación de entrada, salida y movimiento.')}</li>
+            <li>{t('Para mover o escalar todo el gráfico, arrástralo en la vista previa o usa')} <strong>{t('Transformar')}</strong>{t('; también acepta keyframes, efectos y transiciones como cualquier clip.')}</li>
+            <li>{t('Todo se dibuja en tu navegador: se ve igual en la vista previa y en el video exportado.')}</li>
+            <li>{t('Una IA puede crear gráficos con plantillas o diseñarlos elemento por elemento (herramientas')} <code>{t('add_motion')}</code>, <code>{t('update_motion_element')}</code> {t('y')} <code>{t('set_text_animation')}</code>).</li>
+          </ul>
+          <h3>{t('Escenas 3D animadas')}</h3>
+          <p>{t('El botón')} <strong>{t('Agregar escena 3D')}</strong> {t('pone una escena de ejemplo: un pueblo en 3D con estilo de caricatura, dos personajes que caminan, hablan y cambian de expresión, y una cámara que se mueve sola (toma amplia, acercamiento, corte con destello). Es la base para videos animados de historias, como los que se hacen con Claude, Gemini o ChatGPT.')}</p>
+          <ul>
+            <li>{t('Pídele cambios a la IA: el mundo (pueblo, parque, habitación o vacío), la luz (día, atardecer o noche), los objetos, los personajes con sus colores, sombreros y 12 expresiones, y las tomas de cámara (herramientas')} <code>{t('add_story_scene')}</code> {t('y')} <code>{t('update_story_scene')}</code>).</li>
+            <li>{t('Encima puedes poner textos animados, subtítulos y voz como en cualquier clip.')}</li>
+            <li>{t('El motor 3D (three.js) se descarga solo la primera vez que usas una escena, y todo se dibuja en tu navegador.')}</li>
+          </ul>
+                  <h3 id="estilos">{t('Estilos de video')}</h3>
+          <p>{t('Arriba del panel')} <strong>{t('Motion')}</strong>, <strong>{t('Estilo del video')}</strong> {t('le da al video completo un look de una sola vez: colores, tipografía, cómo entran los textos y las formas, transiciones, subtítulos, un fondo animado (si no hay video grabado) y un acabado de color y efectos. Hay 21: Collage, Futurista, Minimal, Neón, Retro VHS, Editorial, Cómic pop, Documental, 8-bit, Papel pastel, Brutalista, Lujo, Corporativo, Vaporwave, Pizarra, Orgánico, Cristal, Tipográfico, Infantil, Terminal hacker y Deportivo. Puedes probar varios: cada uno reemplaza al anterior y se deshace con')} <kbd>{t('Ctrl/Cmd')}</kbd> + <kbd>Z</kbd>.</p>
+          <p>{t('La IA también los usa: en')} <strong>{t('IA → Crear un video')}</strong> {t('elige el estilo, o pídele «haz un video animado estilo collage». Las herramientas son')} <code>{t('list_video_styles')}</code> {t('y')} <code>{t('apply_video_style')}</code>.</p>
+
+          <h3 id="stickers">{t('Stickers animados y Lottie')}</h3>
+          <p>{t('En el panel')} <strong>{t('Motion')}</strong>, <strong>{t('Stickers animados')}</strong> {t('tiene los 881 emoji animados de Google (Noto Emoji). Búscalos por el emoji o por su nombre en inglés (fire, heart, party) y haz clic para agregarlos en el playhead. Su licencia es')} <strong>{t('CC BY 4.0')}</strong>{t(': puedes usarlos gratis en tus videos, también comerciales, dando crédito; el editor agrega el crédito solo y la IA lo entrega con')} <code>{t('get_credits')}</code>{t(', listo para la descripción del video.')}</p>
+          <p>{t('Cada sticker es un gráfico de motion: arrástralo en la vista previa para moverlo o escalarlo y, en el inspector, cambia su entrada, salida, movimiento, velocidad y si se repite. Con')} <strong>{t('Importar animación Lottie (.json)')}</strong> {t('agregas cualquier animación que tengas, por ejemplo de LottieFiles; revisa su licencia. Por seguridad, las animaciones con expresiones (código dentro del archivo) se dibujan sin ellas. La IA los agrega con')} <code>{t('find_stickers')}</code> {t('y')} <code>{t('add_sticker')}</code>.</p>
+        </section>
+
+        <section id="proyectos" class="scroll-mt-24">
+          <h2>{t('Proyectos y guardado')}</h2>
+          <ul>
+            <li>{t('El editor guarda un')} <strong>{t('borrador automático')}</strong> {t('mientras trabajas. Si cierras la pestaña, la próxima vez te ofrece recuperarlo.')}</li>
+            <li><strong>{t('Guardar')}</strong> {t('crea un proyecto con nombre en el navegador, con sus medios, pistas, marcadores y efectos. Lo abres desde el panel Proyectos.')}</li>
+            <li><strong>{t('Exportar .srproj')}</strong> {t('descarga el proyecto con todos sus medios en un solo archivo, para respaldarlo o abrirlo en otro equipo con')} <strong>{t('Importar .srproj')}</strong>.</li>
+          </ul>
+        </section>
+
+        <section id="exportar" class="scroll-mt-24">
+          <h2>{t('Exportar')}</h2>
+          <p>{t('Pulsa')} <strong>{t('Exportar')}</strong> {t('en la barra superior y elige:')}</p>
+          <ul>
+            <li><strong>{t('Formato:')}</strong> {t('MP4 (H.264 + AAC), el más compatible con redes sociales y reproductores, o WebM (VP9 + Opus) para la web.')}</li>
+            <li><strong>{t('Resolución y fotogramas:')}</strong> {t('720p, 1080p o 4K a 24, 30 o 60 fps (en Chrome y Edge).')}</li>
+            <li><strong>{t('Qué exportar:')}</strong> {t('la timeline completa o solo el rango entre entrada y salida.')}</li>
+          </ul>
+          <p>{t('El video se descarga al terminar. Se exporta sin marca de agua.')}</p>
+          <h3 id="portada">{t('Portada para redes')}</h3>
+          <p>{t('En el diálogo')} <strong>{t('Exportar')}</strong>, <strong>{t('Descargar portada')}</strong> {t('crea una imagen JPG (1080 px) del cuadro donde está el playhead, sin subtítulos y con un título grande opcional; la última línea va sobre una caja de color. Súbela como miniatura en YouTube Shorts, TikTok o Reels. La IA usa')} <code>{t('export_cover')}</code> {t('y, con')} <code>{t('export_post_copy')}</code>{t(', descarga un texto con el título, la descripción y los hashtags para cada red.')}</p>
+          <h3 id="otro-editor">{t('Abrir en otro editor (FCPXML y EDL)')}</h3>
+          <p>{t('En el mismo diálogo,')} <strong>{t('Abrir en otro editor')}</strong> {t('descarga la timeline para seguir en un programa profesional:')}</p>
+          <ul>
+            <li><strong>{t('FCPXML')}</strong> {t('(DaVinci Resolve, Final Cut Pro y Premiere): todas las pistas, cortes, velocidad, volumen y textos.')}</li>
+            <li><strong>{t('EDL')}</strong> {t('(Premiere, Avid, DaVinci): solo los cortes de la pista de video principal.')}</li>
+          </ul>
+          <p>{t('Marca')} <strong>{t('Incluir los archivos de medios')}</strong> {t('para descargar también cada video, audio e imagen con el nombre que usa la timeline; guárdalos en la misma carpeta y, si el otro programa lo pide, vuelve a vincularlos. Los motion graphics, las capas de ajuste, los efectos y los keyframes no pasan: para eso exporta el video. La IA lo hace con')} <code>{t('export_timeline')}</code>.</p>
+        </section>
+
+        <section id="ia" class="scroll-mt-24">
+          <h2>{t('Editar con IA')}</h2>
+          <p>{t('Claude, Gemini, ChatGPT u otro asistente, el que tú elijas, pueden editar tu proyecto con las mismas herramientas que usas tú: transcribir y subtitular, cortar palabras o pausas, agregar títulos y motion graphics, aplicar efectos, transiciones y animaciones, normalizar el audio y exportar. Cada cambio que hace la IA se deshace con')} <kbd>{t('Ctrl/Cmd')}</kbd> + <kbd>Z</kbd>{t(', igual que uno tuyo. Abre el panel')} <strong>{t('IA')}</strong> {t('en la barra lateral, escribe lo que quieres o elige una sugerencia («Subtítulos de reel», «Limpiar la voz», «Estructura de reel»...).')}</p>
+          <h3>{t('Señalar y pedir')}</h3>
+          <p>{t('Para pedir algo sobre una parte concreta, señálala antes de escribir: selecciona un clip, marca entrada y salida (')}<kbd>I</kbd> / <kbd>O</kbd>{t(') o pulsa')} <strong>{t('Marcar zona en la vista previa')}</strong> {t('y arrastra un rectángulo sobre el video. El panel muestra lo señalado y lo envía junto con tu pedido, así basta con escribir «destaca esto», «pon el título aquí» o «quita este tramo».')}</p>
+          <h3 id="reel-desde-texto">{t('Crear un video desde una idea (sin material propio)')}</h3>
+          <p>{t('En el panel')} <strong>{t('IA')}</strong>{t(', la pestaña')} <strong>{t('Crear un video')}</strong> {t('te lleva en cuatro pasos:')}</p>
+          <ol>
+            <li><strong>{t('De qué trata tu video:')}</strong> {t('escribe el tema, para quién es y cualquier dato que quieras incluir.')}</li>
+            <li><strong>{t('Cómo se ve:')}</strong> <strong>{t('Animado')}</strong> {t('(escenas ilustradas que se animan solas: íconos, tarjetas, chat, listas, flujos, antes y después y un presentador en caricatura; no necesita videos ni claves),')} <strong>{t('Videos reales')}</strong> {t('(videos de archivo gratis recortados a cada frase) o')} <strong>{t('Mixto')}</strong>{t('. Elige también estilo, formato, duración y voz.')}</li>
+            <li><strong>{t('Elige tu IA:')}</strong> {t('toca Claude, Gemini o ChatGPT. El pedido se copia y se abre el chat en otra pestaña: pégalo y espera la respuesta. Con tu API key, la IA lo hace sola.')}</li>
+            <li><strong>{t('Pega la respuesta y crea el video:')}</strong> {t('pega la respuesta completa y pulsa')} <strong>{t('Crear el video')}</strong>{t('. El editor genera la voz, pone las escenas o videos, los subtítulos con palabras clave, el estilo y los efectos de sonido, y descarga la portada y el texto para publicar en YouTube Shorts, TikTok e Instagram.')}</li>
+          </ol>
+          <p>{t('El video se arma en una secuencia nueva, así que lo que ya tenías en la timeline no se toca. Si quieres ver qué le pides a la IA, abre')} <strong>{t('Ver el pedido para la IA')}</strong>{t('; y antes de crear,')} <strong>{t('Ver los pasos')}</strong> {t('te deja desmarcar alguno. Cada paso se deshace con')} <kbd>{t('Ctrl/Cmd')}</kbd> + <kbd>Z</kbd>.</p>
+          <p>{t('Si el tema es de programación, el video muestra el código escribiéndose en una ventana de editor y, como gráfico, cómo se vería el resultado en el navegador: el video enseña el tema, no crea archivos ni páginas. Sin cuenta, los videos reales salen de')} <strong>{t('Wikimedia Commons')}</strong> {t('y de la')} <strong>{t('biblioteca de la NASA')}</strong>{t('. Para mucho más material, crea una cuenta gratis en')} <strong>{t('Pixabay')}</strong> {t('y pega tu clave en')} <strong>{t('Medios → Videos de stock')}</strong>{t(': sus videos no piden crédito. Pexels pausó la entrega de claves nuevas a fines de 2026; si ya tienes una, también puedes pegarla. Las búsquedas se guardan 24 horas en tu navegador, como pide Pixabay. Muchos videos de Commons piden dar crédito: la lista queda en el mismo panel, con')} <strong>{t('Copiar créditos')}</strong> {t('para pegarla en la descripción de tu publicación.')}</p>
+          <p>{t('Para cambios sobre un video que ya tienes, usa la pestaña')} <strong>{t('Editar este video')}</strong>.</p>
+          <h3>{t('Con tu chat (gratis)')}</h3>
+          <ol>
+            <li>{t('Pulsa')} <strong>{t('Claude')}</strong>, <strong>{t('Gemini')}</strong> o <strong>{t('ChatGPT')}</strong> {t('para copiar las instrucciones y abrir ese chat (o')} <strong>{t('Copiar instrucciones')}</strong> {t('para otro asistente) y pega el texto en el chat. Funciona con las cuentas gratuitas.')}</li>
+            <li>{t('Copia la respuesta completa del chat (puede traer texto alrededor) y pulsa')} <strong>{t('Pegar respuesta')}</strong>.</li>
+            <li>{t('Revisa la lista de pasos, desmarca los que no quieras y pulsa')} <strong>{t('Ejecutar')}</strong>{t('. Verás el resultado de cada paso; si uno falla, se detiene ahí.')}</li>
+          </ol>
+          <p>{t('Lo que se copia es la descripción del proyecto (nombres de clips, tiempos y textos) y la transcripción si existe; nunca tus videos ni tu audio.')}</p>
+          <h3>{t('Con tu API key (opcional)')}</h3>
+          <p>{t('Si tienes una API key de Anthropic (Claude), Google (Gemini, con nivel gratuito en Google AI Studio) u OpenAI, en')} <strong>{t('Tu API key')}</strong> {t('la IA trabaja sola: lee el proyecto y la transcripción, hace los cambios, mira fotogramas para comprobar el resultado y te muestra cada paso. Puedes detenerla cuando quieras. El uso se cobra en tu cuenta del proveedor (la suscripción de Claude.ai, Gemini o ChatGPT Plus no incluye la API). La key se usa solo desde tu navegador y se guarda en él solo si marcas «Recordar».')}</p>
+          <h3>{t('Con agentes que usan el navegador')}</h3>
+          <p>{t('Mientras el editor está abierto, la página publica la API')} <code>{t('window.studioRecorder')}</code>: <code>{t('studioRecorder.tools')}</code> {t('lista cada herramienta con su JSON Schema,')} <code>{t('studioRecorder.call(\'get_project\')')}</code> {t('devuelve el proyecto y')} <code>studioRecorder.call('add_text', {'{'} text: 'Hola', start: 0 {'}'})</code> {t('edita. La herramienta')} <code>{t('get_frame')}</code> {t('devuelve una imagen del fotograma para que el agente vea el resultado, y')} <code>{t('find_silences')}</code> {t('encuentra las pausas. Con')} <code>{t('transcribe')}</code> {t('y')} <code>{t('get_transcript')}</code> {t('el agente lee lo que se dice (con tiempos por palabra), con')} <code>{t('auto_captions')}</code> {t('crea subtítulos y con')} <code>{t('remove_words')}</code> {t('corta palabras o muletillas. En navegadores con WebMCP (')}<code>{t('navigator.modelContext')}</code>{t(', experimental) las mismas herramientas aparecen solas para el asistente del navegador.')}</p>
+        </section>
+
+        <section id="atajos" class="scroll-mt-24">
+          <h2>{t('Atajos de teclado')}</h2>
+          <p>{t('En Mac usa')} <kbd>{t('Cmd')}</kbd> {t('donde dice')} <kbd>{t('Ctrl/Cmd')}</kbd>{t('. Dentro de la app,')} <kbd>?</kbd> {t('abre esta misma lista.')}</p>
+          <div class="mt-6 grid gap-6 md:grid-cols-2">
+            {allShortcutGroups.map((group) => (
+              <div class="rounded-2xl border border-white/8 bg-white/[0.02] p-5">
+                <h3 class="!mt-0 text-base">{group.title}</h3>
+                <dl class="mt-3 text-sm">
+                  {group.shortcuts.map((shortcut) => (
+                    <div class="flex items-center justify-between gap-4 border-b border-white/6 py-2 last:border-0">
+                      <dt class="text-slate-300">{t(shortcut.action)}</dt>
+                      <dd class="shrink-0"><kbd>{t(shortcut.keys)}</kbd></dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section id="glosario" class="scroll-mt-24">
+          <h2>{t('Glosario')}</h2>
+          <dl class="mt-4 grid gap-3 sm:grid-cols-2">
+            {glossary.map((entry) => (
+              <div class="rounded-2xl border border-white/8 bg-white/[0.02] p-4">
+                <dt class="font-semibold text-white">{entry.term}</dt>
+                <dd class="mt-1 text-sm leading-6 text-slate-400">{entry.text}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+
+        <section id="problemas" class="scroll-mt-24">
+          <h2>{t('Solución de problemas')}</h2>
+          <div class="mt-4 space-y-3">
+            {problems.map((entry) => (
+              <details class="group rounded-2xl border border-white/8 bg-white/[0.02] px-5 py-4">
+                <summary class="flex cursor-pointer list-none items-center justify-between gap-4 font-medium text-white [&::-webkit-details-marker]:hidden">
+                  {entry.q}
+                  <span class="text-xl leading-none text-slate-400 transition-transform group-open:rotate-45" aria-hidden="true">+</span>
+                </summary>
+                <p class="!mt-3 text-sm">{entry.a}</p>
+              </details>
+            ))}
+          </div>
+          <p class="mt-6">{t('¿Algo más? Revisa las')} <a href={`${routeFor('home', locale)}#preguntas`}>{t('preguntas frecuentes')}</a> {t('o la')} <a href={routeFor('privacy', locale)}>{t('política de privacidad')}</a>.</p>
+        </section>
+      </article>
+    </div>
+  </main>
+
+  <SiteFooter locale={locale} />
+</SiteLayout>

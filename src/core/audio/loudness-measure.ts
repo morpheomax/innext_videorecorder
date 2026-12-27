@@ -1,5 +1,5 @@
 import { ALL_FORMATS, AudioBufferSink, BlobSource, Input } from 'mediabunny';
-import { LoudnessMeter } from '../../features/editor/model/loudness';
+import { LoudnessMeter } from '../../features/editor/model/audio/loudness';
 
 export interface LoudnessMeasurement {
   /** Integrated loudness, LUFS (-Infinity when silent). */

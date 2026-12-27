@@ -1,7 +1,7 @@
 import type { EditorClip, EditorClipKind, EditorTrackDefinition } from '../../features/editor/types';
-import type { TimelineMarker } from '../../features/editor/model/markers';
+import type { TimelineMarker } from '../../features/editor/model/timeline/markers';
 import type { StudioFormat } from '../compositor/stream-compositor';
-import { storedSequenceAssetIds, type StoredSequence } from '../../features/editor/model/sequences';
+import { storedSequenceAssetIds, type StoredSequence } from '../../features/editor/model/timeline/sequences';
 import { getMeta, openDatabase, requestToPromise, setMeta, STORES, transactionDone } from './db';
 import { mediaStore, type AssetRecord } from './media-store';
 

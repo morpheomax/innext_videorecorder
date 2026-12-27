@@ -195,43 +195,53 @@ On other hosts, replicate those rules: HTTPS, correct MIME types for workers and
 ```text
 src/
   components/
-    editor/        StudioEditor (orchestrator), ClipInspector, GraphEditor, EffectsStack, ExportDialog, SidebarPanels
+    editor/        StudioEditor (orchestrator), editor-helpers
+      controller/  one factory per area (export, media, captions, timeline pointer, preview engine...)
+      panels/      sidebar panels (AI, stock, stickers, voice, transcript, SFX, styles, scopes)
+      inspector/   clip and motion inspectors, effects stack, graph editor
+      dialogs/     export dialog, region picker
+      chrome/      top bar, sequence tabs, icons, audio output
       timeline/    clips, track rows, ruler, markers and tool definitions
     studio/        StudioApp (recording studio and library)
     site/          public site header and footer
+      pages/       Home, Help, Privacy and Studio pages (rendered per language)
     ui/            shared icons, app-wide tooltips, shortcuts dialog
   core/
-    audio/         mixer, waveform peaks (worker) and the per-clip audio chain (EQ, compressor, high-pass)
+    audio/         mixer, waveform peaks (worker), per-clip audio chain, noise reduction, synthesized SFX
     capture/       screen, camera and microphone
     compositor/    live studio canvas
-    engine/        composition, motion graphics and WebGL effects (shared by preview and export),
-                   WebCodecs exporter, frame grab (freeze frame), screen activity (auto zoom)
-    speech/        local Whisper worker (Transformers.js) for captions; Piper voice worker and Spanish phonemizer for voice-over
+    engine/        composition, motion graphics, 3D scenes and WebGL effects (shared by preview and export),
+                   WebCodecs exporter, frame grab, screen activity (auto zoom), color scopes
+    media/         preview proxies, sticker downloads
+    speech/        local Whisper worker for captions; Piper voice worker and Spanish phonemizer
+    stock/         stock footage search (Wikimedia Commons, NASA, Pixabay, Pexels)
     export/        ffmpeg.wasm fallback (lazy loaded)
     platform/      capability detection
     recorder/      MediaRecorder pipeline, WebM duration fix
     storage/       OPFS media store, IndexedDB metadata, .srproj archives
     timing/        worker frame ticker
   features/
-    editor/        history, playback (playhead store, shuttle), project hooks
-      model/       time/timecode, edit ops, snapping, ranges, markers, keyframes, animation presets,
-                   effects (LUT/curves/wheels), audio (normalize, ducking), subtitles, presets,
-                   motion graphics and templates, transcript/captions, freeze frame, auto zoom
-    agent/         AI tools (JSON Schema), window.studioRecorder bridge, prompts, Claude/OpenAI loops
+    editor/
+      hooks/       history, playback (playhead store), project storage
+      model/       pure editor logic: timeline/, motion/, audio/, captions/, look/
+    agent/         AI tools (JSON Schema), window.studioRecorder bridge, prompts, Claude/Gemini/OpenAI loops
+    publish/       FCPXML/EDL export, cover image, post copy
     shortcuts.ts   keyboard shortcuts (help page, in-app dialog and llms.txt)
-  layouts/         SiteLayout: meta tags, Open Graph and JSON-LD
-  pages/           home, help guide, privacy, studio, 404, robots.txt and llms.txt endpoints
+  i18n/            t(), msg(), routes per language and en.ts (English for every Spanish UI string)
+  layouts/         SiteLayout: meta tags, hreflang, Open Graph and JSON-LD
+  pages/           routes only: Spanish at /, English under /en/; 404, robots.txt and llms.txt endpoints
   site.ts          site metadata, feature list and FAQ (pages + structured data)
 public/            static files (icons, og-image, webmanifest), .htaccess, demos/ (videos on the home page)
 scripts/           build-hosting
 tests/e2e/         Playwright specs (studio, opt-in speech and demos)
-docs/              current docs (index in docs/README.md)
+docs/              current docs (index in docs/README.md; layers and conventions in docs/ARCHITECTURE.md)
 archive/           history: first static prototype, old docs and a state backup (not built or linted)
 ```
 
 ## Architecture Notes
 
 - Public pages are rendered with Astro; `/studio` loads the React app.
+- The UI is in Spanish (source) and English: every visible string is `t('…')` in Spanish and `src/i18n/en.ts` holds the English. English pages live under `/en/`. See `docs/ARCHITECTURE.md`.
 - SEO/GEO: every page has canonical, Open Graph/Twitter tags and a JSON-LD graph (WebSite, WebApplication, WebPage, plus FAQPage/HowTo on the home page and BreadcrumbList/DefinedTermSet on the guide). `robots.txt`, `llms.txt` and the sitemap are generated from `PUBLIC_SITE_URL`.
 - Tooltips: `components/ui/TooltipLayer.tsx` turns any `title` attribute into a styled tooltip (SVG shapes use `data-tip`). Add a `title` to every new control.
 - All media processing stays in the browser. Media files live in OPFS (IndexedDB fallback), metadata in IndexedDB.
@@ -255,9 +265,9 @@ implementation phase:
 
 ## Roadmap
 
-Done: robust recording, local media store, frame-exact editor, WebCodecs export, keyframes, transitions, effects, audio tools, motion graphics, local auto captions and edit by text, AI panel (free chat or own API key, point and ask), freeze frame, auto zoom, 4:5, demo videos, 3D story scenes, voice-over from text, noise reduction, reels from text with stock footage, 21 video styles, FCPXML/EDL export, color scopes, preview proxies, animated stickers (Noto emoji and Lottie), multiple sequences per project, Gemini as an AI provider, illustrated explainer scenes for reels from text, key word captions, synthesized sound effects, cartoon presenter, cover and post texts per network, step-by-step "create a video" flow in the AI panel.
+Done: robust recording, local media store, frame-exact editor, WebCodecs export, keyframes, transitions, effects, audio tools, motion graphics, local auto captions and edit by text, AI panel (free chat or own API key, point and ask), freeze frame, auto zoom, 4:5, demo videos, 3D story scenes, voice-over from text, noise reduction, reels from text with stock footage, 21 video styles, FCPXML/EDL export, color scopes, preview proxies, animated stickers (Noto emoji and Lottie), multiple sequences per project, Gemini as an AI provider, illustrated explainer scenes for reels from text, key word captions, synthesized sound effects, cartoon presenter, cover and post texts per network, step-by-step "create a video" flow in the AI panel, English UI, editor split into controllers.
 
-Next (see `docs/ROADMAP.md`): English UI and splitting `StudioEditor.tsx`.
+Next (see `docs/ROADMAP.md`): English voices for narration.
 
 ## Contributing
 

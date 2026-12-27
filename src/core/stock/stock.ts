@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 /**
  * Free stock video search for reels made from text. Every request goes from the user's browser
  * straight to each library; nothing passes through our servers, and keys are the user's own:
@@ -157,10 +158,10 @@ async function searchPexels(search: StockSearch, key: string): Promise<StockVide
   }
   const response = await fetch(`https://api.pexels.com/videos/search?${params}`, { headers: { Authorization: key } });
   if (response.status === 401 || response.status === 403) {
-    throw new Error('La API key de Pexels no es valida. Revisala en Medios → Videos de stock.');
+    throw new Error(t('La API key de Pexels no es valida. Revisala en Medios → Videos de stock.'));
   }
   if (!response.ok) {
-    throw new Error(`Pexels respondio ${response.status}.`);
+    throw new Error(t('Pexels respondio {status}.', { status: response.status }));
   }
   const body = (await response.json()) as { videos?: PexelsVideo[] };
   return (body.videos ?? []).flatMap((video): StockVideo[] => {
@@ -239,13 +240,13 @@ async function searchPixabay(search: StockSearch, key: string): Promise<StockVid
   const response = await fetch(`https://pixabay.com/api/videos/?${params}`);
   if (response.status === 400 || response.status === 401 || response.status === 403) {
     const text = await response.text().catch(() => '');
-    throw new Error(/key/i.test(text) ? 'La API key de Pixabay no es valida. Revisala en Medios → Videos de stock.' : `Pixabay rechazo la busqueda (${response.status}).`);
+    throw new Error(/key/i.test(text) ? t('La API key de Pixabay no es valida. Revisala en Medios → Videos de stock.') : t('Pixabay rechazo la busqueda ({status}).', { status: response.status }));
   }
   if (response.status === 429) {
-    throw new Error('Pixabay pide esperar un minuto (limite de busquedas).');
+    throw new Error(t('Pixabay pide esperar un minuto (limite de busquedas).'));
   }
   if (!response.ok) {
-    throw new Error(`Pixabay respondio ${response.status}.`);
+    throw new Error(t('Pixabay respondio {status}.', { status: response.status }));
   }
   const body = (await response.json()) as { hits?: PixabayHit[] };
   return (body.hits ?? []).flatMap((hit) => {
@@ -288,7 +289,7 @@ export function mapNasaItem(item: NasaItem): StockVideo | null {
     height: 720,
     duration: 0,
     thumbnail: item.links?.find((link) => link.render === 'image')?.href.replace(/^http:/, 'https:'),
-    license: 'NASA (sin copyright en EE. UU.; no implica respaldo de la NASA)',
+    license: t('NASA (sin copyright en EE. UU.; no implica respaldo de la NASA)'),
     creditRequired: false,
   };
 }
@@ -297,7 +298,7 @@ async function searchNasa(search: StockSearch): Promise<StockVideo[]> {
   const params = new URLSearchParams({ q: search.query, media_type: 'video', page_size: String(Math.min(30, (search.limit ?? 8) * 2)) });
   const response = await fetch(`https://images-api.nasa.gov/search?${params}`);
   if (!response.ok) {
-    throw new Error(`La biblioteca de la NASA respondio ${response.status}.`);
+    throw new Error(t('La biblioteca de la NASA respondio {status}.', { status: response.status }));
   }
   const body = (await response.json()) as { collection?: { items?: NasaItem[] } };
   return (body.collection?.items ?? []).flatMap((item) => {
@@ -337,7 +338,7 @@ async function searchCommons(search: StockSearch): Promise<StockVideo[]> {
   });
   const response = await fetch(`https://commons.wikimedia.org/w/api.php?${params}`);
   if (!response.ok) {
-    throw new Error(`Wikimedia Commons respondio ${response.status}.`);
+    throw new Error(t('Wikimedia Commons respondio {status}.', { status: response.status }));
   }
   const body = (await response.json()) as { query?: { pages?: Record<string, CommonsPage> } };
   return Object.values(body.query?.pages ?? {}).flatMap((page): StockVideo[] => {
@@ -353,7 +354,7 @@ async function searchCommons(search: StockSearch): Promise<StockVideo[]> {
       return [];
     }
     const meta = info.extmetadata ?? {};
-    const license = stripHtml(meta.LicenseShortName?.value) || 'Ver la pagina del archivo';
+    const license = stripHtml(meta.LicenseShortName?.value) || t('Ver la pagina del archivo');
     return [
       {
         id: `commons:${page.title}`,
@@ -382,7 +383,7 @@ async function searchProvider(source: StockProvider, search: StockSearch, keys: 
   if (source === 'pixabay' || source === 'pexels') {
     const key = keys[source];
     if (!key) {
-      throw new Error(source === 'pixabay' ? 'Para buscar en Pixabay agrega tu API key gratis en Medios → Videos de stock.' : 'Para buscar en Pexels agrega tu API key en Medios → Videos de stock.');
+      throw new Error(source === 'pixabay' ? t('Para buscar en Pixabay agrega tu API key gratis en Medios → Videos de stock.') : t('Para buscar en Pexels agrega tu API key en Medios → Videos de stock.'));
     }
     return source === 'pixabay' ? searchPixabay(search, key) : searchPexels(search, key);
   }
@@ -457,11 +458,11 @@ export async function downloadStockFile(video: Pick<StockVideo, 'fileUrl' | 'alt
     const size = Number(response.headers.get('content-length') ?? 0);
     if (size > MAX_STOCK_BYTES) {
       void response.body?.cancel();
-      throw new Error(`El video pesa ${Math.round(size / 1048576)} MB: elige uno mas corto.`);
+      throw new Error(t('El video pesa {v0} MB: elige uno mas corto.', { v0: Math.round(size / 1048576) }));
     }
     return response.blob();
   }
-  throw new Error(`No se pudo descargar el video (${lastStatus || 'sin respuesta'}).`);
+  throw new Error(t('No se pudo descargar el video ({v0}).', { v0: lastStatus || 'sin respuesta' }));
 }
 
 /** Text to credit a stock video (for the video description). */

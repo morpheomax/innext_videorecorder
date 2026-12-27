@@ -4,7 +4,7 @@
  * downloaded from Hugging Face the first time.
  */
 import { ALL_FORMATS, AudioBufferSink, BlobSource, Input } from 'mediabunny';
-import { cleanWhisperWords } from '../../features/editor/model/transcript';
+import { cleanWhisperWords } from '../../features/editor/model/captions/transcript';
 import type { TranscriptWord } from '../../features/editor/types';
 import { SPEECH_MODELS, type SpeechQuality } from './models';
 import type { TranscribeRequest, WorkerMessage } from './protocol';

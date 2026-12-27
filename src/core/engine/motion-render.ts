@@ -2,16 +2,16 @@
  * Motion engine drawing: kinetic text and motion graphic scenes. Used by composition.ts, so the
  * preview and the export draw exactly the same frames. Timing comes from model/motion.ts.
  */
-import { activeTimedWord, activeWordIndex, counterText, elementStateAt, hasTextAnimation, progressFill, splitGraphemes, unitStateAt } from '../../features/editor/model/motion';
-import { clamp } from '../../features/editor/timeline-utils';
+import { activeTimedWord, activeWordIndex, counterText, elementStateAt, hasTextAnimation, progressFill, splitGraphemes, unitStateAt } from '../../features/editor/model/motion/motion';
+import { clamp } from '../../features/editor/model/timeline/timeline-utils';
 import type { EditorClip, MotionElement, TextAnimation } from '../../features/editor/types';
 import type { Canvas2D, FrameSize } from './composition';
-import { flashAt, pixelBlock, type Scene3D } from '../../features/editor/model/scene3d';
+import { flashAt, pixelBlock, type Scene3D } from '../../features/editor/model/motion/scene3d';
 import { renderScene3D } from './scene3d/runtime';
 import { lottieFrame } from './lottie-runtime';
 import { drawToon, TOON_HEIGHT, TOON_WIDTH, type ToonPose } from './scene3d/toon';
-import { ICON_PATHS, isIconName } from '../../features/editor/model/icons';
-import { DEFAULT_KEYWORD_COLOR, keywordInk, keywordKey, keywordKeys } from '../../features/editor/model/keywords';
+import { ICON_PATHS, isIconName } from '../../features/editor/model/motion/icons';
+import { DEFAULT_KEYWORD_COLOR, keywordInk, keywordKey, keywordKeys } from '../../features/editor/model/captions/keywords';
 
 const DEFAULT_FONT = 'Inter, system-ui, sans-serif';
 /** Same metrics as plain text clips, so selection boxes match. */

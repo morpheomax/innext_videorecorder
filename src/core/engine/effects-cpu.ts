@@ -3,7 +3,7 @@
  * is lost). They work on straight-alpha RGBA bytes (ImageData) and mirror the shaders in
  * effects-render.ts closely enough that preview and export look the same either way.
  */
-import { base64ToBytes, buildCurveTable, colorParam, hexToRgb, numberParam, wheelUniforms } from '../../features/editor/model/effects';
+import { base64ToBytes, buildCurveTable, colorParam, hexToRgb, numberParam, wheelUniforms } from '../../features/editor/model/look/effects';
 import type { EffectInstance } from '../../features/editor/types';
 
 export interface PixelBuffer {

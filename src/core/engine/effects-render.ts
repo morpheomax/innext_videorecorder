@@ -14,7 +14,7 @@ import {
   hexToRgb,
   numberParam,
   wheelUniforms,
-} from '../../features/editor/model/effects';
+} from '../../features/editor/model/look/effects';
 import type { EffectInstance } from '../../features/editor/types';
 
 export interface EffectContext {

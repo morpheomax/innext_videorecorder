@@ -1,4 +1,4 @@
-import { describeStyle, VIDEO_STYLES } from '../editor/model/video-styles';
+import { describeStyle, VIDEO_STYLES } from '../editor/model/motion/video-styles';
 import { focusLines, transcriptDigest, type AgentFocus } from './llm';
 import { REEL_GUIDE, STORY_GUIDE } from './story-guide';
 import { AGENT_TOOLS, describeProject, type AgentState } from './tools';

@@ -1,15 +1,16 @@
+import { t } from '../../i18n';
 /**
  * Frame composition shared by the editor preview and the exporter, so what you see is what
  * gets exported. Everything here is pure except the drawing functions, which only touch the
  * canvas context they receive.
  */
-import { ease, valueAt } from '../../features/editor/model/keyframes';
+import { ease, valueAt } from '../../features/editor/model/motion/keyframes';
 import { hasActiveEffects, renderEffects } from './effects-render';
 import { drawMotionScene, drawTextBlock, motionSceneBounds } from './motion-render';
-import { hasTextAnimation } from '../../features/editor/model/motion';
-import { duckGain, fadeShape, type DuckOptions } from '../../features/editor/model/audio';
-import { resolveEffectsAt } from '../../features/editor/model/effects';
-import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isOverlayClip, isVisualClip } from '../../features/editor/timeline-utils';
+import { hasTextAnimation } from '../../features/editor/model/motion/motion';
+import { duckGain, fadeShape, type DuckOptions } from '../../features/editor/model/audio/audio';
+import { resolveEffectsAt } from '../../features/editor/model/look/effects';
+import { clamp, clipDuration, clipEnd, clipSpeed, isMediaClip, isOverlayClip, isVisualClip } from '../../features/editor/model/timeline/timeline-utils';
 import type { ClipAdjustments, ClipMask, ClipTransition, EditorClip, EffectInstance, TransitionType } from '../../features/editor/types';
 
 export type Canvas2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
@@ -74,25 +75,25 @@ export interface LayerBounds {
 }
 
 export const FILTER_PRESETS: Array<{ value: NonNullable<EditorClip['filter']>; label: string; css: string }> = [
-  { value: 'none', label: 'Normal', css: '' },
-  { value: 'warm', label: 'Calido', css: 'saturate(1.15) sepia(0.18) contrast(1.04)' },
-  { value: 'cool', label: 'Frio', css: 'saturate(0.9) hue-rotate(12deg) brightness(1.02)' },
+  { value: 'none', label: t('Normal'), css: '' },
+  { value: 'warm', label: t('Calido'), css: 'saturate(1.15) sepia(0.18) contrast(1.04)' },
+  { value: 'cool', label: t('Frio'), css: 'saturate(0.9) hue-rotate(12deg) brightness(1.02)' },
   { value: 'mono', label: 'B/N', css: 'grayscale(1) contrast(1.08)' },
-  { value: 'dramatic', label: 'Dramatico', css: 'contrast(1.18) saturate(1.22) brightness(0.96)' },
+  { value: 'dramatic', label: t('Dramatico'), css: 'contrast(1.18) saturate(1.22) brightness(0.96)' },
 ];
 
 export const TRANSITION_TYPES: Array<{ value: TransitionType; label: string }> = [
-  { value: 'fade', label: 'Fundido' },
-  { value: 'dissolve', label: 'Disolvencia cruzada' },
-  { value: 'slide-left', label: 'Deslizar a la izquierda' },
-  { value: 'slide-right', label: 'Deslizar a la derecha' },
-  { value: 'slide-up', label: 'Deslizar hacia arriba' },
-  { value: 'slide-down', label: 'Deslizar hacia abajo' },
-  { value: 'wipe-left', label: 'Barrido desde la izquierda' },
-  { value: 'wipe-right', label: 'Barrido desde la derecha' },
-  { value: 'zoom-in', label: 'Zoom de entrada' },
-  { value: 'zoom-out', label: 'Zoom de salida' },
-  { value: 'blur', label: 'Desenfoque' },
+  { value: 'fade', label: t('Fundido') },
+  { value: 'dissolve', label: t('Disolvencia cruzada') },
+  { value: 'slide-left', label: t('Deslizar a la izquierda') },
+  { value: 'slide-right', label: t('Deslizar a la derecha') },
+  { value: 'slide-up', label: t('Deslizar hacia arriba') },
+  { value: 'slide-down', label: t('Deslizar hacia abajo') },
+  { value: 'wipe-left', label: t('Barrido desde la izquierda') },
+  { value: 'wipe-right', label: t('Barrido desde la derecha') },
+  { value: 'zoom-in', label: t('Zoom de entrada') },
+  { value: 'zoom-out', label: t('Zoom de salida') },
+  { value: 'blur', label: t('Desenfoque') },
 ];
 
 /** Gap (seconds) under which two clips on a track count as touching, for dissolves. */

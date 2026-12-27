@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { useEffect, useRef } from 'react';
 import type { ShortcutGroup } from '../../features/shortcuts';
 import { Icon } from './Icon';
@@ -48,9 +49,9 @@ export function ShortcutsDialog({ open, title, groups, onClose }: ShortcutsDialo
             <h2 id="shortcuts-dialog-title" className="text-base font-semibold text-white">
               {title}
             </h2>
-            <p className="ui-hint">Pasa el puntero sobre cualquier boton para ver que hace. Pulsa ? para abrir o cerrar esta lista.</p>
+            <p className="ui-hint">{t('Pasa el puntero sobre cualquier boton para ver que hace. Pulsa ? para abrir o cerrar esta lista.')}</p>
           </div>
-          <button type="button" className="ui-btn ui-btn-ghost ui-icon-btn" onClick={onClose} aria-label="Cerrar" title="Cerrar (Esc)">
+          <button type="button" className="ui-btn ui-btn-ghost ui-icon-btn" onClick={onClose} aria-label={t('Cerrar')} title={t('Cerrar (Esc)')}>
             <Icon name="x" />
           </button>
         </div>
@@ -73,10 +74,10 @@ export function ShortcutsDialog({ open, title, groups, onClose }: ShortcutsDialo
         </div>
         <div className="mt-4 flex items-center justify-between gap-3 border-t border-white/[0.07] pt-3">
           <a href="/ayuda/" target="_blank" rel="noopener" className="text-[13px] text-sky-300 hover:underline">
-            Guia completa en la ayuda
+            {t('Guia completa en la ayuda')}
           </a>
           <button type="button" className="ui-btn" onClick={onClose}>
-            Entendido
+            {t('Entendido')}
           </button>
         </div>
       </div>

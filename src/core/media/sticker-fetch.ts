@@ -1,5 +1,6 @@
+import { t } from '../../i18n';
 /** Downloads animated Noto emoji (Lottie JSON) from Google's font CDN, once per session. */
-import { notoLottieUrl } from '../../features/editor/model/noto-emoji';
+import { notoLottieUrl } from '../../features/editor/model/motion/noto-emoji';
 import { parseLottie } from '../engine/lottie-runtime';
 
 const cache = new Map<string, Promise<string>>();
@@ -14,7 +15,7 @@ export function fetchNotoSticker(code: string): Promise<string> {
         }
         const text = await response.text();
         if (!parseLottie(text)) {
-          throw new Error('Not a Lottie animation');
+          throw new Error(t('Not a Lottie animation'));
         }
         return text;
       })

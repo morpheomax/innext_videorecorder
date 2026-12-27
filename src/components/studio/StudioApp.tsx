@@ -1,3 +1,4 @@
+import { getLocale, routeFor, t } from '../../i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AudioMixer } from '../../core/audio/audio-mixer';
 import StudioEditor from '../editor/StudioEditor';
@@ -26,38 +27,38 @@ type AudioSourceMode = 'both' | 'mic' | 'system';
 type CameraSizePreset = 'small' | 'medium' | 'large' | 'full';
 
 const formatOptions: Array<{ value: StudioFormat; label: string; hint: string }> = [
-  { value: '16:9', label: '16:9', hint: 'YouTube y cursos horizontales' },
-  { value: '9:16', label: '9:16', hint: 'Reels, Shorts y vertical' },
-  { value: '1:1', label: '1:1', hint: 'Miniaturas y promos cuadradas' },
-  { value: '4:5', label: '4:5', hint: 'Feed de Instagram y Facebook' },
+  { value: '16:9', label: '16:9', hint: t('YouTube y cursos horizontales') },
+  { value: '9:16', label: '9:16', hint: t('Reels, Shorts y vertical') },
+  { value: '1:1', label: '1:1', hint: t('Miniaturas y promos cuadradas') },
+  { value: '4:5', label: '4:5', hint: t('Feed de Instagram y Facebook') },
 ];
 
 const shapeOptions: Array<{ value: CameraShape; label: string }> = [
-  { value: 'circle', label: 'Circular' },
-  { value: 'square', label: 'Cuadrada' },
-  { value: 'vertical', label: 'Vertical' },
+  { value: 'circle', label: t('Circular') },
+  { value: 'square', label: t('Cuadrada') },
+  { value: 'vertical', label: t('Vertical') },
 ];
 
 const audioSourceOptions: Array<{ value: AudioSourceMode; label: string; hint: string }> = [
-  { value: 'both', label: 'Mic + sistema', hint: 'Mezcla voz y audio compartido si existe' },
-  { value: 'mic', label: 'Solo microfono', hint: 'Usa solo tu voz o dispositivo externo' },
-  { value: 'system', label: 'Solo sistema', hint: 'Usa solo audio de pantalla/pestana' },
+  { value: 'both', label: t('Mic + sistema'), hint: t('Mezcla voz y audio compartido si existe') },
+  { value: 'mic', label: t('Solo microfono'), hint: t('Usa solo tu voz o dispositivo externo') },
+  { value: 'system', label: t('Solo sistema'), hint: t('Usa solo audio de pantalla/pestana') },
 ];
 
 const hotkeyLabels = STUDIO_SHORTCUTS.flatMap((group) => group.shortcuts).map((shortcut) => ({ combo: shortcut.keys, action: shortcut.action }));
 
 const cameraSizeOptions: Array<{ value: CameraSizePreset; label: string; shortLabel: string; scale: number }> = [
-  { value: 'small', label: 'Achicar', shortLabel: '-', scale: 0.8 },
-  { value: 'medium', label: 'Normal', shortLabel: '1x', scale: 1 },
-  { value: 'large', label: 'Agrandar', shortLabel: '+', scale: 1.35 },
-  { value: 'full', label: 'Completa', shortLabel: 'Full', scale: 1 },
+  { value: 'small', label: t('Achicar'), shortLabel: '-', scale: 0.8 },
+  { value: 'medium', label: t('Normal'), shortLabel: '1x', scale: 1 },
+  { value: 'large', label: t('Agrandar'), shortLabel: '+', scale: 1.35 },
+  { value: 'full', label: t('Completa'), shortLabel: t('Full'), scale: 1 },
 ];
 
 const cameraBackgroundOptions: Array<{ value: CameraBackgroundMode; label: string; hint: string }> = [
-  { value: 'none', label: 'Real', hint: 'Usa la camara sin escenario extra' },
-  { value: 'blur', label: 'Difuso', hint: 'Fondo difuso basado en la camara' },
-  { value: 'corporate', label: 'Corporativo', hint: 'Escenario grafico para presentaciones' },
-  { value: 'solid', label: 'Color', hint: 'Fondo solido personalizable' },
+  { value: 'none', label: t('Real'), hint: t('Usa la camara sin escenario extra') },
+  { value: 'blur', label: t('Difuso'), hint: t('Fondo difuso basado en la camara') },
+  { value: 'corporate', label: t('Corporativo'), hint: t('Escenario grafico para presentaciones') },
+  { value: 'solid', label: t('Color'), hint: t('Fondo solido personalizable') },
 ];
 
 function CameraPresetIcon({ position }: { position: PositionPreset }) {
@@ -182,17 +183,17 @@ function StorageMeter({ info, onRequestPersistence }: { info: StorageEstimateInf
     <div className="mb-4 rounded-2xl border border-white/8 bg-slate-950/35 px-4 py-3 text-xs text-slate-400">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span>
-          Almacenamiento local: <strong className="text-slate-200">{formatBytes(info.usageBytes)}</strong> de {formatBytes(info.quotaBytes)} disponibles
+          {t('Almacenamiento local:')} <strong className="text-slate-200">{formatBytes(info.usageBytes)}</strong> {t('de')} {formatBytes(info.quotaBytes)} {t('disponibles')}
         </span>
         {info.persisted ? (
-          <span className="text-emerald-300">Persistente</span>
+          <span className="text-emerald-300">{t('Persistente')}</span>
         ) : (
-          <button type="button" className="rounded-full border border-white/10 px-3 py-1 text-slate-200" onClick={onRequestPersistence} title="Pide al navegador que no borre tus grabaciones cuando falte espacio en el disco">
-            Evitar que el navegador lo borre
+          <button type="button" className="rounded-full border border-white/10 px-3 py-1 text-slate-200" onClick={onRequestPersistence} title={t('Pide al navegador que no borre tus grabaciones cuando falte espacio en el disco')}>
+            {t('Evitar que el navegador lo borre')}
           </button>
         )}
       </div>
-      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/8" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(ratio * 100)} aria-label="Uso de almacenamiento local">
+      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/8" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(ratio * 100)} aria-label={t('Uso de almacenamiento local')}>
         <div className={`h-full ${tone}`} style={{ width: `${Math.max(1, ratio * 100)}%` }} />
       </div>
     </div>
@@ -289,7 +290,7 @@ export default function StudioApp() {
     compositor.setCameraScale(1);
     compositor.setCameraDisplayMode('pip');
     compositor.setCameraBackground('none', cameraBackgroundColor);
-    compositor.getCanvas().setAttribute('aria-label', 'Vista previa de la composicion');
+    compositor.getCanvas().setAttribute('aria-label', t('Vista previa de la composicion'));
     if (previewContainerRef.current) {
       compositor.mount(previewContainerRef.current, PREVIEW_CANVAS_CLASS);
     }
@@ -509,7 +510,7 @@ export default function StudioApp() {
         disconnectDevice('mic');
       }
     } catch {
-      addToast('No fue posible listar dispositivos del navegador.', 'error');
+      addToast(t('No fue posible listar dispositivos del navegador.'), 'error');
     }
   }
 
@@ -524,7 +525,7 @@ export default function StudioApp() {
       compositorRef.current?.setCameraStream(null);
       selectedDevicesRef.current.camera = '';
       setSelectedCamera('');
-      addToast('La camara se desconecto. Vuelve a elegirla cuando este lista.', 'error');
+      addToast(t('La camara se desconecto. Vuelve a elegirla cuando este lista.'), 'error');
     } else {
       if (!selectedDevicesRef.current.mic) {
         return;
@@ -533,7 +534,7 @@ export default function StudioApp() {
       mixerRef.current?.setMicStream(null);
       selectedDevicesRef.current.mic = '';
       setSelectedMic('');
-      addToast(recordingStateRef.current !== 'inactive' ? 'El microfono se desconecto: la grabacion sigue sin el.' : 'El microfono se desconecto.', 'error');
+      addToast(recordingStateRef.current !== 'inactive' ? t('El microfono se desconecto: la grabacion sigue sin el.') : t('El microfono se desconecto.'), 'error');
     }
   }
 
@@ -561,13 +562,13 @@ export default function StudioApp() {
       await capture.requestDeviceAccess();
       await refreshDevices();
       await refreshDeviceAccess();
-      addToast('Permisos de camara y microfono listos. Ya puedes seleccionar dispositivos.', 'success');
+      addToast(t('Permisos de camara y microfono listos. Ya puedes seleccionar dispositivos.'), 'success');
     } catch (error) {
       const name = error instanceof DOMException ? error.name : 'Error';
       if (name === 'NotAllowedError') {
-        addToast('El navegador bloqueo camara o microfono. Debes conceder permisos para listar dispositivos.', 'error');
+        addToast(t('El navegador bloqueo camara o microfono. Debes conceder permisos para listar dispositivos.'), 'error');
       } else {
-        addToast('No fue posible detectar camara y microfono.', 'error');
+        addToast(t('No fue posible detectar camara y microfono.'), 'error');
       }
     } finally {
       setProbingDevices(false);
@@ -585,10 +586,10 @@ export default function StudioApp() {
       await capture.requestCameraAccess();
       await refreshDevices();
       await refreshDeviceAccess();
-      addToast('Permiso de camara listo. Ya puedes elegir una camara.', 'success');
+      addToast(t('Permiso de camara listo. Ya puedes elegir una camara.'), 'success');
     } catch (error) {
       const name = error instanceof DOMException ? error.name : 'Error';
-      addToast(name === 'NotAllowedError' ? 'El navegador bloqueo la camara.' : 'No fue posible detectar la camara.', 'error');
+      addToast(name === 'NotAllowedError' ? t('El navegador bloqueo la camara.') : t('No fue posible detectar la camara.'), 'error');
     } finally {
       setProbingDevices(false);
     }
@@ -605,10 +606,10 @@ export default function StudioApp() {
       await capture.requestMicrophoneAccess();
       await refreshDevices();
       await refreshDeviceAccess();
-      addToast('Permiso de microfono listo. Ya puedes elegir entrada de audio.', 'success');
+      addToast(t('Permiso de microfono listo. Ya puedes elegir entrada de audio.'), 'success');
     } catch (error) {
       const name = error instanceof DOMException ? error.name : 'Error';
-      addToast(name === 'NotAllowedError' ? 'El navegador bloqueo el microfono.' : 'No fue posible detectar el microfono.', 'error');
+      addToast(name === 'NotAllowedError' ? t('El navegador bloqueo el microfono.') : t('No fue posible detectar el microfono.'), 'error');
     } finally {
       setProbingDevices(false);
     }
@@ -618,7 +619,7 @@ export default function StudioApp() {
     try {
       setRecordings(await studioStorage.listRecordings());
     } catch {
-      addToast('No fue posible leer la biblioteca local.', 'error');
+      addToast(t('No fue posible leer la biblioteca local.'), 'error');
     }
 
     setStorageInfo(await mediaStore.estimate().catch(() => null));
@@ -665,18 +666,18 @@ export default function StudioApp() {
         setScreenReady(false);
 
         if (recordingStateRef.current !== 'inactive') {
-          addToast('Se dejo de compartir la pantalla. Guardando la grabacion...', 'info');
+          addToast(t('Se dejo de compartir la pantalla. Guardando la grabacion...'), 'info');
           void hotkeyHandlersRef.current.stopRecording();
           return;
         }
 
-        addToast('La captura de pantalla se detuvo.', 'info');
+        addToast(t('La captura de pantalla se detuvo.'), 'info');
       });
 
       addToast(
         connectedSystemAudio
-          ? 'Pantalla conectada con audio de sistema disponible.'
-          : 'Pantalla conectada. Si el navegador no entrega audio de sistema, seguiremos con el microfono.',
+          ? t('Pantalla conectada con audio de sistema disponible.')
+          : t('Pantalla conectada. Si el navegador no entrega audio de sistema, seguiremos con el microfono.'),
         'success',
       );
       void refreshDevices();
@@ -684,7 +685,7 @@ export default function StudioApp() {
     } catch (error) {
       const name = error instanceof DOMException ? error.name : 'Error';
       if (name !== 'NotAllowedError') {
-        addToast('No fue posible capturar la pantalla.', 'error');
+        addToast(t('No fue posible capturar la pantalla.'), 'error');
       }
       return null;
     }
@@ -713,11 +714,11 @@ export default function StudioApp() {
           disconnectDevice('camera');
         }
       });
-      addToast('Camara conectada al set.', 'success');
+      addToast(t('Camara conectada al set.'), 'success');
       await refreshDevices();
     } catch {
       setSelectedCamera('');
-      addToast('No fue posible encender la camara.', 'error');
+      addToast(t('No fue posible encender la camara.'), 'error');
     }
   }
 
@@ -748,7 +749,7 @@ export default function StudioApp() {
       await refreshDevices();
     } catch {
       setSelectedMic('');
-      addToast('No fue posible activar el microfono.', 'error');
+      addToast(t('No fue posible activar el microfono.'), 'error');
     }
   }
 
@@ -786,7 +787,7 @@ export default function StudioApp() {
     const recorder = recorderRef.current;
 
     if (!capture?.screenStream || !compositor || !mixer || !recorder) {
-      addToast('No fue posible preparar la captura de pantalla.', 'error');
+      addToast(t('No fue posible preparar la captura de pantalla.'), 'error');
       return;
     }
 
@@ -794,16 +795,16 @@ export default function StudioApp() {
     const systemAudioAvailable = selection ? selection.systemAudio : hasSystemAudio;
 
     if (audioSourceMode === 'system' && !systemAudioAvailable) {
-      addToast('La fuente actual no entrega audio de sistema. Comparte una pestana con audio o cambia a microfono.', 'error');
+      addToast(t('La fuente actual no entrega audio de sistema. Comparte una pestana con audio o cambia a microfono.'), 'error');
       return;
     }
 
     if (audioSourceMode !== 'system' && !selectedMic) {
-      addToast('No hay microfono activo. La grabacion continuara sin voz.', 'info');
+      addToast(t('No hay microfono activo. La grabacion continuara sin voz.'), 'info');
     }
 
     if (audioSourceMode === 'both' && !systemAudioAvailable) {
-      addToast('Audio de sistema no disponible en esta fuente. Se grabara el microfono si esta activo.', 'info');
+      addToast(t('Audio de sistema no disponible en esta fuente. Se grabara el microfono si esta activo.'), 'info');
     }
 
     const mimeType = pickMimeType() || 'video/webm';
@@ -820,7 +821,7 @@ export default function StudioApp() {
         extra: { kind: 'recording', recordingId, format },
       });
     } catch (error) {
-      addToast(`Grabando en memoria: no se pudo preparar el almacenamiento local (${describeStorageError(error)}).`, 'info');
+      addToast(t('Grabando en memoria: no se pudo preparar el almacenamiento local ({error}).', { error: describeStorageError(error) }), 'info');
     }
 
     try {
@@ -834,7 +835,7 @@ export default function StudioApp() {
         timesliceMs: 1000,
         onChunk: activeWriter ? (chunk) => activeWriter.write(chunk) : undefined,
         onError: (error) => {
-          addToast(`Error del grabador: ${error.message}. Guardando lo grabado...`, 'error');
+          addToast(t('Error del grabador: {error}. Guardando lo grabado...', { error: error.message }), 'error');
           void hotkeyHandlersRef.current.stopRecording();
         },
       });
@@ -844,7 +845,7 @@ export default function StudioApp() {
     } catch {
       activeRecordingRef.current = null;
       await writer?.abort().catch(() => undefined);
-      addToast('No fue posible iniciar la grabacion.', 'error');
+      addToast(t('No fue posible iniciar la grabacion.'), 'error');
     }
   }
 
@@ -869,7 +870,7 @@ export default function StudioApp() {
     try {
       result = await recorder.stop();
     } catch (error) {
-      addToast(`La grabacion tuvo un problema al guardarse: ${describeStorageError(error)}`, 'error');
+      addToast(t('La grabacion tuvo un problema al guardarse: {error}', { error: describeStorageError(error) }), 'error');
     } finally {
       stoppingRef.current = false;
       setRecordingState('inactive');
@@ -890,7 +891,7 @@ export default function StudioApp() {
         assetId = (await mediaStore.putBlob(blob, { name: active.name, durationMs, extra: { kind: 'recording', recordingId: active.id, format: active.format } })).id;
       }
     } catch (error) {
-      addToast(`No fue posible cerrar el archivo local: ${describeStorageError(error)}. Se intentara recuperar al recargar.`, 'error');
+      addToast(t('No fue posible cerrar el archivo local: {error}. Se intentara recuperar al recargar.', { error: describeStorageError(error) }), 'error');
       blob ??= result?.blob ?? null;
     }
 
@@ -927,21 +928,21 @@ export default function StudioApp() {
         });
         await refreshRecordings();
       } catch (error) {
-        addToast(`No fue posible guardar la grabacion en la biblioteca local: ${describeStorageError(error)}`, 'error');
+        addToast(t('No fue posible guardar la grabacion en la biblioteca local: {error}', { error: describeStorageError(error) }), 'error');
       }
     }
 
     setEditorAsset({ blob, assetId: assetId ?? undefined, name: active.name, format: active.format, durationSeconds: durationMs / 1000 });
     setEditorSessionKey((current) => current + 1);
     setStudioTab('library');
-    addToast('Grabacion guardada. Revisala o abrela en el editor.', 'success');
+    addToast(t('Grabacion guardada. Revisala o abrela en el editor.'), 'success');
   }
 
   async function openRecordingInEditor(recordingId: string) {
     try {
       const recording = await studioStorage.getRecording(recordingId);
       if (!recording) {
-        addToast('La grabacion solicitada ya no existe.', 'error');
+        addToast(t('La grabacion solicitada ya no existe.'), 'error');
         await refreshRecordings();
         return;
       }
@@ -963,9 +964,9 @@ export default function StudioApp() {
       });
       setEditorSessionKey((current) => current + 1);
       setView('editor');
-      addToast('Grabacion cargada desde la biblioteca local.', 'success');
+      addToast(t('Grabacion cargada desde la biblioteca local.'), 'success');
     } catch {
-      addToast('No fue posible abrir la grabacion guardada.', 'error');
+      addToast(t('No fue posible abrir la grabacion guardada.'), 'error');
     }
   }
 
@@ -973,14 +974,14 @@ export default function StudioApp() {
     try {
       await studioStorage.deleteRecording(recordingId);
       await refreshRecordings();
-      addToast('Grabacion eliminada de la biblioteca local.', 'success');
+      addToast(t('Grabacion eliminada de la biblioteca local.'), 'success');
     } catch {
-      addToast('No fue posible eliminar la grabacion.', 'error');
+      addToast(t('No fue posible eliminar la grabacion.'), 'error');
     }
   }
 
   async function clearLocalData() {
-    const confirmed = window.confirm('Esto borrara grabaciones y proyectos guardados localmente en este navegador.');
+    const confirmed = window.confirm(t('Esto borrara grabaciones y proyectos guardados localmente en este navegador.'));
     if (!confirmed) {
       return;
     }
@@ -989,9 +990,9 @@ export default function StudioApp() {
       await studioStorage.clearAll();
       setRecordings([]);
       setStorageInfo(await mediaStore.estimate().catch(() => null));
-      addToast('Biblioteca local borrada por completo.', 'success');
+      addToast(t('Biblioteca local borrada por completo.'), 'success');
     } catch {
-      addToast('No fue posible borrar los datos locales.', 'error');
+      addToast(t('No fue posible borrar los datos locales.'), 'error');
     }
   }
 
@@ -1004,7 +1005,7 @@ export default function StudioApp() {
     if (recorder.state === 'recording') {
       recorder.pause();
       setRecordingState('paused');
-      if (notify) addToast('Grabacion en pausa.', 'info');
+      if (notify) addToast(t('Grabacion en pausa.'), 'info');
     } else if (recorder.state === 'paused') {
       recorder.resume();
       setRecordingState('recording');
@@ -1018,13 +1019,13 @@ export default function StudioApp() {
 
 
   const permissionLabel = useMemo(() => {
-    const words: Record<DeviceAccessState['camera'], string> = { granted: 'permitida', denied: 'bloqueada', prompt: 'sin autorizar', unsupported: 'sin datos' };
-    const parts = [`Camara: ${words[deviceAccess.camera]}`, `Microfono: ${words[deviceAccess.microphone]}`];
+    const words: Record<DeviceAccessState['camera'], string> = { granted: t('permitida'), denied: t('bloqueada'), prompt: t('sin autorizar'), unsupported: t('sin datos') };
+    const parts = [t('Camara: {state}', { state: words[deviceAccess.camera] }), t('Microfono: {state}', { state: words[deviceAccess.microphone] })];
     if (deviceAccess.camera === 'denied' || deviceAccess.microphone === 'denied') {
-      parts.push('Para desbloquear, usa el icono de la barra de direcciones o la configuracion del sitio');
+      parts.push(t('Para desbloquear, usa el icono de la barra de direcciones o la configuracion del sitio'));
     }
     if (speakers.length > 0) {
-      parts.push(`${speakers.length} salida${speakers.length === 1 ? '' : 's'} de audio`);
+      parts.push(speakers.length === 1 ? t('1 salida de audio') : t('{count} salidas de audio', { count: speakers.length }));
     }
     return parts.join(' · ');
   }, [deviceAccess, speakers.length]);
@@ -1034,10 +1035,10 @@ export default function StudioApp() {
   const isRecording = recordingState !== 'inactive';
   const audioReady = audioSourceMode === 'system' ? hasSystemAudio : Boolean(selectedMic) || hasSystemAudio;
   const audioHint = hasSystemAudio
-    ? 'La fuente compartida entrega audio del sistema.'
+    ? t('La fuente compartida entrega audio del sistema.')
     : audioSourceMode === 'system'
-      ? 'La fuente actual no entrega audio del sistema. Comparte una pestana con audio.'
-      : 'Sin audio del sistema en esta fuente; se usara el microfono.';
+      ? t('La fuente actual no entrega audio del sistema. Comparte una pestana con audio.')
+      : t('Sin audio del sistema en esta fuente; se usara el microfono.');
 
   const toastStack = (
     <div className="pointer-events-none fixed bottom-4 right-4 z-50 flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2" role="status" aria-live="polite">
@@ -1074,7 +1075,7 @@ export default function StudioApp() {
   async function downloadRecording(recordingId: string) {
     const entry = await studioStorage.getRecording(recordingId);
     if (!entry) {
-      addToast('La grabacion ya no existe.', 'error');
+      addToast(t('La grabacion ya no existe.'), 'error');
       await refreshRecordings();
       return;
     }
@@ -1089,34 +1090,44 @@ export default function StudioApp() {
   return (
     <div className="app-root flex h-screen flex-col">
       <header className="flex h-14 shrink-0 items-center gap-3 border-b border-white/[0.07] bg-[#0e1013] px-3 sm:px-4">
-        <a href="/" className="flex items-center gap-2 text-sm font-semibold text-white" title="Volver al sitio">
+        <a href={routeFor('home')} className="flex items-center gap-2 text-sm font-semibold text-white" title={t('Volver al sitio')}>
           <img src="/favicon.svg" alt="" className="h-5 w-5" />
-          <span className="hidden sm:inline">Studio Recorder</span>
+          <span className="hidden sm:inline">{t('Studio Recorder')}</span>
         </a>
         <div className="ui-divider hidden sm:block" />
-        <nav className="ui-segmented" aria-label="Secciones">
-          <button type="button" className="ui-segment" data-active={studioTab === 'set'} onClick={() => setStudioTab('set')} title="Set de grabacion: fuentes, camara, fondo y vista previa">
+        <nav className="ui-segmented" aria-label={t('Secciones')}>
+          <button type="button" className="ui-segment" data-active={studioTab === 'set'} onClick={() => setStudioTab('set')} title={t('Set de grabacion: fuentes, camara, fondo y vista previa')}>
             <Icon name="layout" className="h-3.5 w-3.5" />
-            Estudio
+            {t('Estudio')}
           </button>
-          <button type="button" className="ui-segment" data-active={studioTab === 'library'} onClick={() => setStudioTab('library')} title="Grabaciones guardadas en este navegador">
+          <button type="button" className="ui-segment" data-active={studioTab === 'library'} onClick={() => setStudioTab('library')} title={t('Grabaciones guardadas en este navegador')}>
             <Icon name="library" className="h-3.5 w-3.5" />
-            Biblioteca
+            {t('Biblioteca')}
             {recordings.length > 0 ? <span className="text-zinc-500">{recordings.length}</span> : null}
           </button>
-          <button type="button" className="ui-segment" onClick={() => setView('editor')} disabled={isRecording} title={isRecording ? 'Deten la grabacion para abrir el editor' : 'Editor multipista: corta, une, anima y exporta tus videos'}>
+          <button type="button" className="ui-segment" onClick={() => setView('editor')} disabled={isRecording} title={isRecording ? t('Deten la grabacion para abrir el editor') : t('Editor multipista: corta, une, anima y exporta tus videos')}>
             <Icon name="film" className="h-3.5 w-3.5" />
-            Editor
+            {t('Editor')}
           </button>
         </nav>
 
         <div className="ml-auto flex items-center gap-2 sm:gap-3">
-          <div className="hidden items-center gap-3 md:flex" aria-label="Estado de fuentes">
-            <StatusDot label="Pantalla" ready={screenReady} />
-            <StatusDot label="Camara" ready={Boolean(selectedCamera)} />
-            <StatusDot label="Audio" ready={audioReady} />
+          <div className="hidden items-center gap-3 md:flex" aria-label={t('Estado de fuentes')}>
+            <StatusDot label={t('Pantalla')} ready={screenReady} />
+            <StatusDot label={t('Camara')} ready={Boolean(selectedCamera)} />
+            <StatusDot label={t('Audio')} ready={audioReady} />
           </div>
-          <button type="button" className="ui-btn ui-btn-ghost ui-icon-btn" onClick={() => setShortcutsOpen(true)} title="Atajos de teclado y ayuda (?)" aria-label="Atajos de teclado">
+          {isRecording ? null : (
+            <a
+              href={routeFor('studio', getLocale() === 'en' ? 'es' : 'en')}
+              hrefLang={getLocale() === 'en' ? 'es' : 'en'}
+              className="ui-btn ui-btn-ghost text-xs font-semibold uppercase"
+              title={getLocale() === 'en' ? 'Ver el estudio en español' : 'Open the studio in English'}
+            >
+              {getLocale() === 'en' ? 'ES' : 'EN'}
+            </a>
+          )}
+          <button type="button" className="ui-btn ui-btn-ghost ui-icon-btn" onClick={() => setShortcutsOpen(true)} title={t('Atajos de teclado y ayuda (?)')} aria-label={t('Atajos de teclado')}>
             <Icon name="help" />
           </button>
           <div className="ui-divider hidden md:block" />
@@ -1125,7 +1136,7 @@ export default function StudioApp() {
               'inline-flex h-8 items-center gap-2 rounded-md px-2.5 font-mono text-[13px] tabular-nums',
               recordingState === 'recording' ? 'bg-red-500/10 text-red-200' : recordingState === 'paused' ? 'bg-amber-400/10 text-amber-200' : 'text-zinc-400',
             ].join(' ')}
-            aria-label="Tiempo grabado"
+            aria-label={t('Tiempo grabado')}
           >
             {recordingState === 'recording' ? <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" /> : null}
             {formatSeconds(secondsRecorded)}
@@ -1135,8 +1146,8 @@ export default function StudioApp() {
             className="ui-btn ui-icon-btn"
             disabled={!isRecording}
             onClick={() => togglePause(false)}
-            aria-label={recordingState === 'paused' ? 'Reanudar grabacion' : 'Pausar grabacion'}
-            title={recordingState === 'paused' ? 'Reanudar (Espacio)' : 'Pausar (Espacio)'}
+            aria-label={recordingState === 'paused' ? t('Reanudar grabacion') : t('Pausar grabacion')}
+            title={recordingState === 'paused' ? t('Reanudar (Espacio)') : t('Pausar (Espacio)')}
           >
             <Icon name={recordingState === 'paused' ? 'play' : 'pause'} />
           </button>
@@ -1150,10 +1161,10 @@ export default function StudioApp() {
                 void stopRecording();
               }
             }}
-            title={isRecording ? 'Detener y guardar la grabacion en la biblioteca (Ctrl/Cmd + R)' : 'Empezar a grabar; si no elegiste pantalla, se abre el selector (Ctrl/Cmd + R)'}
+            title={isRecording ? t('Detener y guardar la grabacion en la biblioteca (Ctrl/Cmd + R)') : t('Empezar a grabar; si no elegiste pantalla, se abre el selector (Ctrl/Cmd + R)')}
           >
             <Icon name={isRecording ? 'stop' : 'record'} />
-            {isRecording ? 'Detener' : 'Grabar'}
+            {isRecording ? t('Detener') : t('Grabar')}
           </button>
         </div>
       </header>
@@ -1165,24 +1176,24 @@ export default function StudioApp() {
               'ui-scroll w-full shrink-0 overflow-y-auto border-r border-white/[0.07] bg-[#0e1013] sm:w-80',
               sidebarOpen ? 'block' : 'hidden lg:block',
             ].join(' ')}
-            aria-label="Configuracion del set"
+            aria-label={t('Configuracion del set')}
           >
             <div className="flex justify-end border-b border-white/[0.07] px-4 py-2 lg:hidden">
-              <button type="button" className="ui-btn ui-btn-sm" onClick={() => setSidebarOpen(false)} title="Cierra el panel y muestra la vista previa (Tab)">
-                Ver vista previa
+              <button type="button" className="ui-btn ui-btn-sm" onClick={() => setSidebarOpen(false)} title={t('Cierra el panel y muestra la vista previa (Tab)')}>
+                {t('Ver vista previa')}
               </button>
             </div>
-            <PanelSection title="Fuentes">
+            <PanelSection title={t('Fuentes')}>
               <div className="flex items-center gap-2">
-                <button type="button" className={['ui-btn flex-1', screenReady ? '' : 'ui-btn-primary'].join(' ')} onClick={handleScreenSelection} title="Elige que compartir: pantalla completa, una ventana o una pestana del navegador">
+                <button type="button" className={['ui-btn flex-1', screenReady ? '' : 'ui-btn-primary'].join(' ')} onClick={handleScreenSelection} title={t('Elige que compartir: pantalla completa, una ventana o una pestana del navegador')}>
                   <Icon name="monitor" />
-                  {screenReady ? 'Cambiar pantalla' : 'Elegir pantalla'}
+                  {screenReady ? t('Cambiar pantalla') : t('Elegir pantalla')}
                 </button>
               </div>
 
-              <Field label="Camara" icon="camera">
-                <select value={selectedCamera} onChange={(event) => void handleCameraChange(event.target.value)} disabled={cameras.length === 0} className="ui-select" title="Camara que aparece en el recuadro sobre la pantalla">
-                  <option value="">Desactivada</option>
+              <Field label={t('Camara')} icon="camera">
+                <select value={selectedCamera} onChange={(event) => void handleCameraChange(event.target.value)} disabled={cameras.length === 0} className="ui-select" title={t('Camara que aparece en el recuadro sobre la pantalla')}>
+                  <option value="">{t('Desactivada')}</option>
                   {cameras.map((camera) => (
                     <option key={camera.deviceId} value={camera.deviceId}>
                       {camera.virtual && !/virtual/i.test(camera.label) ? `${camera.label} (virtual)` : camera.label}
@@ -1191,9 +1202,9 @@ export default function StudioApp() {
                 </select>
               </Field>
 
-              <Field label="Microfono" icon="mic">
-                <select value={selectedMic} onChange={(event) => void handleMicChange(event.target.value)} disabled={mics.length === 0} className="ui-select" title="Microfono que se graba junto con el video">
-                  <option value="">Desactivado</option>
+              <Field label={t('Microfono')} icon="mic">
+                <select value={selectedMic} onChange={(event) => void handleMicChange(event.target.value)} disabled={mics.length === 0} className="ui-select" title={t('Microfono que se graba junto con el video')}>
+                  <option value="">{t('Desactivado')}</option>
                   {mics.map((mic) => (
                     <option key={mic.deviceId} value={mic.deviceId}>
                       {mic.virtual && !/virtual/i.test(mic.label) ? `${mic.label} (virtual)` : mic.label}
@@ -1204,16 +1215,16 @@ export default function StudioApp() {
 
               {cameras.length === 0 || mics.length === 0 || devicesHidden.camera || devicesHidden.microphone ? (
                 <div className="space-y-2 rounded-lg border border-dashed border-white/10 p-3">
-                  <p className="ui-hint">El navegador muestra tus dispositivos despues de autorizar el acceso.</p>
-                  <button type="button" className="ui-btn ui-btn-sm w-full" onClick={() => void probeDevices()} disabled={probingDevices} title="Pide permiso al navegador para ver tus camaras y microfonos">
-                    {probingDevices ? 'Detectando...' : 'Permitir camara y microfono'}
+                  <p className="ui-hint">{t('El navegador muestra tus dispositivos despues de autorizar el acceso.')}</p>
+                  <button type="button" className="ui-btn ui-btn-sm w-full" onClick={() => void probeDevices()} disabled={probingDevices} title={t('Pide permiso al navegador para ver tus camaras y microfonos')}>
+                    {probingDevices ? t('Detectando...') : t('Permitir camara y microfono')}
                   </button>
                   <div className="flex gap-2">
-                    <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm flex-1" onClick={() => void probeCameraOnly()} disabled={probingDevices} title="Pide permiso solo para la camara">
-                      Solo camara
+                    <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm flex-1" onClick={() => void probeCameraOnly()} disabled={probingDevices} title={t('Pide permiso solo para la camara')}>
+                      {t('Solo camara')}
                     </button>
-                    <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm flex-1" onClick={() => void probeMicOnly()} disabled={probingDevices} title="Pide permiso solo para el microfono">
-                      Solo microfono
+                    <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm flex-1" onClick={() => void probeMicOnly()} disabled={probingDevices} title={t('Pide permiso solo para el microfono')}>
+                      {t('Solo microfono')}
                     </button>
                   </div>
                 </div>
@@ -1221,8 +1232,8 @@ export default function StudioApp() {
               <p className="ui-hint">{permissionLabel}</p>
             </PanelSection>
 
-            <PanelSection title="Audio">
-              <div className="ui-segmented flex w-full" role="radiogroup" aria-label="Fuente de audio">
+            <PanelSection title={t('Audio')}>
+              <div className="ui-segmented flex w-full" role="radiogroup" aria-label={t('Fuente de audio')}>
                 {audioSourceOptions.map((option) => (
                   <button
                     key={option.value}
@@ -1234,44 +1245,44 @@ export default function StudioApp() {
                     title={option.hint}
                     onClick={() => setAudioSourceMode(option.value)}
                   >
-                    {option.value === 'both' ? 'Mic + sistema' : option.value === 'mic' ? 'Microfono' : 'Sistema'}
+                    {option.value === 'both' ? t('Mic + sistema') : option.value === 'mic' ? t('Microfono') : t('Sistema')}
                   </button>
                 ))}
               </div>
-              <RangeField label="Microfono" value={micGain} onChange={setMicGain} disabled={audioSourceMode === 'system'} />
-              <RangeField label="Sistema" value={systemGain} onChange={setSystemGain} disabled={audioSourceMode === 'mic'} />
+              <RangeField label={t('Microfono')} value={micGain} onChange={setMicGain} disabled={audioSourceMode === 'system'} />
+              <RangeField label={t('Sistema')} value={systemGain} onChange={setSystemGain} disabled={audioSourceMode === 'mic'} />
               <p className={['text-xs leading-5', hasSystemAudio ? 'text-emerald-300/80' : 'text-zinc-500'].join(' ')}>{audioHint}</p>
             </PanelSection>
 
-            <PanelSection title="Camara">
-              <Field label="Forma">
+            <PanelSection title={t('Camara')}>
+              <Field label={t('Forma')}>
                 <div className="ui-segmented flex w-full">
                   {shapeOptions.map((option) => (
-                    <button key={option.value} type="button" className="ui-segment" data-active={shape === option.value} onClick={() => setShape(option.value)} title={`Recuadro de camara con forma ${option.label.toLowerCase()}`}>
+                    <button key={option.value} type="button" className="ui-segment" data-active={shape === option.value} onClick={() => setShape(option.value)} title={t('Recuadro de camara con forma {v0}', { v0: option.label.toLowerCase() })}>
                       {option.label}
                     </button>
                   ))}
                 </div>
               </Field>
               <div className="flex items-center justify-between gap-3">
-                <span className="ui-label">Color de borde</span>
+                <span className="ui-label">{t('Color de borde')}</span>
                 <input
                   type="color"
                   value={borderColor}
                   onChange={(event) => setBorderColor(event.target.value)}
                   className="h-7 w-12 cursor-pointer rounded border border-white/10 bg-transparent p-0.5"
-                  aria-label="Color de borde de la camara"
-                  title="Color del borde alrededor de la camara"
+                  aria-label={t('Color de borde de la camara')}
+                  title={t('Color del borde alrededor de la camara')}
                 />
               </div>
               <label className="flex cursor-pointer items-center justify-between gap-3">
-                <span className="ui-label">Espejo</span>
-                <input type="checkbox" checked={mirrorCamera} onChange={(event) => setMirrorCamera(event.target.checked)} className="h-4 w-4 accent-emerald-400" title="Invierte la camara horizontalmente, como un espejo" />
+                <span className="ui-label">{t('Espejo')}</span>
+                <input type="checkbox" checked={mirrorCamera} onChange={(event) => setMirrorCamera(event.target.checked)} className="h-4 w-4 accent-emerald-400" title={t('Invierte la camara horizontalmente, como un espejo')} />
               </label>
             </PanelSection>
 
-            <PanelSection title="Salida">
-              <Field label="Formato">
+            <PanelSection title={t('Salida')}>
+              <Field label={t('Formato')}>
                 <div className="ui-segmented flex w-full">
                   {formatOptions.map((option) => (
                     <button
@@ -1281,7 +1292,7 @@ export default function StudioApp() {
                       data-active={format === option.value}
                       onClick={() => setFormat(option.value)}
                       disabled={isRecording}
-                      title={isRecording ? 'No se puede cambiar el formato durante la grabacion' : option.hint}
+                      title={isRecording ? t('No se puede cambiar el formato durante la grabacion') : option.hint}
                     >
                       {option.label}
                     </button>
@@ -1289,16 +1300,16 @@ export default function StudioApp() {
                 </div>
                 <p className="ui-hint mt-1.5">{formatOptions.find((option) => option.value === format)?.hint}</p>
               </Field>
-              <Field label="Cursor" icon="cursor">
-                <select value={cursorMode} onChange={(event) => setCursorMode(event.target.value as 'always' | 'motion' | 'never')} className="ui-select" title="Cuando se ve el puntero del mouse en la grabacion">
-                  <option value="always">Siempre visible</option>
-                  <option value="motion">Solo al moverlo</option>
-                  <option value="never">Oculto</option>
+              <Field label={t('Cursor')} icon="cursor">
+                <select value={cursorMode} onChange={(event) => setCursorMode(event.target.value as 'always' | 'motion' | 'never')} className="ui-select" title={t('Cuando se ve el puntero del mouse en la grabacion')}>
+                  <option value="always">{t('Siempre visible')}</option>
+                  <option value="motion">{t('Solo al moverlo')}</option>
+                  <option value="never">{t('Oculto')}</option>
                 </select>
               </Field>
             </PanelSection>
 
-            <PanelSection title="Atajos">
+            <PanelSection title={t('Atajos')}>
               <ul className="space-y-2">
                 {hotkeyLabels.map((entry) => (
                   <li key={entry.combo} className="flex items-center justify-between gap-3">
@@ -1313,12 +1324,12 @@ export default function StudioApp() {
           <main className={['ui-scroll min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4 lg:p-6', sidebarOpen ? 'hidden lg:flex' : 'flex'].join(' ')}>
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <h2 className="text-sm font-semibold text-white">Vista previa</h2>
-                <p className="ui-hint">Lo que ves es exactamente lo que se graba. Arrastra la camara para moverla.</p>
+                <h2 className="text-sm font-semibold text-white">{t('Vista previa')}</h2>
+                <p className="ui-hint">{t('Lo que ves es exactamente lo que se graba. Arrastra la camara para moverla.')}</p>
               </div>
-              <button type="button" className="ui-btn ui-btn-sm lg:hidden" onClick={() => setSidebarOpen(true)} title="Abre el panel de fuentes, camara y salida (Tab)">
+              <button type="button" className="ui-btn ui-btn-sm lg:hidden" onClick={() => setSidebarOpen(true)} title={t('Abre el panel de fuentes, camara y salida (Tab)')}>
                 <Icon name="sliders" className="h-3.5 w-3.5" />
-                Ajustes
+                {t('Ajustes')}
               </button>
             </div>
 
@@ -1331,8 +1342,8 @@ export default function StudioApp() {
             <div className="ui-panel grid gap-x-6 gap-y-4 p-4 xl:grid-cols-[auto_minmax(0,1fr)]">
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-3">
-                  <span className="ui-section-title">Posicion</span>
-                  <kbd className="ui-kbd">Alt + 1..8</kbd>
+                  <span className="ui-section-title">{t('Posicion')}</span>
+                  <kbd className="ui-kbd">{t('Alt + 1..8')}</kbd>
                 </div>
                 <div className="grid grid-cols-8 gap-1">
                   {POSITION_PRESETS.map((preset, index) => (
@@ -1353,12 +1364,12 @@ export default function StudioApp() {
               </div>
 
               <div className="space-y-2">
-                <span className="ui-section-title">Tamano</span>
+                <span className="ui-section-title">{t('Tamano')}</span>
                 <div className="ui-segmented flex w-full">
                   {cameraSizeOptions.map((option) => (
                     <button key={option.value} type="button" className="ui-segment" data-active={cameraSize === option.value} onClick={() => setCameraSize(option.value)} title={option.label}>
                       <CameraSizeIcon preset={option.value} />
-                      {option.value === 'small' ? 'Pequena' : option.value === 'medium' ? 'Normal' : option.value === 'large' ? 'Grande' : 'Completa'}
+                      {option.value === 'small' ? t('Pequena') : option.value === 'medium' ? t('Normal') : option.value === 'large' ? t('Grande') : t('Completa')}
                     </button>
                   ))}
                 </div>
@@ -1366,8 +1377,8 @@ export default function StudioApp() {
 
               <div className="space-y-2 xl:col-span-2">
                 <div className="flex items-center justify-between gap-3">
-                  <span className="ui-section-title">Fondo de camara</span>
-                  {cameraSize !== 'full' ? <span className="text-[11px] text-zinc-500">Se aplica en tamano Completa</span> : null}
+                  <span className="ui-section-title">{t('Fondo de camara')}</span>
+                  {cameraSize !== 'full' ? <span className="text-[11px] text-zinc-500">{t('Se aplica en tamano Completa')}</span> : null}
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="ui-segmented flex flex-1">
@@ -1383,8 +1394,8 @@ export default function StudioApp() {
                       value={cameraBackgroundColor}
                       onChange={(event) => setCameraBackgroundColor(event.target.value)}
                       className="h-8 w-10 shrink-0 cursor-pointer rounded border border-white/10 bg-transparent p-0.5"
-                      aria-label="Color de fondo"
-                      title="Color de fondo detras de la camara"
+                      aria-label={t('Color de fondo')}
+                      title={t('Color de fondo detras de la camara')}
                     />
                   ) : null}
                 </div>
@@ -1397,12 +1408,12 @@ export default function StudioApp() {
           <div className="mx-auto max-w-6xl space-y-6 p-4 lg:p-8">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div>
-                <h2 className="text-lg font-semibold text-white">Biblioteca local</h2>
-                <p className="ui-hint mt-1">Tus grabaciones se guardan solo en este navegador. Nada se sube a un servidor.</p>
+                <h2 className="text-lg font-semibold text-white">{t('Biblioteca local')}</h2>
+                <p className="ui-hint mt-1">{t('Tus grabaciones se guardan solo en este navegador. Nada se sube a un servidor.')}</p>
               </div>
-              <button type="button" className="ui-btn ui-btn-sm ui-btn-danger" onClick={() => void clearLocalData()} title="Borra todas las grabaciones y proyectos guardados en este navegador">
+              <button type="button" className="ui-btn ui-btn-sm ui-btn-danger" onClick={() => void clearLocalData()} title={t('Borra todas las grabaciones y proyectos guardados en este navegador')}>
                 <Icon name="trash" className="h-3.5 w-3.5" />
-                Borrar todo
+                {t('Borrar todo')}
               </button>
             </div>
 
@@ -1411,7 +1422,7 @@ export default function StudioApp() {
                 info={storageInfo}
                 onRequestPersistence={async () => {
                   const granted = await mediaStore.requestPersistence();
-                  addToast(granted ? 'El navegador conservara tus datos locales.' : 'El navegador no concedio almacenamiento persistente.', granted ? 'success' : 'info');
+                  addToast(granted ? t('El navegador conservara tus datos locales.') : t('El navegador no concedio almacenamiento persistente.'), granted ? 'success' : 'info');
                   setStorageInfo(await mediaStore.estimate().catch(() => null));
                 }}
               />
@@ -1421,17 +1432,17 @@ export default function StudioApp() {
               <section className="ui-panel grid gap-4 p-4 md:grid-cols-[minmax(0,1fr)_minmax(220px,280px)]">
                 <video src={latestRecordingUrl} controls className="aspect-video max-h-[340px] w-full rounded-lg bg-black object-contain" />
                 <div className="flex flex-col gap-3">
-                  <span className="ui-section-title">Ultima grabacion</span>
-                  <p className="text-sm text-zinc-300">Lista para revisar, descargar o editar en la timeline.</p>
-                  <p className="ui-hint">Formato: {latestRecordingMime}</p>
+                  <span className="ui-section-title">{t('Ultima grabacion')}</span>
+                  <p className="text-sm text-zinc-300">{t('Lista para revisar, descargar o editar en la timeline.')}</p>
+                  <p className="ui-hint">{t('Formato:')} {latestRecordingMime}</p>
                   <div className="mt-auto flex flex-wrap gap-2">
-                    <button type="button" className="ui-btn ui-btn-primary" onClick={() => setView('editor')} title="Abre la ultima grabacion en el editor para cortarla y exportarla">
+                    <button type="button" className="ui-btn ui-btn-primary" onClick={() => setView('editor')} title={t('Abre la ultima grabacion en el editor para cortarla y exportarla')}>
                       <Icon name="film" />
-                      Editar
+                      {t('Editar')}
                     </button>
-                    <a href={latestRecordingUrl} download={createDownloadName(latestRecordingMime)} className="ui-btn" title="Descarga la grabacion tal como salio, sin editar">
+                    <a href={latestRecordingUrl} download={createDownloadName(latestRecordingMime)} className="ui-btn" title={t('Descarga la grabacion tal como salio, sin editar')}>
                       <Icon name="download" />
-                      Descargar
+                      {t('Descargar')}
                     </a>
                   </div>
                 </div>
@@ -1440,16 +1451,16 @@ export default function StudioApp() {
 
             <section className="space-y-3">
               <div className="flex items-center justify-between">
-                <span className="ui-section-title">Grabaciones</span>
-                <span className="text-xs text-zinc-500">{recordings.length} guardadas</span>
+                <span className="ui-section-title">{t('Grabaciones')}</span>
+                <span className="text-xs text-zinc-500">{recordings.length} {t('guardadas')}</span>
               </div>
 
               {recordings.length === 0 ? (
                 <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-white/10 px-6 py-14 text-center">
                   <Icon name="library" className="h-6 w-6 text-zinc-600" />
-                  <p className="text-sm text-zinc-400">Todavia no hay grabaciones en este navegador.</p>
-                  <button type="button" className="ui-btn ui-btn-sm" onClick={() => setStudioTab('set')} title="Vuelve al set para grabar">
-                    Ir al estudio
+                  <p className="text-sm text-zinc-400">{t('Todavia no hay grabaciones en este navegador.')}</p>
+                  <button type="button" className="ui-btn ui-btn-sm" onClick={() => setStudioTab('set')} title={t('Vuelve al set para grabar')}>
+                    {t('Ir al estudio')}
                   </button>
                 </div>
               ) : (
@@ -1460,8 +1471,8 @@ export default function StudioApp() {
                         type="button"
                         className="relative flex aspect-video items-center justify-center bg-gradient-to-br from-zinc-800/60 to-zinc-900 text-zinc-500 transition-colors hover:text-zinc-200"
                         onClick={() => void openRecordingInEditor(recording.id)}
-                        aria-label={`Abrir ${recording.name} en el editor`}
-                        title="Abrir en el editor"
+                        aria-label={t('Abrir {name} en el editor', { name: recording.name })}
+                        title={t('Abrir en el editor')}
                       >
                         {recording.thumbnail ? (
                           <img src={recording.thumbnail} alt="" className="absolute inset-0 h-full w-full object-cover opacity-90 transition-opacity group-hover:opacity-100" />
@@ -1481,13 +1492,13 @@ export default function StudioApp() {
                           {new Date(recording.createdAt).toLocaleString()} · {formatBytes(recording.sizeBytes)}
                         </span>
                         <div className="mt-2 flex items-center gap-1.5">
-                          <button type="button" className="ui-btn ui-btn-sm flex-1" onClick={() => void openRecordingInEditor(recording.id)} title="Abre esta grabacion en el editor multipista">
-                            Abrir en editor
+                          <button type="button" className="ui-btn ui-btn-sm flex-1" onClick={() => void openRecordingInEditor(recording.id)} title={t('Abre esta grabacion en el editor multipista')}>
+                            {t('Abrir en editor')}
                           </button>
-                          <button type="button" className="ui-btn ui-btn-sm ui-icon-btn" onClick={() => void downloadRecording(recording.id)} aria-label="Descargar" title="Descargar el archivo original">
+                          <button type="button" className="ui-btn ui-btn-sm ui-icon-btn" onClick={() => void downloadRecording(recording.id)} aria-label={t('Descargar')} title={t('Descargar el archivo original')}>
                             <Icon name="download" className="h-3.5 w-3.5" />
                           </button>
-                          <button type="button" className="ui-btn ui-btn-sm ui-icon-btn ui-btn-danger" onClick={() => void deleteRecording(recording.id)} aria-label="Eliminar" title="Eliminar esta grabacion del navegador">
+                          <button type="button" className="ui-btn ui-btn-sm ui-icon-btn ui-btn-danger" onClick={() => void deleteRecording(recording.id)} aria-label={t('Eliminar')} title={t('Eliminar esta grabacion del navegador')}>
                             <Icon name="trash" className="h-3.5 w-3.5" />
                           </button>
                         </div>
@@ -1502,7 +1513,7 @@ export default function StudioApp() {
       )}
 
       {toastStack}
-      <ShortcutsDialog open={shortcutsOpen} title="Atajos del estudio" groups={STUDIO_SHORTCUTS} onClose={closeShortcuts} />
+      <ShortcutsDialog open={shortcutsOpen} title={t('Atajos del estudio')} groups={STUDIO_SHORTCUTS} onClose={closeShortcuts} />
       <TooltipLayer />
     </div>
   );
@@ -1536,7 +1547,7 @@ function RangeField({ label, value, onChange, disabled }: { label: string; value
         <span className="ui-label">{label}</span>
         <span className="font-mono text-[11px] tabular-nums text-zinc-500">{Math.round(value * 100)}%</span>
       </span>
-      <input type="range" min="0" max="2" step="0.05" value={value} onChange={(event) => onChange(Number(event.target.value))} disabled={disabled} className="ui-range" title={`Volumen de ${label.toLowerCase()} en la grabacion`} />
+      <input type="range" min="0" max="2" step="0.05" value={value} onChange={(event) => onChange(Number(event.target.value))} disabled={disabled} className="ui-range" title={t('Volumen de {v0} en la grabacion', { v0: label.toLowerCase() })} />
     </label>
   );
 }

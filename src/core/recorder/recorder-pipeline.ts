@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { fixWebmDuration } from './webm-duration';
 
 const preferredMimeTypes = [
@@ -81,7 +82,7 @@ export class RecorderPipeline {
 
   start(videoStream: MediaStream, audioTrack: MediaStreamTrack | null, options: RecorderStartOptions = {}) {
     if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
-      throw new Error('Ya hay una grabacion en curso.');
+      throw new Error(t('Ya hay una grabacion en curso.'));
     }
 
     const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
@@ -134,7 +135,7 @@ export class RecorderPipeline {
 
     recorder.addEventListener('error', (event) => {
       const domError = (event as Event & { error?: DOMException }).error;
-      const error = new Error(domError?.message || 'El grabador del navegador fallo.');
+      const error = new Error(domError?.message || t('El grabador del navegador fallo.'));
       options.onError?.(error);
     });
 

@@ -14,7 +14,7 @@ import {
   type Scene3DCharacter,
   type Scene3DLight,
   type Scene3DProp,
-} from '../../../features/editor/model/scene3d';
+} from '../../../features/editor/model/motion/scene3d';
 import { drawToon, TOON_HEIGHT, TOON_WIDTH, type ToonPose } from './toon';
 
 const INK = 0x0b0a0c;

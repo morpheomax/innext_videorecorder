@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 /**
  * Sound effects synthesized in code (no recordings, no licenses): whooshes on cuts, pops when
  * a graphic appears, clicks, a bass hit, a bell, a riser and typing. Deterministic: the same
@@ -10,15 +11,15 @@ export type SfxSound = 'whoosh' | 'swipe' | 'pop' | 'click' | 'hit' | 'ding' | '
 export const SFX_RATE = 44100;
 
 export const SFX_SOUNDS: Array<{ id: SfxSound; label: string; hint: string; duration: number }> = [
-  { id: 'whoosh', label: 'Whoosh', hint: 'Aire que pasa: cambios de escena y transiciones', duration: 0.6 },
-  { id: 'swipe', label: 'Swipe', hint: 'Whoosh corto y agudo: textos o tarjetas que entran deslizando', duration: 0.32 },
-  { id: 'pop', label: 'Pop', hint: 'Burbuja: iconos, stickers o palabras que aparecen', duration: 0.16 },
-  { id: 'click', label: 'Clic', hint: 'Clic de mouse o tecla: botones, checks, pasos', duration: 0.06 },
-  { id: 'hit', label: 'Golpe', hint: 'Golpe grave: el gancho, una cifra o un titular fuerte', duration: 0.9 },
-  { id: 'ding', label: 'Ding', hint: 'Campana: una idea, una notificacion o el resultado', duration: 1.3 },
-  { id: 'success', label: 'Exito', hint: 'Dos notas que suben: algo logrado o la llamada a la accion', duration: 0.75 },
-  { id: 'rise', label: 'Subida', hint: 'Tension que sube: antes de revelar algo', duration: 1.5 },
-  { id: 'typing', label: 'Tecleo', hint: 'Teclas: codigo o un chat que se escribe', duration: 1.2 },
+  { id: 'whoosh', label: t('Whoosh'), hint: t('Aire que pasa: cambios de escena y transiciones'), duration: 0.6 },
+  { id: 'swipe', label: t('Swipe'), hint: t('Whoosh corto y agudo: textos o tarjetas que entran deslizando'), duration: 0.32 },
+  { id: 'pop', label: t('Pop'), hint: t('Burbuja: iconos, stickers o palabras que aparecen'), duration: 0.16 },
+  { id: 'click', label: t('Clic'), hint: t('Clic de mouse o tecla: botones, checks, pasos'), duration: 0.06 },
+  { id: 'hit', label: t('Golpe'), hint: t('Golpe grave: el gancho, una cifra o un titular fuerte'), duration: 0.9 },
+  { id: 'ding', label: t('Ding'), hint: t('Campana: una idea, una notificacion o el resultado'), duration: 1.3 },
+  { id: 'success', label: t('Exito'), hint: t('Dos notas que suben: algo logrado o la llamada a la accion'), duration: 0.75 },
+  { id: 'rise', label: t('Subida'), hint: t('Tension que sube: antes de revelar algo'), duration: 1.5 },
+  { id: 'typing', label: t('Tecleo'), hint: t('Teclas: codigo o un chat que se escribe'), duration: 1.2 },
 ];
 
 export function isSfxSound(value: unknown): value is SfxSound {

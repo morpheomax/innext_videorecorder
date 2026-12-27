@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 /**
  * Faster-than-real-time export with WebCodecs (via mediabunny).
  *
@@ -28,12 +29,12 @@ import {
   type Target,
   type WrappedCanvas,
 } from 'mediabunny';
-import { clipEnd, clipSpeed, isMediaClip } from '../../features/editor/timeline-utils';
+import { clipEnd, clipSpeed, isMediaClip } from '../../features/editor/model/timeline/timeline-utils';
 import type { EditorClip } from '../../features/editor/types';
 import type { StudioFormat } from '../compositor/stream-compositor';
 import { createClipAudioChain } from '../audio/clip-audio-chain';
 import { getAssetPeaks, waveformKeyFor } from '../audio/waveform-generator';
-import type { DuckOptions } from '../../features/editor/model/audio';
+import type { DuckOptions } from '../../features/editor/model/audio/audio';
 import { ensureScene3D } from './scene3d/runtime';
 import { prepareLottie } from './lottie-runtime';
 import { clipAudioGain, drawFrame, mediaTimeAt, resolveVisualLayers, type FrameSize, type MediaSource2D, type RenderLayer } from './composition';
@@ -172,7 +173,7 @@ async function createTarget(extension: string): Promise<{ target: Target; read: 
     const name = `export-${Date.now()}.${extension}`;
     const handle = await root.getFileHandle(name, { create: true });
     if (typeof handle.createWritable !== 'function') {
-      throw new Error('createWritable no disponible');
+      throw new Error(t('createWritable no disponible'));
     }
     const writable = await handle.createWritable();
     return {
@@ -313,7 +314,7 @@ export async function exportTimeline(job: ExportJob): Promise<ExportResult> {
   const quality = QUALITY[job.quality];
   const videoCodec = await getFirstEncodableVideoCodec(outputFormat.getSupportedVideoCodecs(), { width: size.width, height: size.height, bitrate: quality });
   if (!videoCodec) {
-    throw new Error(`Este navegador no puede codificar video ${job.container.toUpperCase()} a ${size.width}x${size.height}.`);
+    throw new Error(t('Este navegador no puede codificar video {v0} a {width}x{height}.', { v0: job.container.toUpperCase(), width: size.width, height: size.height }));
   }
 
   const hasAudio = job.clips.some((clip) => isMediaClip(clip) && !clip.muted && !clip.reversed);
@@ -323,12 +324,12 @@ export async function exportTimeline(job: ExportJob): Promise<ExportResult> {
 
   if (job.clips.some((clip) => clip.motion?.scene3d)) {
     if (!(await ensureScene3D())) {
-      throw new Error('No se pudo cargar el motor 3D para exportar la escena.');
+      throw new Error(t('No se pudo cargar el motor 3D para exportar la escena.'));
     }
   }
   const stickers = job.clips.flatMap((clip) => clip.motion?.elements ?? []).flatMap((element) => (element.type === 'lottie' && element.lottie ? [element.lottie.data] : []));
   if (stickers.length && !(await prepareLottie(stickers))) {
-    throw new Error('No se pudo cargar una animacion Lottie para exportar.');
+    throw new Error(t('No se pudo cargar una animacion Lottie para exportar.'));
   }
 
   const { target, read, cleanup } = await createTarget(outputFormat.fileExtension.replace('.', ''));
@@ -339,7 +340,7 @@ export async function exportTimeline(job: ExportJob): Promise<ExportResult> {
   canvas.height = size.height;
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) {
-    throw new Error('No se pudo crear el lienzo de exportacion.');
+    throw new Error(t('No se pudo crear el lienzo de exportacion.'));
   }
 
   const videoSource = new CanvasSource(canvas, { codec: videoCodec, bitrate: quality, keyFrameInterval: 2, latencyMode: 'quality' });
@@ -371,7 +372,7 @@ export async function exportTimeline(job: ExportJob): Promise<ExportResult> {
     await output.start();
 
     // Pass 1: which media time every video layer needs, per clip, in frame order.
-    report(0, 'Preparando');
+    report(0, t('Preparando'));
     const layersByFrame: RenderLayer[][] = [];
     const timestampsByClip = new Map<string, number[]>();
     const lastFrameByClip = new Map<string, number>();
@@ -434,14 +435,14 @@ export async function exportTimeline(job: ExportJob): Promise<ExportResult> {
       }
 
       if (index % 5 === 0) {
-        report(index / totalFrames, 'Renderizando');
+        report(index / totalFrames, t('Renderizando'));
       }
       layersByFrame[index] = [];
     }
 
     videoSource.close();
     audioSource?.close();
-    report(0.99, 'Finalizando');
+    report(0.99, t('Finalizando'));
     await output.finalize();
     const blob = await read();
     const result: ExportResult = {
@@ -451,7 +452,7 @@ export async function exportTimeline(job: ExportJob): Promise<ExportResult> {
       videoCodec,
       audioCodec,
     };
-    report(1, 'Listo');
+    report(1, t('Listo'));
     return result;
   } catch (error) {
     if (output.state !== 'finalized' && output.state !== 'canceled') {

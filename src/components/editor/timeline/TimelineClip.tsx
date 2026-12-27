@@ -1,10 +1,11 @@
+import { t } from '../../../i18n';
 import { useState } from 'react';
 import { useDraggable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
-import { keyframeTimes, valueAt } from '../../../features/editor/model/keyframes';
-import { volumeToY } from '../../../features/editor/model/audio';
-import { formatDurationFrames } from '../../../features/editor/model/time';
-import { clipDuration, clipSpeed } from '../../../features/editor/timeline-utils';
+import { keyframeTimes, valueAt } from '../../../features/editor/model/motion/keyframes';
+import { volumeToY } from '../../../features/editor/model/audio/audio';
+import { formatDurationFrames } from '../../../features/editor/model/timeline/time';
+import { clipDuration, clipSpeed } from '../../../features/editor/model/timeline/timeline-utils';
 import type { EditorClip, EditorTrackId } from '../../../features/editor/types';
 import { TOOL_CURSOR, type TimelineTool } from './timeline-types';
 
@@ -18,8 +19,8 @@ export function TimelineTrackDragHandle({ trackId, label }: { trackId: EditorTra
     <button
       ref={setNodeRef}
       type="button"
-      title={`Mover canal ${label}`}
-      aria-label={`Mover canal ${label}`}
+      title={t('Mover canal {label}', { label })}
+      aria-label={t('Mover canal {label}', { label })}
       {...attributes}
       {...listeners}
       className="flex h-5 w-4 shrink-0 cursor-grab items-center justify-center rounded text-zinc-600 transition-colors hover:text-zinc-300 active:cursor-grabbing"
@@ -141,15 +142,15 @@ export function TimelineClipItem({
       ) : null}
       <button
         type="button"
-        aria-label="Recortar inicio"
-        title={tool === 'roll' ? 'Arrastra para mover el corte con el clip anterior' : 'Arrastra para recortar el inicio del clip'}
+        aria-label={t('Recortar inicio')}
+        title={tool === 'roll' ? t('Arrastra para mover el corte con el clip anterior') : t('Arrastra para recortar el inicio del clip')}
         className={['absolute left-0 top-0 z-20 h-full w-2 bg-white/0 transition-colors hover:bg-white/40', tool === 'roll' ? 'cursor-col-resize hover:bg-amber-300/70' : 'cursor-ew-resize', tool === 'select' || tool === 'roll' ? '' : 'pointer-events-none'].join(' ')}
         onPointerDown={(event) => onBeginTrimStart(event, clip)}
       />
       <button
         type="button"
-        aria-label="Recortar final"
-        title={tool === 'roll' ? 'Arrastra para mover el corte con el clip siguiente' : 'Arrastra para recortar el final del clip'}
+        aria-label={t('Recortar final')}
+        title={tool === 'roll' ? t('Arrastra para mover el corte con el clip siguiente') : t('Arrastra para recortar el final del clip')}
         className={['absolute right-0 top-0 z-20 h-full w-2 bg-white/0 transition-colors hover:bg-white/40', tool === 'roll' ? 'cursor-col-resize hover:bg-amber-300/70' : 'cursor-ew-resize', tool === 'select' || tool === 'roll' ? '' : 'pointer-events-none'].join(' ')}
         onPointerDown={(event) => onBeginTrimEnd(event, clip)}
       />
@@ -166,12 +167,12 @@ export function TimelineClipItem({
           </div>
         ) : clip.kind === 'adjustment' ? (
           <div className="flex h-full items-center gap-1 pt-3 text-[10px] font-medium uppercase tracking-wide opacity-75">
-            <span>Ajuste</span>
-            {clip.effects?.length ? <span className="rounded bg-white/15 px-1">{clip.effects.length} fx</span> : null}
+            <span>{t('Ajuste')}</span>
+            {clip.effects?.length ? <span className="rounded bg-white/15 px-1">{clip.effects.length} {t('fx')}</span> : null}
           </div>
         ) : clip.kind === 'motion' ? (
           <div className="flex h-full items-center gap-1 pt-3 text-[10px] font-medium uppercase tracking-wide opacity-75">
-            <span>Motion</span>
+            <span>{t('Motion')}</span>
             {clip.motion?.elements.length ? <span className="rounded bg-white/15 px-1">{clip.motion.elements.length}</span> : null}
           </div>
         ) : clip.kind === 'text' ? (
@@ -215,8 +216,8 @@ export function TimelineClipItem({
             tool === 'select' && !isTrackLocked ? 'cursor-ew-resize' : 'pointer-events-none',
           ].join(' ')}
           style={{ left: (time / Math.max(clipDuration(clip), 0.001)) * width }}
-          title={`Keyframe en ${time.toFixed(2)} s. Arrastra para moverlo, clic para ir.`}
-          aria-label={`Keyframe en ${time.toFixed(2)} s`}
+          title={t('Keyframe en {v0} s. Arrastra para moverlo, clic para ir.', { v0: time.toFixed(2) })}
+          aria-label={t('Keyframe en {v0} s', { v0: time.toFixed(2) })}
           onClick={(event) => event.stopPropagation()}
           onPointerDown={(event) => {
             event.stopPropagation();
@@ -229,7 +230,7 @@ export function TimelineClipItem({
       <div className="relative z-10 flex items-baseline gap-2">
         <span className="truncate text-[11px] font-medium">
           {clip.reversed ? '↺ ' : ''}
-          {clip.caption ? 'CC · ' : ''}
+          {clip.caption ? t('CC · ') : ''}
           {clip.name}
         </span>
         {!isTrackCollapsed ? (
@@ -268,7 +269,7 @@ function VolumeLine({ clip, width, interactive, onPointerDown }: { clip: EditorC
             vectorEffect="non-scaling-stroke"
             className="pointer-events-auto cursor-ns-resize"
             data-testid="volume-line-hit"
-            data-tip="Linea de volumen: arrastra para subir o bajar. Alt + clic agrega un keyframe."
+            data-tip={t('Linea de volumen: arrastra para subir o bajar. Alt + clic agrega un keyframe.')}
             onPointerDown={(event) => {
               event.stopPropagation();
               onPointerDown(event, null);
@@ -287,8 +288,8 @@ function VolumeLine({ clip, width, interactive, onPointerDown }: { clip: EditorC
             <button
               key={index}
               type="button"
-              aria-label={`Keyframe de volumen ${Math.round(key.value * 100)}% en ${key.time.toFixed(2)} s`}
-              title={`Volumen ${Math.round(key.value * 100)}% en ${key.time.toFixed(2)} s. Arrastra para moverlo.`}
+              aria-label={t('Keyframe de volumen {v0}% en {v1} s', { v0: Math.round(key.value * 100), v1: key.time.toFixed(2) })}
+              title={t('Volumen {v0}% en {v1} s. Arrastra para moverlo.', { v0: Math.round(key.value * 100), v1: key.time.toFixed(2) })}
               className="absolute z-10 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 cursor-move rounded-full border border-black/50 bg-yellow-300 hover:bg-white"
               style={{ left: (key.time / duration) * width, top: `${volumeToY(key.value, 100)}%` }}
               onPointerDown={(event) => {

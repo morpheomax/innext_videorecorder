@@ -3,7 +3,7 @@
  * compares each one with the previous: changed pixels, and the box around them.
  */
 import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny';
-import type { ActivitySample } from '../../features/editor/model/auto-zoom';
+import type { ActivitySample } from '../../features/editor/model/timeline/auto-zoom';
 
 const WIDTH = 192;
 /** Grey level difference that counts as a change (0..255). */

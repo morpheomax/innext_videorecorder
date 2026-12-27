@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createMotionClip, MOTION_TEMPLATES } from '../../features/editor/model/motion-templates';
-import { formatDimensions } from '../../features/editor/model/format';
+import { createMotionClip, MOTION_TEMPLATES } from '../../features/editor/model/motion/motion-templates';
+import { formatDimensions } from '../../features/editor/model/timeline/format';
 import type { EditorClip } from '../../features/editor/types';
 import { drawLayer, getLayerBounds, resolveVisualLayers, type Canvas2D, type FrameSize } from './composition';
 import { layoutKineticText } from './motion-render';

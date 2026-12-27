@@ -17,7 +17,7 @@ export const GET: APIRoute = ({ site }) => {
 
 > ${SITE.description}
 
-${SITE.name} es una aplicación web gratuita en español para grabar la pantalla, la cámara y el micrófono (y el audio del sistema en Chrome y Edge) y editar el video en una timeline multipista. Todo el procesamiento ocurre en el navegador del usuario: no hay cuentas y los archivos no se suben a ningún servidor (la analítica de visitas, Google Analytics, solo se carga si el visitante la acepta). Exporta MP4 (H.264 + AAC) o WebM (VP9 + Opus) hasta 4K y 60 fps, sin marca de agua.
+${SITE.name} es una aplicación web gratuita, en español e inglés, para grabar la pantalla, la cámara y el micrófono (y el audio del sistema en Chrome y Edge) y editar el video en una timeline multipista. Todo el procesamiento ocurre en el navegador del usuario: no hay cuentas y los archivos no se suben a ningún servidor (la analítica de visitas, Google Analytics, solo se carga si el visitante la acepta). Exporta MP4 (H.264 + AAC) o WebM (VP9 + Opus) hasta 4K y 60 fps, sin marca de agua.
 
 ## Páginas
 
@@ -25,6 +25,7 @@ ${SITE.name} es una aplicación web gratuita en español para grabar la pantalla
 - [Abrir el estudio](${url('/studio/')}): la aplicación (grabador, biblioteca y editor).
 - [Guía de uso](${url('/ayuda/')}): cómo grabar, editar, animar, aplicar efectos, mejorar el audio y exportar; atajos, glosario y solución de problemas.
 - [Privacidad](${url('/privacidad/')}): qué datos se usan y dónde quedan.
+- English: [home](${url('/en/')}), [studio](${url('/en/studio/')}), [user guide](${url('/en/help/')}), [privacy](${url('/en/privacy/')}).
 
 ## Funciones
 

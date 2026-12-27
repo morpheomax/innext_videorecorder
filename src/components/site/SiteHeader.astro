@@ -1,29 +1,40 @@
 ---
+import { LOCALES, routeFor, translator, type Locale, type RouteId } from '../../i18n';
+
 interface Props {
-  /** Current section, to highlight its link. */
-  current?: 'inicio' | 'ayuda' | 'privacidad';
+  /** Current section, to highlight its link and to link the same page in the other language. */
+  current?: 'home' | 'help' | 'privacy' | 'studio';
+  locale?: Locale;
 }
 
-const { current = 'inicio' } = Astro.props;
-const onHome = current === 'inicio';
+const { current = 'home', locale = 'es' } = Astro.props;
+const t = translator(locale);
+const onHome = current === 'home';
+const home = onHome ? '' : routeFor('home', locale);
 const links = [
-  { href: onHome ? '#funciones' : '/#funciones', label: 'Funciones' },
-  { href: onHome ? '#ejemplos' : '/#ejemplos', label: 'Ejemplos' },
-  { href: onHome ? '#como-funciona' : '/#como-funciona', label: 'Cómo funciona' },
-  { href: onHome ? '#preguntas' : '/#preguntas', label: 'Preguntas' },
-  { href: '/ayuda/', label: 'Ayuda', id: 'ayuda' },
-  { href: '/privacidad/', label: 'Privacidad', id: 'privacidad' },
+  { href: `${home}#funciones`, label: t('Funciones') },
+  { href: `${home}#ejemplos`, label: t('Ejemplos') },
+  { href: `${home}#como-funciona`, label: t('Cómo funciona') },
+  { href: `${home}#preguntas`, label: t('Preguntas') },
+  { href: routeFor('help', locale), label: t('Ayuda'), id: 'help' },
+  { href: routeFor('privacy', locale), label: t('Privacidad'), id: 'privacy' },
 ];
+const LANGUAGE_NAMES: Record<Locale, string> = { es: 'Español', en: 'English' };
+const otherLocales = LOCALES.filter((lang) => lang !== locale).map((lang) => ({
+  lang,
+  href: routeFor(current as RouteId, lang),
+  name: LANGUAGE_NAMES[lang],
+}));
 ---
 
 <header class="site-header sticky top-0 z-40 border-b border-white/8 bg-[#050c17]/80 backdrop-blur-xl">
   <div class="shell flex h-16 items-center justify-between gap-4">
-    <a href="/" class="flex items-center gap-2.5" aria-label="Studio Recorder, ir al inicio">
+    <a href={routeFor('home', locale)} class="flex items-center gap-2.5" aria-label={t('Studio Recorder, ir al inicio')}>
       <img src="/favicon.svg" alt="" width="32" height="32" class="h-8 w-8" />
-      <span class="text-[15px] font-semibold tracking-tight text-white">Studio Recorder</span>
+      <span class="text-[15px] font-semibold tracking-tight text-white">{t('Studio Recorder')}</span>
     </a>
 
-    <nav aria-label="Principal" class="hidden items-center gap-1 text-sm text-slate-300 md:flex">
+    <nav aria-label={t('Principal')} class="hidden items-center gap-1 text-sm text-slate-300 md:flex">
       {links.map((link) => (
         <a href={link.href} class="rounded-full px-3 py-2 transition-colors hover:bg-white/5 hover:text-white" aria-current={link.id === current ? 'page' : undefined}>
           {link.label}
@@ -32,12 +43,17 @@ const links = [
     </nav>
 
     <div class="flex items-center gap-2">
-      <a href="/studio/" class="btn-primary !px-4 !py-2">Abrir el estudio</a>
+      {otherLocales.map((other) => (
+        <a href={other.href} hreflang={other.lang} lang={other.lang} class="rounded-full px-3 py-2 text-xs font-semibold uppercase tracking-wider text-slate-300 hover:bg-white/5 hover:text-white" title={other.name} aria-label={other.name}>
+          {other.lang}
+        </a>
+      ))}
+      <a href={routeFor('studio', locale)} class="btn-primary !px-4 !py-2">{t('Abrir el estudio')}</a>
       <details class="site-menu relative md:hidden">
-        <summary class="flex h-10 w-10 cursor-pointer list-none items-center justify-center rounded-full border border-white/10 text-slate-200 [&::-webkit-details-marker]:hidden" aria-label="Menú">
+        <summary class="flex h-10 w-10 cursor-pointer list-none items-center justify-center rounded-full border border-white/10 text-slate-200 [&::-webkit-details-marker]:hidden" aria-label={t('Menú')}>
           <svg viewBox="0 0 24 24" class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
         </summary>
-        <nav aria-label="Menú móvil" class="absolute right-0 top-12 w-56 rounded-2xl border border-white/10 bg-[#0b1626] p-2 shadow-2xl">
+        <nav aria-label={t('Menú móvil')} class="absolute right-0 top-12 w-56 rounded-2xl border border-white/10 bg-[#0b1626] p-2 shadow-2xl">
           {links.map((link) => (
             <a href={link.href} class="block rounded-xl px-3 py-2.5 text-sm text-slate-200 hover:bg-white/5">{link.label}</a>
           ))}

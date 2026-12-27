@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { applyCpuEffect, type PixelBuffer } from './effects-cpu';
-import { bytesToBase64, createEffect, effectParamAt, moveEffectKeysAt, resolveEffectsAt, setEffectKeyframe, shiftEffects, splitEffects } from '../../features/editor/model/effects';
-import { keyframeTimes } from '../../features/editor/model/keyframes';
-import { splitClipAt } from '../../features/editor/timeline-ops';
+import { bytesToBase64, createEffect, effectParamAt, moveEffectKeysAt, resolveEffectsAt, setEffectKeyframe, shiftEffects, splitEffects } from '../../features/editor/model/look/effects';
+import { keyframeTimes } from '../../features/editor/model/motion/keyframes';
+import { splitClipAt } from '../../features/editor/model/timeline/timeline-ops';
 import type { EditorClip, EffectInstance } from '../../features/editor/types';
 
 function image(width: number, height: number, pixel: (x: number, y: number) => [number, number, number, number]): PixelBuffer {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { EDITOR_TRACKS } from '../editor/tracks';
+import { EDITOR_TRACKS } from '../editor/model/timeline/tracks';
 import type { EditorClip } from '../editor/types';
 import { extractScript, parseScript } from './bridge';
 import { agentToolSpecs, buildTaskMessage, transcriptDigest, type AgentEvent } from './llm';

@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { FrameTicker } from '../timing/frame-ticker';
 
 export type StudioFormat = '16:9' | '9:16' | '1:1' | '4:5';
@@ -13,14 +14,14 @@ export type PositionPreset =
   | 'bottom-right';
 
 export const POSITION_PRESETS: Array<{ value: PositionPreset; label: string }> = [
-  { value: 'top-left', label: 'Superior izquierda' },
-  { value: 'top-center', label: 'Superior centro' },
-  { value: 'top-right', label: 'Superior derecha' },
-  { value: 'center-left', label: 'Centro izquierda' },
-  { value: 'center-right', label: 'Centro derecha' },
-  { value: 'bottom-left', label: 'Inferior izquierda' },
-  { value: 'bottom-center', label: 'Inferior centro' },
-  { value: 'bottom-right', label: 'Inferior derecha' },
+  { value: 'top-left', label: t('Superior izquierda') },
+  { value: 'top-center', label: t('Superior centro') },
+  { value: 'top-right', label: t('Superior derecha') },
+  { value: 'center-left', label: t('Centro izquierda') },
+  { value: 'center-right', label: t('Centro derecha') },
+  { value: 'bottom-left', label: t('Inferior izquierda') },
+  { value: 'bottom-center', label: t('Inferior centro') },
+  { value: 'bottom-right', label: t('Inferior derecha') },
 ];
 
 type Point = { x: number; y: number };
@@ -64,7 +65,7 @@ export class StreamCompositor {
   constructor(canvas: HTMLCanvasElement = document.createElement('canvas'), fps = 30) {
     const context = canvas.getContext('2d', { alpha: false });
     if (!context) {
-      throw new Error('No fue posible crear el contexto 2D del canvas.');
+      throw new Error(t('No fue posible crear el contexto 2D del canvas.'));
     }
 
     this.canvas = canvas;
@@ -472,11 +473,11 @@ export class StreamCompositor {
     this.ctx.fillStyle = '#e2e8f0';
     this.ctx.textAlign = 'center';
     this.ctx.font = '600 34px Inter, sans-serif';
-    this.ctx.fillText('Selecciona una pantalla para iniciar tu set', this.baseWidth / 2, this.baseHeight / 2 - 14);
+    this.ctx.fillText(t('Selecciona una pantalla para iniciar tu set'), this.baseWidth / 2, this.baseHeight / 2 - 14);
     this.ctx.font = '400 20px Inter, sans-serif';
     this.ctx.fillStyle = '#94a3b8';
     this.ctx.fillText(
-      'La composicion sera exactamente lo que termines exportando.',
+      t('La composicion sera exactamente lo que termines exportando.'),
       this.baseWidth / 2,
       this.baseHeight / 2 + 28,
     );

@@ -2,7 +2,7 @@
  * Flat cartoon characters drawn with Canvas2D: bean head, stick limbs, plum outline and a face
  * library. Each pose is drawn once into a texture and reused (see renderer.ts).
  */
-import type { Scene3DCharacter, Scene3DFace } from '../../../features/editor/model/scene3d';
+import type { Scene3DCharacter, Scene3DFace } from '../../../features/editor/model/motion/scene3d';
 
 /** Design canvas: the feet touch the bottom edge at FEET. */
 export const TOON_WIDTH = 360;

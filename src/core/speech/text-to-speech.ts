@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 /**
  * Voice-over from text: Spanish text to a WAV with a Piper neural voice, all in the browser.
  * Free and private: the text never leaves the device; the voice model is downloaded once.
@@ -56,7 +57,7 @@ export function synthesizeSpeech(text: string, options: { voice?: string; speed?
   return new Promise<{ blob: Blob; duration: number }>((resolve, reject) => {
     const sentences = spanishPhonemes(text.slice(0, MAX_SPEECH_CHARS), voiceInfo(options.voice ?? DEFAULT_VOICE).dialect).filter((sentence) => sentence.some((symbol) => /\p{L}/u.test(symbol)));
     if (sentences.length === 0) {
-      reject(new Error('Escribe el texto que quieres convertir en voz.'));
+      reject(new Error(t('Escribe el texto que quieres convertir en voz.')));
       return;
     }
     const id = nextId++;

@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { getCapabilities } from '../platform/capabilities';
 import { patchWebmDurationHead } from '../recorder/webm-duration';
 import { openDatabase, requestToPromise, STORES, transactionDone } from './db';
@@ -53,9 +54,9 @@ export function createAssetId() {
 
 export function describeStorageError(error: unknown) {
   if ((error instanceof StorageError && error.isQuotaExceeded) || (error instanceof DOMException && error.name === 'QuotaExceededError')) {
-    return 'No queda espacio en el almacenamiento del navegador. Libera grabaciones o proyectos antiguos e intenta de nuevo.';
+    return t('No queda espacio en el almacenamiento del navegador. Libera grabaciones o proyectos antiguos e intenta de nuevo.');
   }
-  return error instanceof Error ? error.message : 'Error desconocido de almacenamiento.';
+  return error instanceof Error ? error.message : t('Error desconocido de almacenamiento.');
 }
 
 async function putAsset(record: AssetRecord) {

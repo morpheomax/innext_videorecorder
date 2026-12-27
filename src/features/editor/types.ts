@@ -1,4 +1,4 @@
-import type { Scene3D, Scene3DFace, Scene3DHat } from './model/scene3d';
+import type { Scene3D, Scene3DFace, Scene3DHat } from './model/motion/scene3d';
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
 
 export type EditorTrackId = string;

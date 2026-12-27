@@ -1,10 +1,11 @@
+import { t } from '../../i18n';
 /**
  * In-editor AI agent with the user's own API key (Claude or OpenAI). Optional: the free way is
  * the copy/paste panel. No backend: the browser talks straight to the provider, and the key
  * stays on this device. The loop calls the same tools as window.studioRecorder, so every change
  * is one undo step.
  */
-import { timelineWords } from '../editor/model/transcript';
+import { timelineWords } from '../editor/model/captions/transcript';
 import { AGENT_TOOLS, describeProject, type AgentResult, type AgentState } from './tools';
 
 export type LlmProvider = 'claude' | 'gemini' | 'openai';
@@ -17,30 +18,30 @@ export interface LlmSettings {
 
 export const LLM_PROVIDERS: Record<LlmProvider, { label: string; keyHint: string; keyUrl: string; models: Array<{ id: string; label: string }> }> = {
   claude: {
-    label: 'Claude (Anthropic)',
+    label: t('Claude (Anthropic)'),
     keyHint: 'sk-ant-...',
     keyUrl: 'https://platform.claude.com/settings/keys',
     models: [
-      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5 (recomendado)' },
-      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 (mas economico)' },
-      { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 (el mas economico)' },
+      { id: 'claude-opus-5-5', label: t('Claude Opus 5.5 (recomendado)') },
+      { id: 'claude-sonnet-5-5', label: t('Claude Sonnet 5.5 (mas economico)') },
+      { id: 'claude-haiku-5-5', label: t('Claude Haiku 5.5 (el mas economico)') },
     ],
   },
   gemini: {
-    label: 'Gemini (Google)',
+    label: t('Gemini (Google)'),
     keyHint: 'AIza...',
     keyUrl: 'https://aistudio.google.com/apikey',
     models: [
-      { id: 'gemini-helium', label: 'Gemini Helium (recomendado, tiene nivel gratuito)' },
-      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (el mas economico, nivel gratuito)' },
-      { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (el mas capaz, solo de pago)' },
+      { id: 'gemini-helium', label: t('Gemini Helium (recomendado, tiene nivel gratuito)') },
+      { id: 'gemini-3.5-flash-lite', label: t('Gemini 3.5 Flash-Lite (el mas economico, nivel gratuito)') },
+      { id: 'gemini-4-carbon', label: t('Gemini 4 Carbon (el mas capaz, solo de pago)') },
     ],
   },
   openai: {
-    label: 'ChatGPT (OpenAI)',
+    label: t('ChatGPT (OpenAI)'),
     keyHint: 'sk-...',
     keyUrl: 'https://platform.openai.com/api-keys',
-    models: [{ id: 'gpt-5', label: 'GPT-5' }],
+    models: [{ id: 'gpt-5', label: t('GPT-5') }],
   },
 };
 
@@ -162,7 +163,7 @@ export class AgentStopped extends Error {
 /** Runs the agent until it finishes, fails, is stopped or reaches MAX_AGENT_TURNS. */
 export async function runEditingAgent(settings: LlmSettings, task: string, callTool: ToolCaller, onEvent: (event: AgentEvent) => void, signal: AbortSignal) {
   if (!settings.apiKey.trim()) {
-    throw new Error('Falta la API key.');
+    throw new Error(t('Falta la API key.'));
   }
   const run =
     settings.provider === 'claude' ? (await import('./llm-claude')).runClaudeAgent : settings.provider === 'gemini' ? (await import('./llm-gemini')).runGeminiAgent : (await import('./llm-openai')).runOpenAiAgent;

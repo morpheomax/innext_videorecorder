@@ -1,6 +1,7 @@
 ---
 import '../styles/global.css';
 import { FEATURE_LIST, SITE } from '../site';
+import { LOCALES, ROUTES, translator, type Locale, type RouteId } from '../i18n';
 
 interface Props {
   title: string;
@@ -10,10 +11,19 @@ interface Props {
   schema?: Record<string, unknown>[];
   /** Keep the page out of search results (404). */
   noindex?: boolean;
+  /** Page language. */
+  locale?: Locale;
+  /** Route id, to link the same page in the other languages (hreflang). */
+  route?: RouteId;
 }
 
-const { title, description, canonical, schema = [], noindex = false } = Astro.props;
-const siteUrl = new URL('/', Astro.site).toString();
+const { title, description, canonical, schema = [], noindex = false, locale = 'es', route } = Astro.props;
+const t = translator(locale);
+const inLanguage = locale;
+const ogLocale = locale === 'en' ? 'en_US' : SITE.locale;
+const alternates = route ? LOCALES.map((lang) => ({ lang, href: new URL(ROUTES[route][lang], Astro.site).toString() })) : [];
+const defaultAlternate = route ? new URL(ROUTES[route].es, Astro.site).toString() : null;
+const siteUrl = new URL(ROUTES.home[locale], Astro.site).toString();
 const pageUrl = canonical ?? new URL(Astro.url.pathname, Astro.site).toString();
 const imageUrl = new URL(SITE.ogImage, Astro.site).toString();
 
@@ -33,23 +43,23 @@ const graph = [
     '@id': websiteId,
     name: SITE.name,
     url: siteUrl,
-    description: SITE.description,
-    inLanguage: SITE.language,
+    description: t(SITE.description),
+    inLanguage,
     publisher: { '@id': organizationId },
   },
   {
     '@type': 'WebApplication',
     '@id': appId,
     name: SITE.name,
-    url: new URL('/studio/', Astro.site).toString(),
-    description: SITE.description,
+    url: new URL(ROUTES.studio[locale], Astro.site).toString(),
+    description: t(SITE.description),
     applicationCategory: 'MultimediaApplication',
-    applicationSubCategory: 'Grabador de pantalla y editor de video',
+    applicationSubCategory: t('Grabador de pantalla y editor de video'),
     operatingSystem: 'Windows, macOS, Linux, ChromeOS',
-    browserRequirements: 'Requiere un navegador moderno de escritorio. Recomendado: Chrome o Edge.',
-    inLanguage: SITE.language,
+    browserRequirements: t('Requiere un navegador moderno de escritorio. Recomendado: Chrome o Edge.'),
+    inLanguage,
     isAccessibleForFree: true,
-    featureList: FEATURE_LIST,
+    featureList: FEATURE_LIST.map((feature) => t(feature)),
     screenshot: imageUrl,
     offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
     publisher: { '@id': organizationId },
@@ -60,7 +70,7 @@ const graph = [
     url: pageUrl,
     name: title,
     description,
-    inLanguage: SITE.language,
+    inLanguage,
     isPartOf: { '@id': websiteId },
     about: { '@id': appId },
     primaryImageOfPage: imageUrl,
@@ -68,11 +78,22 @@ const graph = [
   ...schema,
 ];
 const jsonLd = JSON.stringify({ '@context': 'https://schema.org', '@graph': graph });
-const analyticsConfig = { ...SITE.analytics, host: new URL(Astro.site ?? 'http://localhost').hostname };
+const analyticsText = {
+  label: t('Aviso de analítica'),
+  body: t('¿Nos dejas medir visitas con Google Analytics? Solo cuenta páginas vistas y uso general, de forma agregada.'),
+  strong: t('Tus videos nunca salen de tu equipo.'),
+  more: t('Más información'),
+  moreHref: `${ROUTES.privacy[locale]}#analitica`,
+  reject: t('Rechazar'),
+  rejectTitle: t('No cargar Google Analytics'),
+  accept: t('Aceptar'),
+  acceptTitle: t('Permitir Google Analytics'),
+};
+const analyticsConfig = { ...SITE.analytics, host: new URL(Astro.site ?? 'http://localhost').hostname, text: analyticsText };
 ---
 
 <!doctype html>
-<html lang="es">
+<html lang={locale}>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -80,23 +101,25 @@ const analyticsConfig = { ...SITE.analytics, host: new URL(Astro.site ?? 'http:/
     <title>{title}</title>
     <meta name="description" content={description} />
     <meta name="robots" content={noindex ? 'noindex, follow' : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1'} />
-    <meta name="keywords" content={SITE.keywords.join(', ')} />
+    <meta name="keywords" content={(locale === 'en' ? SITE.keywordsEn : SITE.keywords).join(', ')} />
     <meta name="application-name" content={SITE.name} />
     <meta name="theme-color" content={SITE.themeColor} />
     <meta name="color-scheme" content="dark" />
     <meta name="format-detection" content="telephone=no" />
     {noindex ? null : <link rel="canonical" href={pageUrl} />}
+    {noindex ? null : alternates.map((alt) => <link rel="alternate" hreflang={alt.lang} href={alt.href} />)}
+    {noindex || !defaultAlternate ? null : <link rel="alternate" hreflang="x-default" href={defaultAlternate} />}
 
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/site.webmanifest" />
     <link rel="sitemap" href="/sitemap-index.xml" />
-    <link rel="alternate" type="text/plain" title="Resumen para asistentes de IA" href="/llms.txt" />
+    <link rel="alternate" type="text/plain" title={t('Resumen para asistentes de IA')} href="/llms.txt" />
 
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content={SITE.name} />
-    <meta property="og:locale" content={SITE.locale} />
+    <meta property="og:locale" content={ogLocale} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={pageUrl} />
@@ -104,12 +127,12 @@ const analyticsConfig = { ...SITE.analytics, host: new URL(Astro.site ?? 'http:/
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content={SITE.ogImageAlt} />
+    <meta property="og:image:alt" content={t(SITE.ogImageAlt)} />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={imageUrl} />
-    <meta name="twitter:image:alt" content={SITE.ogImageAlt} />
+    <meta name="twitter:image:alt" content={t(SITE.ogImageAlt)} />
 
     <script is:inline type="application/ld+json" set:html={jsonLd}></script>
     <script is:inline define:vars={{ analyticsConfig }}>
@@ -175,14 +198,15 @@ const analyticsConfig = { ...SITE.analytics, host: new URL(Astro.site ?? 'http:/
           if (banner || !document.body) return;
           banner = document.createElement('section');
           banner.setAttribute('role', 'region');
-          banner.setAttribute('aria-label', 'Aviso de analítica');
+          banner.setAttribute('aria-label', cfg.text.label);
           banner.setAttribute('data-analytics-banner', '');
           banner.style.cssText = 'position:fixed;left:16px;bottom:16px;z-index:2147483000;max-width:360px;padding:14px 16px;border-radius:12px;border:1px solid rgba(148,163,184,.25);background:rgba(4,10,20,.96);color:#cbd5e1;font:13px/1.5 Inter,system-ui,sans-serif;box-shadow:0 12px 40px rgba(0,0,0,.45)';
+          var tx = cfg.text;
           banner.innerHTML =
-            '<p style="margin:0 0 10px">¿Nos dejas medir visitas con Google Analytics? Solo cuenta páginas vistas y uso general, de forma agregada. <strong style="color:#fff">Tus videos nunca salen de tu equipo.</strong> <a href="/privacidad/#analitica" style="color:#7dd3fc">Más información</a></p>' +
+            '<p style="margin:0 0 10px">' + tx.body + ' <strong style="color:#fff">' + tx.strong + '</strong> <a href="' + tx.moreHref + '" style="color:#7dd3fc">' + tx.more + '</a></p>' +
             '<div style="display:flex;gap:8px;justify-content:flex-end">' +
-            '<button type="button" data-consent="denied" title="No cargar Google Analytics" style="padding:6px 12px;border-radius:8px;border:1px solid rgba(148,163,184,.35);background:transparent;color:#e2e8f0;cursor:pointer">Rechazar</button>' +
-            '<button type="button" data-consent="granted" title="Permitir Google Analytics" style="padding:6px 12px;border-radius:8px;border:0;background:#38bdf8;color:#04121f;font-weight:600;cursor:pointer">Aceptar</button>' +
+            '<button type="button" data-consent="denied" title="' + tx.rejectTitle + '" style="padding:6px 12px;border-radius:8px;border:1px solid rgba(148,163,184,.35);background:transparent;color:#e2e8f0;cursor:pointer">' + tx.reject + '</button>' +
+            '<button type="button" data-consent="granted" title="' + tx.acceptTitle + '" style="padding:6px 12px;border-radius:8px;border:0;background:#38bdf8;color:#04121f;font-weight:600;cursor:pointer">' + tx.accept + '</button>' +
             '</div>';
           banner.addEventListener('click', function (event) {
             var button = event.target.closest('[data-consent]');

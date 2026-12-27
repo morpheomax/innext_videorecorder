@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 /**
  * Portable project files (.srproj): a POSIX tar with `project.json` and `media/<assetId>`.
  *
@@ -43,7 +44,7 @@ function writeOctal(view: Uint8Array, offset: number, length: number, value: num
 
 function tarHeader(name: string, size: number) {
   if (size > MAX_ENTRY_BYTES) {
-    throw new Error(`El archivo ${name} supera el maximo de 8 GB por medio.`);
+    throw new Error(t('El archivo {name} supera el maximo de 8 GB por medio.', { name }));
   }
   const header = new Uint8Array(BLOCK);
   writeString(header, 0, 100, name);
@@ -92,7 +93,7 @@ export async function readTar(archive: Blob) {
     const name = readString(header, 0, 100);
     const size = parseInt(readString(header, 124, 12).trim() || '0', 8);
     if (!Number.isFinite(size) || size < 0) {
-      throw new Error('Archivo de proyecto danado.');
+      throw new Error(t('Archivo de proyecto danado.'));
     }
     const type = header[156];
     const dataStart = offset + BLOCK;
@@ -128,14 +129,14 @@ export async function parseProjectArchive(archive: Blob): Promise<{ project: Pro
   const entries = await readTar(archive);
   const manifestEntry = entries.find((entry) => entry.name === 'project.json');
   if (!manifestEntry) {
-    throw new Error('El archivo no es un proyecto de Studio Recorder.');
+    throw new Error(t('El archivo no es un proyecto de Studio Recorder.'));
   }
   const manifest = JSON.parse(await manifestEntry.data.text()) as Manifest;
   if (manifest.format !== FORMAT || !manifest.project || !Array.isArray(manifest.project.clips)) {
-    throw new Error('El archivo no es un proyecto de Studio Recorder.');
+    throw new Error(t('El archivo no es un proyecto de Studio Recorder.'));
   }
   if (manifest.version > VERSION) {
-    throw new Error('El proyecto fue creado con una version mas nueva de la app.');
+    throw new Error(t('El proyecto fue creado con una version mas nueva de la app.'));
   }
   const byPath = new Map(entries.map((entry) => [entry.name, entry.data]));
   const assets = manifest.assets.flatMap((asset) => {
