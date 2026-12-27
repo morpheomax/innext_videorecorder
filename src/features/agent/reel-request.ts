@@ -24,7 +24,7 @@ export const REEL_VISUALS: Array<{ id: ReelVisual; label: string; short: string;
  * Request for a reel made only from the user's idea. Every choice is spelled out with the tool
  * argument it maps to, so it works the same pasted in a chat (where the recipe and style travel in
  * the prompt) and with an API key. Numbered, short steps: the user reads it too. Written in the
- * interface language; the voices speak Spanish, so an English request asks for a Spanish script.
+ * interface language; the script goes in the language of the chosen voice.
  */
 export function buildReelRequest({ idea, seconds, format, style, voice, visual = 'illustrated' }: ReelOptions) {
   const voiceInfo = VOICES.find((entry) => entry.id === voice);
@@ -44,7 +44,11 @@ export function buildReelRequest({ idea, seconds, format, style, voice, visual =
   const lines = [
     t('Crea un video de unos {seconds} segundos en formato {format} sobre esta idea (no tengo material propio):', { seconds, format }),
     `"${idea.trim()}"`,
-    ...(getLocale() === 'en' ? ['', 'Write the script, headlines and on-screen text in Spanish: the voices only speak Spanish for now.'] : []),
+    ...(voiceInfo?.language === 'en'
+      ? ['', t('Escribe el guion, los titulares y los textos en pantalla en ingles: la voz elegida habla ingles.')]
+      : getLocale() === 'en'
+        ? ['', t('Escribe el guion, los titulares y los textos en pantalla en espanol: la voz elegida habla espanol.')]
+        : []),
     '',
     t('Pasos:'),
     t('1. create_sequence con from "empty", format "{format}" y un nombre corto del tema (asi no se toca lo que ya esta en la timeline). Sigue la receta de get_story_guide (kind "footage").', { format }),

@@ -1,12 +1,23 @@
 import { t } from '../../i18n';
 /**
- * Voice-over from text: Spanish text to a WAV with a Piper neural voice, all in the browser.
+ * Voice-over from text: Spanish or English text to a WAV with a Piper neural voice, all in the browser.
  * Free and private: the text never leaves the device; the voice model is downloaded once.
  */
 import { spanishPhonemes } from './spanish-phonemes';
+import { englishPhonemes, loadEnglishDictionary } from './english-phonemes';
 import { DEFAULT_VOICE, voiceInfo, type SpeakRequest, type VoiceWorkerMessage } from './voices';
 
 export { DEFAULT_VOICE, VOICES } from './voices';
+
+/** Phoneme symbols per sentence for a voice (English loads its pronunciation dictionary first). */
+export async function textPhonemes(text: string, voiceId: string): Promise<string[][]> {
+  const voice = voiceInfo(voiceId);
+  if (voice.language === 'en') {
+    const dictionary = await loadEnglishDictionary();
+    return englishPhonemes(text, (word) => dictionary.get(word), voice.dialect === 'en-gb' ? 'en-gb' : 'en-us');
+  }
+  return spanishPhonemes(text, voice.dialect === 'spain' ? 'spain' : 'latam');
+}
 
 export type SpeakProgress = { phase: 'download'; loaded: number; total: number } | { phase: 'loading' } | { phase: 'speaking'; done: number; total: number };
 
@@ -54,8 +65,12 @@ export function encodeWav(samples: Float32Array, sampleRate: number) {
 
 /** Speaks `text` and returns a WAV blob with its length in seconds. */
 export function synthesizeSpeech(text: string, options: { voice?: string; speed?: number } = {}, onProgress?: (progress: SpeakProgress) => void, signal?: AbortSignal) {
+  const voiceId = options.voice ?? DEFAULT_VOICE;
+  return textPhonemes(text.slice(0, MAX_SPEECH_CHARS), voiceId).then((all) => speakSentences(all.filter((sentence) => sentence.some((symbol) => /\p{L}/u.test(symbol))), voiceId, options.speed ?? 1, onProgress, signal));
+}
+
+function speakSentences(sentences: string[][], voiceId: string, speed: number, onProgress?: (progress: SpeakProgress) => void, signal?: AbortSignal) {
   return new Promise<{ blob: Blob; duration: number }>((resolve, reject) => {
-    const sentences = spanishPhonemes(text.slice(0, MAX_SPEECH_CHARS), voiceInfo(options.voice ?? DEFAULT_VOICE).dialect).filter((sentence) => sentence.some((symbol) => /\p{L}/u.test(symbol)));
     if (sentences.length === 0) {
       reject(new Error(t('Escribe el texto que quieres convertir en voz.')));
       return;
@@ -97,7 +112,7 @@ export function synthesizeSpeech(text: string, options: { voice?: string; speed?
     }
     target.addEventListener('message', onMessage);
     signal?.addEventListener('abort', onAbort, { once: true });
-    const request: SpeakRequest = { type: 'speak', id, voice: voiceInfo(options.voice ?? DEFAULT_VOICE), sentences, speed: options.speed ?? 1 };
+    const request: SpeakRequest = { type: 'speak', id, voice: voiceInfo(voiceId), sentences, speed };
     target.postMessage(request);
   });
 }

@@ -52,7 +52,7 @@ Studio Recorder aims to be a lightweight open source alternative for:
 - Rich text: fonts, weight, alignment, stroke, shadow, wrapping, typewriter reveal, plus title templates
 - Subtitles: type them, or import/export SRT and VTT
 - Automatic captions from the voice with Whisper running in the browser (Transformers.js, WebGPU or WASM; free and private, only the model is downloaded once), three caption looks (plain, karaoke, word pop), key words marked in a colored box (picked automatically or chosen), and edit by text: click a word to seek, select words to cut them, remove filler words
-- Voice-over from text: a natural Spanish neural voice (Piper `es_MX-claude-high`, Apache-2.0) generated in the browser with ONNX Runtime; our own rule-based Spanish phonemizer (no espeak-ng/GPL code), the voice model (~63 MB) is downloaded once
+- Voice-over from text: natural Spanish and English neural voices (Piper; Spanish: 4 voices, English: joe CC0, ljspeech/norman/cori public domain) generated in the browser with ONNX Runtime; our own phonemizers (rule-based Spanish, CMU Pronouncing Dictionary + rules for English; no espeak-ng/GPL code); each voice model (63–114 MB) is downloaded once
 - Voice noise reduction in the browser (RNNoise wasm); the clean copy goes to a voice track and the original is muted
 - Reels from text: the user's own AI writes the script; per beat the editor speaks it, finds stock footage (Wikimedia Commons and the NASA library without an account, Pixabay or Pexels with the user's own free key, all fetched directly from the browser; Pexels paused new keys in late 2026), trims it to the line and adds the headline; credits are collected for the post description
 - Timeline export for other editors: FCPXML 1.10 (all tracks, trims, speed, volume, titles) and CMX 3600 EDL (main video track), optionally with the media files named as the timeline references them
@@ -195,7 +195,7 @@ On other hosts, replicate those rules: HTTPS, correct MIME types for workers and
 ```text
 src/
   components/
-    editor/        StudioEditor (orchestrator), editor-helpers
+    editor/        StudioEditor (orchestrator), EditorSidebar, editor-helpers
       controller/  one factory per area (export, media, captions, timeline pointer, preview engine...)
       panels/      sidebar panels (AI, stock, stickers, voice, transcript, SFX, styles, scopes)
       inspector/   clip and motion inspectors, effects stack, graph editor
@@ -213,7 +213,7 @@ src/
     engine/        composition, motion graphics, 3D scenes and WebGL effects (shared by preview and export),
                    WebCodecs exporter, frame grab, screen activity (auto zoom), color scopes
     media/         preview proxies, sticker downloads
-    speech/        local Whisper worker for captions; Piper voice worker and Spanish phonemizer
+    speech/        local Whisper worker for captions; Piper voice worker, Spanish phonemizer and English phonemizer (CMU dictionary in public/speech)
     stock/         stock footage search (Wikimedia Commons, NASA, Pixabay, Pexels)
     export/        ffmpeg.wasm fallback (lazy loaded)
     platform/      capability detection
@@ -265,9 +265,9 @@ implementation phase:
 
 ## Roadmap
 
-Done: robust recording, local media store, frame-exact editor, WebCodecs export, keyframes, transitions, effects, audio tools, motion graphics, local auto captions and edit by text, AI panel (free chat or own API key, point and ask), freeze frame, auto zoom, 4:5, demo videos, 3D story scenes, voice-over from text, noise reduction, reels from text with stock footage, 21 video styles, FCPXML/EDL export, color scopes, preview proxies, animated stickers (Noto emoji and Lottie), multiple sequences per project, Gemini as an AI provider, illustrated explainer scenes for reels from text, key word captions, synthesized sound effects, cartoon presenter, cover and post texts per network, step-by-step "create a video" flow in the AI panel, English UI, editor split into controllers.
+Done: robust recording, local media store, frame-exact editor, WebCodecs export, keyframes, transitions, effects, audio tools, motion graphics, local auto captions and edit by text, AI panel (free chat or own API key, point and ask), freeze frame, auto zoom, 4:5, demo videos, 3D story scenes, voice-over from text, noise reduction, reels from text with stock footage, 21 video styles, FCPXML/EDL export, color scopes, preview proxies, animated stickers (Noto emoji and Lottie), multiple sequences per project, Gemini as an AI provider, illustrated explainer scenes for reels from text, key word captions, synthesized sound effects, cartoon presenter, cover and post texts per network, step-by-step "create a video" flow in the AI panel, English UI, English narration voices, editor split into controllers.
 
-Next (see `docs/ROADMAP.md`): English voices for narration.
+Next: see `docs/ROADMAP.md`.
 
 ## Contributing
 

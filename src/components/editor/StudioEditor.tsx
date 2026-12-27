@@ -1,24 +1,19 @@
-import { t } from '../../i18n';
+import { getLocale, t } from '../../i18n';
+import { EditorSidebar } from './EditorSidebar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onScene3DReady } from '../../core/engine/scene3d/runtime';
 import { onLottieReady } from '../../core/engine/lottie-runtime';
-import { StickersPanel } from './panels/StickersPanel';
 import { type SfxSound } from '../../core/audio/sfx-synth';
-import { StockPanel } from './panels/StockPanel';
 import { SequenceTabs } from './chrome/SequenceTabs';
 import { initialSequences, sequenceEnd, stashedSequenceUrls, type EditorSequence } from '../../features/editor/model/timeline/sequences';
-import { VoiceoverPanel } from './panels/VoiceoverPanel';
-import { SfxPanel } from './panels/SfxPanel';
 import { installAgentBridge } from '../../features/agent/bridge';
 import { type AgentEnv } from '../../features/agent/tools';
 import { DndContext, DragOverlay, PointerSensor, pointerWithin, useSensor, useSensors, type CollisionDetection } from '@dnd-kit/core';
-import { SidebarSectionIcon, ToolbarIcon, type SidebarSection } from './chrome/EditorIcons';
+import { ToolbarIcon, type SidebarSection } from './chrome/EditorIcons';
 import { EditorTopBar } from './chrome/EditorTopBar';
 import { ExportDialog, type ExportSettings } from './dialogs/ExportDialog';
-import { ScopesPanel } from './panels/ScopesPanel';
-import { StylesPanel } from './panels/StylesPanel';
 import { ClipInspector } from './inspector/ClipInspector';
-import { AiPanel, type AiPointer } from './panels/AiPanel';
+import { type AiPointer } from './panels/AiPanel';
 import { RegionPicker } from './dialogs/RegionPicker';
 import type { FrameRegion } from '../../features/agent/llm';
 import { AudioOutputSelect } from './chrome/AudioOutputSelect';
@@ -27,7 +22,6 @@ import { TIMELINE_LABEL_WIDTH, TIMELINE_TOOLS, type DropIndicator, type Timeline
 import { MarkerPopover, PlayheadLine, PlayheadTimecode, TimelineRuler, usePlayheadAutoScroll } from './timeline/TimelineRuler';
 import { normalizeMarkers, type TimelineMarker } from '../../features/editor/model/timeline/markers';
 import { resolveRange } from '../../features/editor/model/timeline/range';
-import { CaptionsPanel, EffectsPanel, TextPanel, TransitionsPanel, MotionPanel } from './panels/SidebarPanels';
 import { cleanupStaleExports, supportsWebCodecsExport } from '../../core/engine/exporter';
 import { getAssetPeaks, waveformKeyFor } from '../../core/audio/waveform-generator';
 import { slicePeaks } from '../../core/audio/waveform-peaks';
@@ -47,14 +41,13 @@ import { overlapAfter, overlapBefore, rollEdit, slideEdit, slipEdit, trimClipEdg
 import { collectSnapTargets, snapRange } from '../../features/editor/model/timeline/snap';
 import { DEFAULT_FPS, formatTimecode, normalizeFps, parseTimecode, PROJECT_FPS_OPTIONS, snapToFrame, type ProjectFps } from '../../features/editor/model/timeline/time';
 import { useEditorProjectStorage } from '../../features/editor/hooks/use-editor-project-storage';
-import { isAutoCaption, timelineWords, type CaptionLook } from '../../features/editor/model/captions/transcript';
+import { timelineWords, type CaptionLook } from '../../features/editor/model/captions/transcript';
 import type { SpeechQuality } from '../../core/speech/models';
-import { AutoCaptionsBox, TranscriptPanel } from './panels/TranscriptPanel';
 import { EDITOR_SHORTCUTS } from '../../features/shortcuts';
 import { ShortcutsDialog } from '../ui/ShortcutsDialog';
-import { clamp, clipDuration, clipEnd, isMediaClip, isOverlayClip, sortClips } from '../../features/editor/model/timeline/timeline-utils';
+import { clamp, clipDuration, clipEnd, isMediaClip, isOverlayClip } from '../../features/editor/model/timeline/timeline-utils';
 import { moveKeyframe, moveKeyframesAt } from '../../features/editor/model/motion/keyframes';
-import { type MediaNodeEntry, type DragMode, type PointerGesture, type ActiveTimelineDrag, type ClipDragMetrics, POOL_PREFIX, type MediaPoolEntry, poolKeyFor, poolTemplate, DEFAULT_ZOOM, MIN_ZOOM, MAX_ZOOM, SNAP_PIXELS, zoomFromSlider, sliderFromZoom, getFormatDimensions, EDITOR_FORMAT_OPTIONS, type ExportFormat, formatSeconds, formatTimelineTime, createClipId } from './editor-helpers';
+import { type MediaNodeEntry, type DragMode, type PointerGesture, type ActiveTimelineDrag, type ClipDragMetrics, POOL_PREFIX, type MediaPoolEntry, poolKeyFor, poolTemplate, DEFAULT_ZOOM, MIN_ZOOM, MAX_ZOOM, SNAP_PIXELS, zoomFromSlider, sliderFromZoom, getFormatDimensions, EDITOR_FORMAT_OPTIONS, type ExportFormat, formatTimelineTime, createClipId } from './editor-helpers';
 import { createAgentEnv } from './controller/agent-env';
 import { createProjectPersistence } from './controller/project-persistence';
 import { createExportActions } from './controller/export-actions';
@@ -173,7 +166,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const [textDraft, setTextDraft] = useState('Nuevo texto');
   const [captionDraft, setCaptionDraft] = useState(t('Escribe un subtitulo'));
   const [speechJob, setSpeechJob] = useState<{ label: string; progress: number | null; controller: AbortController } | null>(null);
-  const [speechOptions, setSpeechOptions] = useState<{ language: string; quality: SpeechQuality; look: CaptionLook; keywords?: boolean }>({ language: 'spanish', quality: 'fast', look: 'karaoke', keywords: false });
+  const [speechOptions, setSpeechOptions] = useState<{ language: string; quality: SpeechQuality; look: CaptionLook; keywords?: boolean }>({ language: getLocale() === 'en' ? 'english' : 'spanish', quality: 'fast', look: 'karaoke', keywords: false });
   const [exportSettings, setExportSettings] = useState<ExportSettings>({ container: 'mp4', resolution: 1080, fps: 30, quality: 'standard' });
   const exportFormat: ExportFormat = exportSettings.container;
   const exportQuality: ExportQuality = exportSettings.quality;
@@ -1988,323 +1981,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <div className="flex min-h-0 flex-1 overflow-hidden border-b border-white/[0.07]">
-            <aside className="flex min-h-0 shrink-0 border-r border-white/[0.07] bg-[#0e1013]">
-              <div className="flex w-12 flex-col items-center gap-1 border-r border-white/[0.07] bg-[#0e1013] py-2">
-                {sidebarSections.map((section) => (
-                  <button
-                    key={section.id}
-                    type="button"
-                    title={`${section.label}: ${section.hint}`}
-                    aria-label={section.label}
-                    aria-pressed={activeSidebarSection === section.id}
-                    className={[
-                      'flex h-9 w-9 items-center justify-center rounded-md transition-colors [&_svg]:h-[18px] [&_svg]:w-[18px]',
-                      activeSidebarSection === section.id && sidebarExpanded
-                        ? 'bg-white/[0.08] text-white'
-                        : 'text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200',
-                    ].join(' ')}
-                    onClick={() => openSidebarSection(section.id)}
-                  >
-                    <SidebarSectionIcon section={section.id} />
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  aria-label={sidebarExpanded ? t('Ocultar panel lateral') : t('Mostrar panel lateral')}
-                  title={sidebarExpanded ? t('Ocultar panel lateral') : t('Mostrar panel lateral')}
-                  className="mt-auto flex h-9 w-9 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-white/[0.05] hover:text-zinc-200"
-                  onClick={() => setSidebarExpanded((value) => !value)}
-                >
-                  <Icon name="panel-left" />
-                </button>
-              </div>
-
-              {sidebarExpanded ? (
-                <div className="flex min-h-0 w-[300px] flex-col bg-[#121418]">
-                  <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-white/[0.07] px-4">
-                    <div className="min-w-0">
-                      <h3 className="truncate text-[13px] font-semibold text-white">{sidebarSections.find((section) => section.id === activeSidebarSection)?.label}</h3>
-                      <p className="truncate text-[11px] text-zinc-500">{sidebarSections.find((section) => section.id === activeSidebarSection)?.hint}</p>
-                    </div>
-                    <button type="button" className="ui-btn ui-btn-ghost ui-btn-sm ui-icon-btn" onClick={() => setSidebarExpanded(false)} aria-label={t('Ocultar panel')} title={t('Ocultar panel')}>
-                      <Icon name="x" className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-
-                  <div className="ui-scroll min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
-              {activeSidebarSection === 'media' ? (
-                <div className="space-y-4">
-                  <StockPanel credits={[...new Set(clips.flatMap((clip) => (clip.credit ? [clip.credit] : [])))]} onNotify={ensureToast} />
-                  <button
-                    type="button"
-                    className="flex w-full flex-col items-center gap-1.5 rounded-lg border border-dashed border-white/15 px-4 py-5 text-center transition-colors hover:border-emerald-400/50 hover:bg-emerald-400/[0.04]"
-                    onClick={() => fileInputRef.current?.click()}
-                    title={t('Agrega videos, audios o imagenes de tu equipo al proyecto. Tambien puedes soltarlos aqui o en la timeline.')}
-                  >
-                    <Icon name="download" className="h-5 w-5 rotate-180 text-zinc-400" />
-                    <span className="text-[13px] font-medium text-zinc-200">{t('Importar medios')}</span>
-                    <span className="text-[11px] text-zinc-500">{t('Video, audio o imagen · o suelta archivos aqui')}</span>
-                  </button>
-
-                  {mediaPool.length === 0 ? (
-                    <p className="px-1 text-xs leading-5 text-zinc-500">{t('Aun no hay medios. Importa archivos para comenzar.')}</p>
-                  ) : (
-                    <div className="space-y-2">
-                      <p className="px-1 text-[11px] text-zinc-500">{t('Arrastra a la timeline o usa + para insertar en el playhead')}</p>
-                      <div className="grid grid-cols-2 gap-2">
-                      {mediaPool.map((entry) => {
-                        const template = entry.template;
-                        const usage = poolUsage.get(entry.key) ?? [];
-                        const selected = usage.some((clip) => selectedClipIds.has(clip.id));
-                        return (
-                        <div
-                          key={entry.key}
-                          draggable
-                          role="button"
-                          tabIndex={0}
-                          aria-label={t('{name}, {length} usos en la timeline', { name: template.name, length: usage.length })}
-                          className={[
-                            'group relative min-w-0 cursor-grab overflow-hidden rounded-lg border bg-[#181b20] text-left transition-colors active:cursor-grabbing',
-                            selected ? 'border-emerald-400/50' : 'border-white/[0.07] hover:border-white/20',
-                          ].join(' ')}
-                          onClick={() => {
-                            const first = usage[0];
-                            if (first) {
-                              setSelectedClipId(first.id);
-                              seekTo(first.startTime);
-                            }
-                          }}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Enter') {
-                              insertPoolEntryAtPlayhead(entry);
-                            }
-                          }}
-                          onDragStart={(event) => {
-                            draggedLibraryClipIdRef.current = template.id;
-                            event.dataTransfer.effectAllowed = 'copy';
-                            event.dataTransfer.setData('text/plain', template.id);
-                          }}
-                          onDragEnd={() => {
-                            draggedLibraryClipIdRef.current = null;
-                            clearDropIndicator();
-                          }}
-                        >
-                          <div className="relative aspect-video overflow-hidden bg-black">
-                            {template.kind === 'image' && template.url ? (
-                              <img src={template.url} alt="" className="h-full w-full object-cover" draggable={false} />
-                            ) : template.kind === 'video' && template.url ? (
-                              <video src={`${template.url}#t=0.5`} muted playsInline preload="metadata" className="pointer-events-none h-full w-full object-cover" />
-                            ) : (
-                              <div className="flex h-full items-center justify-center bg-gradient-to-br from-teal-900/40 to-zinc-900 text-zinc-400">
-                                <Icon name="volume" className="h-6 w-6" />
-                              </div>
-                            )}
-                            <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 font-mono text-[10px] text-zinc-200">{clipDuration(template).toFixed(1)}s</span>
-                            <div className="absolute right-1 top-1 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-                              <button type="button" className="flex h-6 w-6 items-center justify-center rounded bg-black/75 text-sm text-white hover:bg-emerald-500 hover:text-black" title={t('Insertar en el playhead')} aria-label={t('Insertar {name} en el playhead', { name: template.name })} onClick={(event) => { event.stopPropagation(); insertPoolEntryAtPlayhead(entry); }}>+</button>
-                              {usage.length === 0 ? (
-                                <button type="button" className="flex h-6 w-6 items-center justify-center rounded bg-black/75 text-white hover:bg-rose-500" title={t('Quitar del proyecto')} aria-label={t('Quitar {name} del proyecto', { name: template.name })} onClick={(event) => { event.stopPropagation(); removePoolEntry(entry); }}><Icon name="x" className="h-3 w-3" /></button>
-                              ) : null}
-                            </div>
-                          </div>
-                          <div className="min-w-0 px-2 py-1.5">
-                            <strong className="block truncate text-xs font-medium text-zinc-100" title={template.name}>{template.name}</strong>
-                            <span className="block truncate text-[11px] text-zinc-500">{usage.length === 0 ? t('Sin usar') : usage.length === 1 ? t('1 clip en timeline') : t('{length} clips en timeline', { length: usage.length })}</span>
-                          </div>
-                        </div>
-                        );
-                      })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ) : null}
-
-              {activeSidebarSection === 'audio' ? (
-                <div className="space-y-4">
-                  <div className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4">
-                    <p className="text-sm font-semibold text-white">{t('Audio del proyecto')}</p>
-                    <p className="mt-1 text-xs text-slate-500">{t('Importa musica, fx o voz y ubicalos en A1, A2 o A3.')}</p>
-                    <button type="button" className="mt-4 rounded-md border border-white/10 px-3 py-1.5 text-[13px] text-slate-200" onClick={() => fileInputRef.current?.click()} title={t('Agrega musica, locucion o efectos de sonido')}>{t('Importar audio')}</button>
-                  </div>
-                  <VoiceoverPanel status={voiceStatus} onGenerate={(text, speed, voice) => void generateVoiceover(text, speed, voice)} onCancel={() => voiceAbortRef.current?.abort()} />
-                  <SfxPanel busy={sfxBusy} onAdd={(sound) => void addSoundEffect(sound)} onAuto={(density) => void autoSoundEffects(density)} />
-                  <div className="grid gap-3">
-                    {clips.filter((clip) => clip.kind === 'audio').map((clip) => (
-                      <button key={clip.id} type="button" className="rounded-lg border border-white/[0.07] bg-white/[0.02] p-4 text-left text-sm text-slate-300" onClick={() => setSelectedClipId(clip.id)} title={t('Seleccionar este clip de audio en la timeline')}>
-                        <strong className="block text-white">{clip.name}</strong>
-                        <span className="mt-1 block text-xs text-slate-500">{getTrackDefinition(clip.trackId).label} · {Math.round(clip.volume * 100)}%</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-
-              {activeSidebarSection === 'text' ? (
-                <TextPanel
-                  draft={textDraft}
-                  onDraftChange={setTextDraft}
-                  onAdd={addTextClip}
-                  clips={clips.filter((clip) => clip.kind === 'text' && !clip.caption)}
-                  selectedId={selectedClipId}
-                  onSelect={(clip) => {
-                    setSelectedClipId(clip.id);
-                    seekTo(clip.startTime);
-                  }}
-                />
-              ) : null}
-
-              {activeSidebarSection === 'motion' ? (
-                <div className="mb-4 space-y-4">
-                  <StylesPanel onApply={(styleId) => void applyVideoStyle(styleId)} disabled={clips.length === 0} />
-                  <StickersPanel onAdd={(code) => void addNotoSticker(code)} onImport={(file) => void importLottieFile(file)} busy={stickerBusy} />
-                </div>
-              ) : null}
-              {activeSidebarSection === 'motion' ? (
-                <MotionPanel
-                  format={projectFormat}
-                  onAdd={addMotionClip}
-                  onScene3D={addScene3DClip}
-                  onReelKit={addReelKit}
-                  clips={clips.filter((clip) => clip.kind === 'motion')}
-                  selectedId={selectedClipId}
-                  onSelect={(clip) => {
-                    setSelectedClipId(clip.id);
-                    seekTo(clip.startTime);
-                  }}
-                />
-              ) : null}
-
-              {activeSidebarSection === 'projects' ? (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <p className="text-sm font-semibold text-white">{t('Proyectos locales')}</p>
-                    <span className="rounded-full border border-white/10 bg-white/[0.02] px-3 py-1 text-xs text-slate-400">{projects.length}</span>
-                  </div>
-                  <input
-                    ref={projectFileInputRef}
-                    type="file"
-                    accept=".srproj,application/x-tar"
-                    className="hidden"
-                    onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      if (file) {
-                        void importProjectFile(file);
-                      }
-                      event.target.value = '';
-                    }}
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <button type="button" className="ui-btn" onClick={() => void exportProjectFile()} disabled={savingProject || clips.length === 0} title={t('Descarga el proyecto con todos sus medios para abrirlo en otro equipo')}>
-                      <Icon name="download" />
-                      {t('Exportar .srproj')}
-                    </button>
-                    <button type="button" className="ui-btn" onClick={() => projectFileInputRef.current?.click()} disabled={savingProject} title={t('Abre un proyecto exportado desde otro navegador o equipo')}>
-                      <Icon name="upload" />
-                      {t('Importar')}
-                    </button>
-                  </div>
-                  <p className="ui-hint">{t('Todo se guarda en este navegador. Exporta un archivo .srproj como respaldo o para moverlo a otro equipo. El borrador se guarda solo mientras trabajas.')}</p>
-                  {projects.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-white/10 bg-slate-950/25 px-4 py-8 text-sm text-slate-400">{t('Aun no hay proyectos guardados en este navegador.')}</div>
-                  ) : (
-                    projects.map((project) => (
-                      <article key={project.id} className={[ 'rounded-lg border bg-white/[0.02] p-4 text-sm text-slate-300', isDraftProject(project) ? 'border-sky-300/35' : 'border-white/[0.07]' ].join(' ')}>
-                        <strong className="block text-white">{project.name}</strong>
-                        {isDraftProject(project) ? <span className="mt-1 inline-block rounded-full border border-sky-300/25 bg-sky-400/10 px-2 py-1 text-[10px] uppercase tracking-[0.08em] text-sky-100">{t('Borrador recuperable')}</span> : null}
-                        <p className="mt-2 text-xs text-slate-500">{new Date(project.updatedAt).toLocaleString()}</p>
-                        <p className="mt-1 text-xs text-slate-500">{formatSeconds(project.duration)} · {project.format ?? '16:9'}</p>
-                        <div className="mt-4 flex gap-2">
-                          <button type="button" className="rounded-md border border-emerald-300/20 bg-emerald-400/10 px-2.5 py-1.5 text-xs text-emerald-100" onClick={() => void loadProject(project.id)} title={t('Abre este proyecto y reemplaza la timeline actual')}>{t('Cargar')}</button>
-                          <button type="button" className="rounded-md border border-orange-300/20 px-2.5 py-1.5 text-xs text-orange-200" onClick={() => void deleteProject(project.id)} title={t('Borra este proyecto del navegador')}>{t('Eliminar')}</button>
-                        </div>
-                      </article>
-                    ))
-                  )}
-                </div>
-              ) : null}
-
-              {activeSidebarSection === 'captions' ? (
-                <CaptionsPanel
-                  draft={captionDraft}
-                  onDraftChange={setCaptionDraft}
-                  onAdd={addCaptionClip}
-                  captions={clips.filter((clip) => clip.kind === 'text' && clip.caption).sort(sortClips)}
-                  selected={selectedClip}
-                  onSelect={(clip) => {
-                    setSelectedClipId(clip.id);
-                    seekTo(clip.startTime);
-                  }}
-                  onImport={(file) => void importSubtitles(file)}
-                  onExport={exportSubtitles}
-                  onApplyStyleToAll={applyCaptionStyleToAll}
-                  autoCaptions={
-                    <AutoCaptionsBox
-                      options={speechOptions}
-                      onOptionsChange={setSpeechOptions}
-                      job={speechJob}
-                      hasTranscript={transcriptWords.length > 0}
-                      hasAutoCaptions={clips.some(isAutoCaption)}
-                      onRun={() => void addAutoCaptions()}
-                      onCancel={() => speechJob?.controller.abort()}
-                    />
-                  }
-                />
-              ) : null}
-
-              {activeSidebarSection === 'ai' ? (
-                <AiPanel
-                  getState={() => agentEnvRef.current?.getState() ?? null}
-                  notify={ensureToast}
-                  pointer={aiPointer}
-                  onPickRegion={() => setPickingRegion(true)}
-                  onClearRegion={() => setAiRegion(null)}
-                />
-              ) : null}
-
-              {activeSidebarSection === 'transcript' ? (
-                <TranscriptPanel
-                  words={transcriptWords}
-                  playhead={playhead}
-                  options={speechOptions}
-                  onOptionsChange={setSpeechOptions}
-                  job={speechJob}
-                  onTranscribe={() => void transcribeSpeech(selectedClip).catch(() => undefined)}
-                  onCancel={() => speechJob?.controller.abort()}
-                  onSeek={seekTo}
-                  onRemove={(words) => removeTranscriptWords(words)}
-                  onRemoveFillers={removeFillerWords}
-                  onCopied={() => ensureToast(t('Texto de la transcripcion copiado.'))}
-                />
-              ) : null}
-
-              {activeSidebarSection === 'transitions' ? (
-                <TransitionsPanel
-                  selected={selectedClip}
-                  onApply={(side, value) => selectedClip && applyClipTransition(selectedClip, side, value)}
-                  onDissolveTrack={applyDissolveToTrack}
-                />
-              ) : null}
-
-              {activeSidebarSection === 'effects' ? (
-                <>
-                  <EffectsPanel selected={selectedClip} onUpdate={(patch) => selectedClip && updateClip(selectedClip.id, patch)} onToggleReverse={() => selectedClip && toggleClipReverse(selectedClip)} onAddAdjustmentLayer={addAdjustmentLayer} onAddEffect={addEffectToSelected} />
-                  <div className="mt-4 border-t border-white/10 pt-3">
-                    <button type="button" className="ui-btn w-full justify-between" aria-expanded={scopesOpen} onClick={() => setScopesOpen((open) => !open)} title={t('Forma de onda, vectorscopio e histograma del cuadro actual, para corregir color con precision')}>
-                      {t('Scopes de color')}
-                      <span aria-hidden="true">{scopesOpen ? '▾' : '▸'}</span>
-                    </button>
-                    {scopesOpen ? <div className="mt-3"><ScopesPanel source={canvasRef} /></div> : null}
-                  </div>
-                </>
-              ) : null}
-
-                  </div>
-                </div>
-              ) : null}
-
-            </aside>
-
+            <EditorSidebar {...{ activeSidebarSection, addAdjustmentLayer, addAutoCaptions, addCaptionClip, addEffectToSelected, addMotionClip, addNotoSticker, addReelKit, addScene3DClip, addSoundEffect, addTextClip, agentEnvRef, aiPointer, applyCaptionStyleToAll, applyClipTransition, applyDissolveToTrack, applyVideoStyle, autoSoundEffects, canvasRef, captionDraft, clearDropIndicator, clips, deleteProject, draggedLibraryClipIdRef, ensureToast, exportProjectFile, exportSubtitles, fileInputRef, generateVoiceover, getTrackDefinition, importLottieFile, importProjectFile, importSubtitles, insertPoolEntryAtPlayhead, loadProject, mediaPool, openSidebarSection, playhead, poolUsage, projectFileInputRef, projectFormat, projects, removeFillerWords, removePoolEntry, removeTranscriptWords, savingProject, scopesOpen, seekTo, selectedClip, selectedClipId, selectedClipIds, setAiRegion, setCaptionDraft, setPickingRegion, setScopesOpen, setSelectedClipId, setSidebarExpanded, setSpeechOptions, setTextDraft, sfxBusy, sidebarExpanded, sidebarSections, speechJob, speechOptions, stickerBusy, textDraft, toggleClipReverse, transcribeSpeech, transcriptWords, updateClip, voiceAbortRef, voiceStatus }} />
             <section className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-[#0b0c0f]">
               <div className="flex min-h-0 min-w-0 flex-1 flex-col p-3 xl:p-4">
                 <div className="mb-3 flex flex-wrap items-center gap-2">

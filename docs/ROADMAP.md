@@ -36,10 +36,12 @@ Criterio que se mantiene: **gratis para quien usa la herramienta**. Todo corre e
 - Interfaz en inglés: sitio en `/en/` (inicio, estudio, guía y privacidad) con hreflang y selector ES/EN; toda la app traducida con `t()` y `src/i18n/en.ts`, y un test que exige traducción para cada texto.
 - Estructura: `StudioEditor.tsx` bajó de 5.700 a unas 2.800 líneas, con 14 controladores en `components/editor/controller/`; paneles, inspector, diálogos y barra en subcarpetas; el modelo del editor en `timeline/`, `motion/`, `audio/`, `captions/` y `look/`. Convenciones en `docs/ARCHITECTURE.md`.
 
+- Voces en inglés: 4 voces Piper sin crédito obligatorio (joe CC0; ljspeech, norman y cori de dominio público) con un fonetizador propio sobre el CMU Pronouncing Dictionary; Whisper entiende las frases de prueba completas.
+- Barra lateral del editor en su propio componente (`EditorSidebar.tsx`); `StudioEditor.tsx` queda en unas 2.500 líneas.
+
 ## Siguiente
 
-1. Voces en inglés para la narración (requiere un fonetizador en inglés para Piper); hoy un pedido en inglés pide el guion en español.
-2. Seguir partiendo `StudioEditor.tsx` (el estado y los efectos que quedan) en hooks por área.
+Nada bloqueante. Ideas: más idiomas de voz con el mismo enfoque (diccionario + reglas), y separar la timeline del editor cuando su estado se agrupe en un hook (hoy necesitaría más de 110 props).
 
 ## Descartado
 

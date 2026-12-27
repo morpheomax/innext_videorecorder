@@ -7,7 +7,7 @@ import { getLocale, t } from '../../../i18n';
  * Every step is one undo step either way.
  */
 import { VIDEO_STYLES } from '../../../features/editor/model/motion/video-styles';
-import { VOICES } from '../../../core/speech/voices';
+import { VOICES, defaultVoiceFor } from '../../../core/speech/voices';
 import { buildReelRequest, REEL_VISUALS, type ReelVisual } from '../../../features/agent/reel-request';
 import type { StudioFormat } from '../../../core/compositor/stream-compositor';
 import { useEffect, useRef, useState } from 'react';
@@ -106,7 +106,7 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
   const [reelSeconds, setReelSeconds] = useState(30);
   const [reelStyle, setReelStyle] = useState('');
   const [reelFormat, setReelFormat] = useState<StudioFormat>('9:16');
-  const [reelVoice, setReelVoice] = useState(VOICES[0].id);
+  const [reelVoice, setReelVoice] = useState(() => defaultVoiceFor(getLocale()));
   const [reelVisual, setReelVisual] = useState<ReelVisual>('illustrated');
   const [answer, setAnswer] = useState('');
   const [steps, setSteps] = useState<ScriptStep[] | null>(null);
@@ -319,7 +319,6 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
               ))}
             </select>
           </div>
-          {getLocale() === 'en' ? <p className="text-[11px] leading-4 text-amber-200/80">The voices speak Spanish only for now, so the script will be in Spanish.</p> : null}
           {reelRequest ? (
             <details className="text-[11px] text-zinc-400">
               <summary className="cursor-pointer" title={t('El pedido que recibe la IA, con todo lo que elegiste')}>{t('Ver el pedido para la IA')}</summary>

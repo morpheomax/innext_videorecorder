@@ -21,7 +21,7 @@ import { CAPTION_STYLE, TEXT_TEMPLATES } from '../editor/model/look/presets';
 import { ELEMENT_ANIMATIONS, ELEMENT_LOOPS, hasTextAnimation, TEXT_ANIMATION_PRESETS, TEXT_ANIMATION_STYLES, TEXT_HIGHLIGHT_MODES, TEXT_LOOP_PRESETS } from '../editor/model/motion/motion';
 import { normalizeScene3D, SCENE3D_FACES, SCENE3D_HATS, SCENE3D_LIGHTS, SCENE3D_PROPS, SCENE3D_STYLES, SCENE3D_WORLDS } from '../editor/model/motion/scene3d';
 import { estimateWordTimings } from '../../core/speech/spanish-phonemes';
-import { VOICES } from '../../core/speech/voices';
+import { VOICES, voiceInfo } from '../../core/speech/voices';
 import { REEL_GUIDE, STORY_GUIDE } from './story-guide';
 import type { StockOrientation, StockSearch, StockVideo } from '../../core/stock/stock';
 import { buildReelKit, createMotionClip, createScene3DClip, MOTION_TEMPLATES, type MotionTemplateParams } from '../editor/model/motion/motion-templates';
@@ -153,7 +153,7 @@ export interface AgentEnv {
   renderCover(time: number, options: { title?: string; accent?: string; position?: 'top' | 'middle' | 'bottom' }): Promise<Blob>;
   /** A synthesized sound effect: a new audio clip, not placed yet (its media is stored once per sound). */
   makeSfx(sound: SfxSound): Promise<EditorClip>;
-  /** Spanish text spoken by a local neural voice (Piper): a new audio clip, not placed yet. */
+  /** Spanish or English text spoken by a local neural voice (Piper): a new audio clip, not placed yet. */
   speak(text: string, options: { speed?: number; voice?: string }): Promise<EditorClip>;
   /** The audio a clip uses (its trimmed range) without background noise: a new audio clip, not placed. */
   denoise(clipId: string, strength: number): Promise<EditorClip>;
@@ -1713,11 +1713,11 @@ export const AGENT_TOOLS: AgentTool[] = [
     name: 'add_voiceover',
     title: 'Voz en off desde texto',
     description:
-      'Speaks Spanish text with a natural neural voice that runs in the browser (free, private; each voice model, 63 to 114 MB, downloads once) and adds it as an audio clip, on the voice track A3 when it is free. Numbers and abbreviations are read aloud. Returns the clip id and its duration, so you can time scenes and then run auto_captions on it. One voice-over per paragraph or scene keeps edits easy.',
+      'Speaks Spanish or English text (pick a voice of that language: the en_* voices speak English) with a natural neural voice that runs in the browser (free, private; each voice model, 63 to 114 MB, downloads once) and adds it as an audio clip, on the voice track A3 when it is free. Numbers and abbreviations are read aloud. Returns the clip id and its duration, so you can time scenes and then run auto_captions on it. One voice-over per paragraph or scene keeps edits easy.',
     inputSchema: {
       type: 'object',
       properties: {
-        text: { type: 'string', description: 'What to say, in Spanish (up to 5000 characters).' },
+        text: { type: 'string', description: 'What to say, in the language of the voice (up to 5000 characters).' },
         start: time('Timeline start. Default: playhead.'),
         speed: { type: 'number', minimum: 0.5, maximum: 2, description: 'Speaking speed: 1 normal, 1.1 a bit faster (good for shorts).' },
         voice: { type: 'string', enum: VOICES.map((voice) => voice.id), description: `Voice: ${VOICES.map((voice) => `${voice.id} (${voice.label})`).join(', ')}. Default ${VOICES[0].id}.` },
@@ -1739,7 +1739,7 @@ export const AGENT_TOOLS: AgentTool[] = [
       const voiceTrack = state.tracks.find((track) => track.id === 'audio-3');
       const voiceFree = voiceTrack && !state.lockedTrackIds.includes(voiceTrack.id) && !state.clips.some((clip) => clip.trackId === voiceTrack.id && clip.startTime < start + length - 1e-6 && clipEnd(clip) > start + 1e-6);
       // The words are known: captions can be made right away (auto_captions), no transcription needed.
-      const clip: EditorClip = { ...spoken, startTime: start, trackId: '', transcript: { language: 'spanish', model: 'voice-text', words: estimateWordTimings(text, spoken.duration) } };
+      const clip: EditorClip = { ...spoken, startTime: start, trackId: '', transcript: { language: voiceInfo(String(args.voice ?? VOICES[0].id)).language === 'en' ? 'english' : 'spanish', model: 'voice-text', words: estimateWordTimings(text, spoken.duration) } };
       clip.trackId = resolveTrack(state, 'audio', args.trackId ?? (voiceFree ? 'audio-3' : undefined), start, length);
       const { clips, placed, adjusted } = placeNew(state, clip);
       env.commit({ clips, select: [placed.id] });
@@ -1873,7 +1873,7 @@ export const AGENT_TOOLS: AgentTool[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        text: { type: 'string', description: 'What the voice says in this beat (one or two short sentences, Spanish).' },
+        text: { type: 'string', description: 'What the voice says in this beat (one or two short sentences, in the language of the voice).' },
         query: { type: 'string', description: 'Stock footage to show, short English words ("woman running beach sunrise"). Not needed with scene; optional with code or result (a backdrop).' },
         scene: {
           type: 'object',
@@ -1962,7 +1962,7 @@ export const AGENT_TOOLS: AgentTool[] = [
       const fallbackIcon = headlineText && guessIcon(headlineText) !== 'sparkles' ? guessIcon(headlineText) : guessIcon(text);
       const drawn = scene ?? (!media && !onScreen ? { template: 'icon-hero', title: '', icons: [fallbackIcon] } : undefined);
       let state = env.getState();
-      const voice: EditorClip = { ...spoken, startTime: start, transcript: { language: 'spanish', model: 'voice-text', words: estimateWordTimings(text, spoken.duration) }, trackId: resolveTrack(state, 'audio', state.tracks.some((track) => track.id === 'audio-3') ? 'audio-3' : undefined, start, length) };
+      const voice: EditorClip = { ...spoken, startTime: start, transcript: { language: voiceInfo(String(args.voice ?? VOICES[0].id)).language === 'en' ? 'english' : 'spanish', model: 'voice-text', words: estimateWordTimings(text, spoken.duration) }, trackId: resolveTrack(state, 'audio', state.tracks.some((track) => track.id === 'audio-3') ? 'audio-3' : undefined, start, length) };
       let clips = state.clips;
       const ids: Record<string, string> = {};
       const parts: Array<['voice' | 'video', EditorClip]> = [['voice', voice]];

@@ -203,3 +203,32 @@ test('more voices: Argentina and Spain (θ, ʎ) speak in the browser and Whisper
     start += Math.ceil(duration) + 2;
   }
 });
+
+test('English voices: US and British voices speak in the browser and Whisper understands each', async ({ page }) => {
+  test.setTimeout(1_500_000);
+  await page.goto('/en/studio/');
+  await page.getByRole('button', { name: 'Editor', exact: true }).first().click();
+  await page.waitForFunction(() => Boolean(window.studioRecorder));
+  const lines: Record<string, { text: string; words: string[] }> = {
+    'en_US-joe-medium': { text: 'Create a map in JavaScript and show the result on the page.', words: ['map', 'javascript', 'result', 'page'] },
+    'en_US-ljspeech-high': { text: 'The weather was warm, so we walked to the river after lunch.', words: ['weather', 'warm', 'walked', 'river', 'lunch'] },
+    'en_US-norman-medium': { text: 'In 2026, our team grew by 15 percent.', words: ['team', 'grew', 'fifteen', 'percent'] },
+    'en_GB-cori-high': { text: 'The garden behind the old house was full of flowers.', words: ['garden', 'house', 'full', 'flowers'] },
+  };
+  let start = 0;
+  for (const [voice, line] of Object.entries(lines)) {
+    const began = Date.now();
+    const spoken = await page.evaluate(([text, id, at]) => window.studioRecorder!.call('add_voiceover', { text, voice: id, start: at }), [line.text, voice, start] as const);
+    expect(spoken.ok, spoken.message).toBe(true);
+    const { clipId, duration } = spoken.data as { clipId: string; duration: number };
+    console.log(`${voice}: ${duration.toFixed(1)} s of voice in ${((Date.now() - began) / 1000).toFixed(1)} s`);
+    const transcribed = await page.evaluate((id) => window.studioRecorder!.call('transcribe', { clipId: id, language: 'english', quality: 'fast' }), clipId);
+    expect(transcribed.ok, transcribed.message).toBe(true);
+    const words = ((await page.evaluate(() => window.studioRecorder!.call('get_transcript', {}))).data as { words: Array<{ text: string; start: number }> }).words;
+    const heard = words.filter((word) => word.start >= start - 0.05 && word.start < start + duration + 0.5).map((word) => word.text).join(' ').toLowerCase().replace(/15/g, 'fifteen').replace(/%/g, ' percent');
+    console.log(`${voice} heard: ${heard}`);
+    const found = line.words.filter((word) => heard.replace(/[^a-z ]/g, '').replace(/java script/g, 'javascript').includes(word));
+    expect(found.length, `${voice} understood ${found.join(', ')}`).toBeGreaterThanOrEqual(Math.ceil(line.words.length * 0.75));
+    start += Math.ceil(duration) + 2;
+  }
+});

@@ -1,6 +1,6 @@
 import { getLocale, t } from '../../../i18n';
 import { useState } from 'react';
-import { DEFAULT_VOICE, VOICES } from '../../../core/speech/voices';
+import { VOICES, defaultVoiceFor } from '../../../core/speech/voices';
 
 const SPEEDS = [
   { value: 0.9, label: t('Pausada') },
@@ -8,11 +8,11 @@ const SPEEDS = [
   { value: 1.1, label: t('Rapida (shorts)') },
 ];
 
-/** Voice-over from text: a natural Spanish voice generated in the browser. */
+/** Voice-over from text: a natural Spanish or English voice generated in the browser. */
 export function VoiceoverPanel({ status, onGenerate, onCancel }: { status: string | null; onGenerate: (text: string, speed: number, voice: string) => void; onCancel: () => void }) {
   const [text, setText] = useState('');
   const [speed, setSpeed] = useState(1);
-  const [voice, setVoice] = useState(DEFAULT_VOICE);
+  const [voice, setVoice] = useState(() => defaultVoiceFor(getLocale()));
   const chosen = VOICES.find((entry) => entry.id === voice) ?? VOICES[0];
   const busy = status !== null;
   return (
@@ -38,7 +38,7 @@ export function VoiceoverPanel({ status, onGenerate, onCancel }: { status: strin
             </option>
           ))}
         </select>
-        {getLocale() === 'en' ? <span className="mt-1 block text-[11px] leading-4 text-amber-200/80">The voices speak Spanish only for now: write the text in Spanish.</span> : null}
+        <span className="mt-1 block text-[11px] leading-4 text-slate-500">{chosen.language === 'en' ? t('Esta voz habla ingles: escribe el texto en ingles.') : t('Esta voz habla espanol: escribe el texto en espanol.')}</span>
         {chosen.credit ? <span className="mt-1 block text-[11px] leading-4 text-slate-500">{t('Licencia')} {chosen.license}{t(': si publicas el audio, da credito:')} {chosen.credit}.</span> : null}
       </label>
       <label className="block">

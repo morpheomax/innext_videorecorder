@@ -31,7 +31,8 @@ Las dependencias van en un solo sentido: `pages` → `components` → `features`
 
 | Carpeta | Contenido |
 |---|---|
-| `StudioEditor.tsx` | Orquestador: guarda el estado y conecta las piezas. No debería crecer: la lógica nueva va a un controlador. |
+| `StudioEditor.tsx` | Orquestador: guarda el estado y conecta las piezas, y dibuja la vista previa, el inspector y la timeline. No debería crecer: la lógica nueva va a un controlador. |
+| `EditorSidebar.tsx` | Barra lateral: el riel de secciones y el panel abierto. Recibe todo por props. |
 | `controller/` | Una fábrica por área (`createExportActions`, `createTimelinePointer`, `createMediaActions`...). Ver más abajo. |
 | `panels/` | Paneles de la barra lateral: IA, stock, stickers, voz, transcripción, efectos de sonido, estilos, scopes. |
 | `inspector/` | Inspector del clip, motion graphics, pila de efectos y editor de curvas. |
@@ -63,7 +64,15 @@ Para agregar un texto: escríbelo con `t('…')`, agrega la línea en `en.ts` y 
 
 No se traducen:
 - los prompts, recetas y descripciones de herramientas que lee la IA (`features/agent`);
-- el fonetizador y las voces (`core/speech`). Las voces solo hablan español; para inglés hace falta un fonetizador en inglés (pendiente).
+- los fonetizadores (`core/speech`).
+
+### Voces
+
+Hay voces Piper en español y en inglés (`core/speech/voices.ts`, campo `language`). El texto pasa a fonemas en el navegador, sin espeak-ng (GPL):
+- español: reglas propias (`spanish-phonemes.ts`);
+- inglés: el CMU Pronouncing Dictionary (`public/speech/cmudict-en.txt`, licencia en `cmudict-LICENSE.txt`, se descarga la primera vez) más raíz + sufijo, palabras compuestas y reglas de ortografía para lo que no está (`english-phonemes.ts`). Las voces `en_US-ljspeech` y `en_US-norman` se entrenaron con el juego de fonemas británico (`dialect: 'en-gb'`) aunque suenan estadounidenses.
+
+En la interfaz en inglés, la voz por defecto es inglesa y el pedido a la IA indica el idioma del guion según la voz elegida. `SPEECH_E2E=1 npx playwright test speech -g "English voices"` comprueba con Whisper que se entienden.
 
 ### Rutas
 
