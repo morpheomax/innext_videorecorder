@@ -20,15 +20,14 @@ Criterio que se mantiene: **gratis para quien usa la herramienta**. Todo corre e
 - Scopes de color (forma de onda, vectorscopio, histograma RGB) con aviso de blancos quemados y negros aplastados.
 - Más voces: Argentina (mujer), España (mujer y hombre) con pronunciación castellana (θ, ʎ) en el conversor propio; selector en el panel y argumento `voice`.
 - 21 estilos de video (collage, futurista, neón, retro VHS, vaporwave, editorial, cómic, documental, 8-bit, etc.): paleta, tipografía, animaciones, transiciones, subtítulos, fondo animado y acabado; galería en el panel Motion, selector en Reel desde texto, herramientas `list_video_styles` y `apply_video_style`.
+- Stickers animados: los 881 emoji animados de Noto (Google, CC BY 4.0, crédito automático) y animaciones Lottie importadas (.json), como elementos de motion; lottie-web (MIT, build liviano sin expresiones) cargado bajo demanda. Herramientas `find_stickers` y `add_sticker`.
+- Proxies de vista previa: los videos 4K, 1440p y 1080p de más de 40 fps reciben una copia 720p hecha en el navegador (mediabunny, keyframe cada 0,5 s para buscar rápido), guardada junto al medio; la exportación usa el original. Botón Proxy en la vista previa y herramienta `set_proxies`.
 
 ## Siguiente
 
-1. Proxies para que 4K y 1080p60 se muevan fluidos en la vista previa.
-2. Stickers e íconos animados con Lottie (`dotlottie-web`, MIT).
-3. Varias secuencias en un proyecto.
-4. Interfaz en inglés.
-5. Más voces para la voz desde texto (mujer, España, Argentina), revisando la licencia de cada una.
-6. Dividir `src/components/editor/StudioEditor.tsx` (más de 5.000 líneas) en hooks y paneles.
+1. Varias secuencias en un proyecto.
+2. Interfaz en inglés.
+3. Dividir `src/components/editor/StudioEditor.tsx` (más de 5.000 líneas) en hooks y paneles.
 
 ## Descartado
 

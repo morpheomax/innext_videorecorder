@@ -37,6 +37,7 @@
     "@shiguredo/rnnoise-wasm": "^2025.1.5",
     "@tailwindcss/vite": "^4.3.0",
     "astro": "^7.4.13",
+    "lottie-web": "^5.13.0",
     "mediabunny": "^1.66.5",
     "onnxruntime-web": "1.31.0-dev.20260914-8d85527a0",
     "react": "^19.2.6",

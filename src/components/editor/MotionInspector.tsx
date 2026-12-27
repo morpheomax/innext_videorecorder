@@ -210,6 +210,7 @@ const ELEMENT_LABELS: Record<MotionElement['type'], string> = {
   text: 'Texto',
   counter: 'Contador',
   progress: 'Barra de progreso',
+  lottie: 'Sticker animado',
 };
 
 function elementTitle(element: MotionElement) {
@@ -219,6 +220,9 @@ function elementTitle(element: MotionElement) {
   }
   if (element.type === 'counter') {
     return `${label}: ${element.prefix ?? ''}${element.to ?? 100}${element.suffix ?? ''}`;
+  }
+  if (element.type === 'lottie' && element.lottie?.emoji) {
+    return `${label}: ${String.fromCodePoint(...element.lottie.emoji.split('_').map((hex) => parseInt(hex, 16)))}`;
   }
   return label;
 }
@@ -254,7 +258,17 @@ function ElementEditor({ element, onChange, onRemove, onBeginEdit, onEndEdit, fo
             </label>
           </div>
         ) : null}
-        <div className="grid grid-cols-2 gap-2">
+        {element.type === 'lottie' ? (
+          <div className="grid grid-cols-2 gap-2">
+            <NumberField label="Velocidad" value={element.speed ?? 1} onChange={(speed) => onChange({ speed: speed ?? 1 })} title="Velocidad de la animacion (1 = normal)" step={0.1} min={0.1} max={4} />
+            <label className="flex items-end gap-2 pb-1.5 text-xs text-zinc-300" title="Repite la animacion mientras se ve; desactivado, se detiene en su ultimo cuadro">
+              <input type="checkbox" checked={element.repeat !== false} onChange={(event) => onChange({ repeat: event.target.checked })} />
+              Repetir
+            </label>
+            {element.lottie?.credit ? <p className="ui-hint col-span-2">{element.lottie.credit}</p> : null}
+          </div>
+        ) : null}
+        <div className={element.type === 'lottie' ? 'hidden' : 'grid grid-cols-2 gap-2'}>
           <ColorField label={textual ? 'Color del texto' : 'Color'} value={element.color} onChange={(color) => onChange({ color })} title="Color del elemento" />
           {element.strokeWidth ? <ColorField label="Borde" value={element.strokeColor} onChange={(strokeColor) => onChange({ strokeColor })} title="Color del borde" /> : null}
           {element.type === 'progress' ? <ColorField label="Fondo" value={element.trackColor} onChange={(trackColor) => onChange({ trackColor })} title="Color de la parte vacia de la barra" /> : null}

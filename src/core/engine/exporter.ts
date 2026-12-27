@@ -35,6 +35,7 @@ import { createClipAudioChain } from '../audio/clip-audio-chain';
 import { getAssetPeaks, waveformKeyFor } from '../audio/waveform-generator';
 import type { DuckOptions } from '../../features/editor/model/audio';
 import { ensureScene3D } from './scene3d/runtime';
+import { prepareLottie } from './lottie-runtime';
 import { clipAudioGain, drawFrame, mediaTimeAt, resolveVisualLayers, type FrameSize, type MediaSource2D, type RenderLayer } from './composition';
 
 export type ExportContainer = 'mp4' | 'webm';
@@ -324,6 +325,10 @@ export async function exportTimeline(job: ExportJob): Promise<ExportResult> {
     if (!(await ensureScene3D())) {
       throw new Error('No se pudo cargar el motor 3D para exportar la escena.');
     }
+  }
+  const stickers = job.clips.flatMap((clip) => clip.motion?.elements ?? []).flatMap((element) => (element.type === 'lottie' && element.lottie ? [element.lottie.data] : []));
+  if (stickers.length && !(await prepareLottie(stickers))) {
+    throw new Error('No se pudo cargar una animacion Lottie para exportar.');
   }
 
   const { target, read, cleanup } = await createTarget(outputFormat.fileExtension.replace('.', ''));

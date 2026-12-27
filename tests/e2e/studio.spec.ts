@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 
 async function recordClip(page: Page, seconds: number) {
@@ -990,4 +991,196 @@ test('video styles: the Motion panel gallery restyles the edit with background a
   expect(names).toEqual(expect.arrayContaining(['Fondo de estilo: Vaporwave', 'Acabado de estilo: Vaporwave']));
   await page.keyboard.press('ControlOrMeta+z');
   await expect.poll(() => page.evaluate(() => (window.studioRecorder!.getState()!.clips as { name: string }[]).some((clip) => clip.name.startsWith('Fondo de estilo')))).toBe(false);
+});
+
+/** ffmpeg makes test media; FFMPEG_PATH points to one when the PATH copy is missing or broken. */
+const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
+
+function hasFfmpeg() {
+  try {
+    execFileSync(FFMPEG, ['-version'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+test('preview proxies: a 1440p video gets a 720p copy saved with the media', async ({ page }, testInfo) => {
+  test.skip(!hasFfmpeg(), 'needs ffmpeg to make a 1440p test video');
+  test.setTimeout(180_000);
+  const heavy = testInfo.outputPath('pesado-1440p.mp4');
+  execFileSync(FFMPEG, ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=2560x1440:rate=30:duration=4', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', heavy]);
+
+  await recordClip(page, 2);
+  await openEditor(page);
+  await page.locator('input[type=file][accept="video/*,audio/*,image/*"]').setInputFiles(heavy);
+  const clipsOnTimeline = page.locator('div[aria-roledescription="draggable"]').filter({ has: page.locator('button[aria-label="Recortar inicio"]') });
+  await expect(clipsOnTimeline).toHaveCount(2, { timeout: 15_000 });
+
+  const toggle = page.getByTestId('proxy-toggle');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  // The 1440p clip gets a proxy; the small recording does not need one.
+  await expect.poll(async () => page.evaluate(async () => {
+    const api = (window as unknown as { studioRecorder: { call: (name: string, args: unknown) => Promise<{ data: { ready: number } }> } }).studioRecorder;
+    return (await api.call('set_proxies', { enabled: true })).data.ready;
+  }), { timeout: 120_000 }).toBe(1);
+  await expect(toggle).toHaveText('Proxy');
+  await expect(toggle).toHaveAttribute('title', /1 listo/);
+
+  // The proxy is saved with the media, so a reload does not transcode again.
+  const saved = await page.evaluate(async () => {
+    const request = indexedDB.open('studio-recorder-db');
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const store = 'assets';
+    const all = await new Promise<Array<{ id: string; name: string; mimeType: string; backend?: string; extra?: { proxyOf?: string } }>>((resolve) => {
+      const get = db.transaction(store, 'readonly').objectStore(store).getAll();
+      get.onsuccess = () => resolve(get.result);
+    });
+    const proxies = all.filter((asset) => asset.extra?.proxyOf);
+    const sizes = [];
+    for (const proxy of proxies) {
+      let blob: Blob;
+      if (proxy.backend === 'opfs') {
+        const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('media');
+        blob = await (await dir.getFileHandle(proxy.id)).getFile();
+      } else {
+        const chunks = await new Promise<Array<{ blob: Blob }>>((resolve) => {
+          const get = db.transaction('asset-chunks', 'readonly').objectStore('asset-chunks').getAll(IDBKeyRange.bound([proxy.id, 0], [proxy.id, Number.MAX_SAFE_INTEGER]));
+          get.onsuccess = () => resolve(get.result);
+        });
+        blob = new Blob(chunks.map((chunk) => chunk.blob), { type: proxy.mimeType });
+      }
+      const video = document.createElement('video');
+      video.src = URL.createObjectURL(blob);
+      await new Promise((resolve) => (video.onloadedmetadata = resolve));
+      sizes.push({ name: proxy.name, width: video.videoWidth, height: video.videoHeight, seconds: Math.round(video.duration) });
+    }
+    return sizes;
+  });
+  expect(saved).toEqual([{ name: 'proxy-pesado-1440p.mp4', width: 1280, height: 720, seconds: 4 }]);
+
+  // Turning proxies off and on keeps the preview drawing.
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+});
+
+/** A minimal Lottie animation: one square of `color` (RGB 0..1) that slides right over 1 s. */
+function squareLottie(color: [number, number, number]) {
+  return JSON.stringify({
+    v: '5.7.0',
+    fr: 30,
+    ip: 0,
+    op: 30,
+    w: 200,
+    h: 200,
+    layers: [
+      {
+        ty: 4,
+        ind: 1,
+        ip: 0,
+        op: 30,
+        st: 0,
+        ks: {
+          o: { a: 0, k: 100 },
+          r: { a: 0, k: 0 },
+          p: { a: 1, k: [{ t: 0, s: [90, 100, 0], i: { x: [0.5], y: [0.5] }, o: { x: [0.5], y: [0.5] } }, { t: 30, s: [110, 100, 0] }] },
+          a: { a: 0, k: [0, 0, 0] },
+          s: { a: 0, k: [100, 100, 100] },
+        },
+        shapes: [
+          { ty: 'rc', p: { a: 0, k: [0, 0] }, s: { a: 0, k: [150, 150] }, r: { a: 0, k: 0 } },
+          { ty: 'fl', c: { a: 0, k: [...color, 1] }, o: { a: 0, k: 100 } },
+        ],
+      },
+    ],
+  });
+}
+
+/** Share of pixels of an image (data URL) close to a pure color: red or blue. */
+async function colorShare(page: Page, dataUrl: string, channel: 'red' | 'blue') {
+  return page.evaluate(
+    async ({ dataUrl, channel }) => {
+      const image = new Image();
+      image.src = dataUrl;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(image, 0, 0);
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let hits = 0;
+      for (let index = 0; index < data.length; index += 4) {
+        const [r, g, b] = [data[index], data[index + 1], data[index + 2]];
+        if (channel === 'red' ? r > 170 && g < 90 && b < 90 : b > 170 && r < 90 && g < 110) hits += 1;
+      }
+      return hits / (data.length / 4);
+    },
+    { dataUrl, channel },
+  );
+}
+
+test('animated stickers: a Noto emoji from the gallery and an imported Lottie file draw and export', async ({ page }, testInfo) => {
+  test.setTimeout(150_000);
+  // Google's emoji CDN is replaced by a local animation so the test does not need the network.
+  let fetched = '';
+  await page.route('**://fonts.gstatic.com/s/e/notoemoji/**', (route) => {
+    fetched = route.request().url();
+    return route.fulfill({ contentType: 'application/json', body: squareLottie([1, 0, 0]) });
+  });
+  await page.goto('/studio/');
+  await page.getByRole('button', { name: 'Editor', exact: true }).first().click();
+  await page.waitForFunction(() => Boolean(window.studioRecorder));
+  await page.getByRole('button', { name: 'Motion', exact: true }).click();
+  const stickers = page.getByTestId('stickers-panel');
+  await stickers.getByLabel('Buscar stickers').fill('fire');
+  await stickers.getByRole('button', { name: 'Agregar sticker fire', exact: true }).click();
+  await expect(page.getByText('Sticker agregado en el playhead', { exact: false })).toBeVisible();
+  expect(fetched).toContain('/1f525/lottie.json');
+
+  // Past its pop-in the red square shows: the sticker is ~28% of the short side and the square 75% of it (~2.5% of a 16:9 frame).
+  const frame = await page.evaluate(() => window.studioRecorder!.call('get_frame', { time: 1, maxWidth: 480 }));
+  expect(await colorShare(page, frame.image as string, 'red')).toBeGreaterThan(0.018);
+
+  // An imported .json is added as its own clip.
+  const lottiePath = testInfo.outputPath('cuadrado-azul.json');
+  writeFileSync(lottiePath, squareLottie([0, 0, 1]));
+  await stickers.getByLabel('Archivo Lottie .json').setInputFiles(lottiePath);
+  await expect(page.getByText('Animacion Lottie agregada', { exact: false })).toBeVisible();
+  const state = await page.evaluate(() => (window.studioRecorder!.getState()!.clips as unknown as Array<{ kind: string; name: string }>).filter((clip) => clip.kind === 'motion'));
+  expect(state.map((clip) => clip.name)).toEqual(expect.arrayContaining(['Sticker 🔥', 'cuadrado-azul']));
+  // get_frame left the playhead at 1 s, so the imported one starts there; at 2 s it is fully in.
+  const both = await page.evaluate(() => window.studioRecorder!.call('get_frame', { time: 2, maxWidth: 480 }));
+  expect(await colorShare(page, both.image as string, 'blue')).toBeGreaterThan(0.018);
+
+  const credits = await page.evaluate(() => window.studioRecorder!.call('get_credits', {}));
+  expect((credits.data as { credits: string[] }).credits).toEqual([expect.stringContaining('Noto')]);
+
+  // The export draws the same frames (it waits for the Lottie player).
+  const download = page.waitForEvent('download', { timeout: 90_000 });
+  const exported = await page.evaluate(() => window.studioRecorder!.call('export_video', { format: 'mp4', resolution: 720 }));
+  expect(exported.ok, exported.message).toBe(true);
+  const videoPath = testInfo.outputPath('stickers.mp4');
+  await (await download).saveAs(videoPath);
+  const { readFileSync } = await import('node:fs');
+  const exportedFrame = await page.evaluate(async (base64) => {
+    const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+    const video = document.createElement('video');
+    video.muted = true;
+    video.src = URL.createObjectURL(new Blob([bytes], { type: 'video/mp4' }));
+    await new Promise((resolve) => (video.onloadeddata = resolve));
+    video.currentTime = 2;
+    await new Promise((resolve) => (video.onseeked = resolve));
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext('2d')!.drawImage(video, 0, 0);
+    return canvas.toDataURL('image/png');
+  }, readFileSync(videoPath).toString('base64'));
+  expect(await colorShare(page, exportedFrame, 'blue')).toBeGreaterThan(0.018);
 });

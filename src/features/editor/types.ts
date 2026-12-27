@@ -157,7 +157,7 @@ export interface TextAnimation {
   highlightColor?: string;
 }
 
-export type MotionElementType = 'rect' | 'ellipse' | 'text' | 'counter' | 'progress';
+export type MotionElementType = 'rect' | 'ellipse' | 'text' | 'counter' | 'progress' | 'lottie';
 /** How a motion element appears or leaves. */
 export type MotionElementAnimation = 'none' | 'fade' | 'rise' | 'drop' | 'pop' | 'zoom' | 'slide-left' | 'slide-right' | 'wipe-left' | 'wipe-right' | 'wipe-up' | 'wipe-down';
 export type MotionElementLoop = 'none' | 'pulse' | 'float' | 'spin' | 'wiggle';
@@ -206,6 +206,18 @@ export interface MotionElement {
   countDuration?: number;
   /** Progress bars: color of the empty part. */
   trackColor?: string;
+  /** Lottie stickers: the animation JSON (stored in the project so export works offline). */
+  lottie?: {
+    data: string;
+    /** Noto emoji codepoints when it came from the sticker gallery. */
+    emoji?: string;
+    /** Credit line when the animation's license asks for one. */
+    credit?: string;
+  };
+  /** Lottie playback speed (1 = as authored). */
+  speed?: number;
+  /** Lottie: repeat the animation (default) or hold its last frame. */
+  repeat?: boolean;
 }
 
 export interface MotionScene {

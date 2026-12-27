@@ -51,6 +51,8 @@ function makeEnv(clips: EditorClip[] = []) {
     download: (fileName: string) => {
       downloads.push(fileName);
     },
+    setProxies: (enabled: boolean) => ({ enabled, ready: enabled ? 1 : 0, pending: 0, failed: 0 }),
+    loadSticker: async (code: string) => JSON.stringify({ v: '5.7', fr: 30, ip: 0, op: 60, w: 512, h: 512, layers: [], nm: code }),
     setProject: () => undefined,
     captureFrame: async () => 'data:image/jpeg;base64,AAAA',
     getPeaks: async () => null,
@@ -699,5 +701,44 @@ describe('video styles', () => {
     expect((await runTool('apply_video_style', { style: 'documental' }, env)).ok).toBe(true);
     expect(state.clips.some((clip) => clip.name.startsWith('Fondo de estilo'))).toBe(false);
     expect(state.clips.some((clip) => clip.name.startsWith('Acabado de estilo'))).toBe(true);
+  });
+});
+
+describe('preview proxies', () => {
+  it('turn on and off without touching the project', async () => {
+    const { env, commits } = makeEnv([videoClip('v1', 0, 10)]);
+    const on = await runTool('set_proxies', { enabled: true }, env);
+    expect(on.ok, on.message).toBe(true);
+    expect(on.message).toContain('1 ready');
+    const off = await runTool('set_proxies', { enabled: false }, env);
+    expect(off.message).toContain('original');
+    expect(commits.length).toBe(0);
+  });
+});
+
+describe('animated stickers', () => {
+  it('find and add Noto emoji as a new clip or inside a motion clip, with credit', async () => {
+    const { env, commits, state } = makeEnv([videoClip('v1', 0, 10)]);
+    const found = await runTool('find_stickers', { query: 'fire' }, env);
+    expect(found.message).toContain('🔥');
+    const added = await runTool('add_sticker', { emoji: '🔥', start: 1, x: 0.7, y: 0.3, loop: 'float' }, env);
+    expect(added.ok, added.message).toBe(true);
+    expect(commits.length).toBe(1);
+    const clip = state.clips.find((entry) => entry.kind === 'motion')!;
+    expect(clip).toMatchObject({ startTime: 1, duration: 2.5 });
+    expect(clip.motion!.elements[0]).toMatchObject({ type: 'lottie', x: 0.7, y: 0.3, loop: 'float', lottie: { emoji: '1f525' } });
+
+    const inside = await runTool('add_sticker', { emoji: 'thumbs up', clipId: clip.id, start: 0.5, duration: 1 }, env);
+    expect(inside.ok, inside.message).toBe(true);
+    const second = state.clips.find((entry) => entry.id === clip.id)!.motion!.elements[1];
+    expect(second).toMatchObject({ type: 'lottie', start: 0.5, end: 1.5, lottie: { emoji: '1f44d' } });
+
+    // The project description names the sticker but never carries the animation data.
+    const project = JSON.stringify((await runTool('get_project', {}, env)).data);
+    expect(project).toContain('"sticker":"🔥"');
+    expect(project).not.toContain('layers');
+    const credits = await runTool('get_credits', {}, env);
+    expect((credits.data as { credits: string[] }).credits).toEqual([expect.stringContaining('CC BY 4.0')]);
+    expect((await runTool('add_sticker', { emoji: 'zzzz-not-an-emoji' }, env)).ok).toBe(false);
   });
 });

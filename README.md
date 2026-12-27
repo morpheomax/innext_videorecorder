@@ -255,9 +255,9 @@ implementation phase:
 
 ## Roadmap
 
-Done: robust recording, local media store, frame-exact editor, WebCodecs export, keyframes, transitions, effects, audio tools, motion graphics, local auto captions and edit by text, AI panel (free chat or own API key, point and ask), freeze frame, auto zoom, 4:5, demo videos.
+Done: robust recording, local media store, frame-exact editor, WebCodecs export, keyframes, transitions, effects, audio tools, motion graphics, local auto captions and edit by text, AI panel (free chat or own API key, point and ask), freeze frame, auto zoom, 4:5, demo videos, 3D story scenes, voice-over from text, noise reduction, reels from text with stock footage, 21 video styles, FCPXML/EDL export, color scopes, preview proxies, animated stickers (Noto emoji and Lottie).
 
-Next (see `docs/ROADMAP.md`): proxies for 4K, Lottie stickers, multiple sequences, English UI, and splitting `StudioEditor.tsx`.
+Next (see `docs/ROADMAP.md`): multiple sequences, English UI, and splitting `StudioEditor.tsx`.
 
 ## Contributing
 

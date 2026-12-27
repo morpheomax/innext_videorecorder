@@ -36,6 +36,8 @@ import { FREEZE_DEFAULT_SECONDS, freezeTarget, insertFreezeFrame, type FreezeSti
 import { mediaTimeAt } from '../../core/engine/composition';
 import { autoZoomPatch, clearZoomKeyframes, type ActivitySample } from '../editor/model/auto-zoom';
 import { splitClipAt } from '../editor/timeline-ops';
+import { findNotoEmoji, NOTO_EMOJI_CREDIT } from '../editor/model/noto-emoji';
+import { stickerCredits, stickerElement } from '../editor/model/stickers';
 import { overlayTracksOnTop as overlayTracksOnTopOf } from '../editor/tracks';
 import { clipDuration, clipEnd, clipSpeed, isGeneratedClip, isMediaClip, isOverlayClip, isVisualClip, sortClips } from '../editor/timeline-utils';
 import type { EditorClip, EditorTrackDefinition, EffectType, KeyframeEasing, KeyframeProperty, MotionElement, TextAnimation, TransitionType } from '../editor/types';
@@ -103,6 +105,10 @@ export interface AgentEnv {
   saveProject(name?: string): Promise<string>;
   /** Downloads a file the tools made (a timeline XML or EDL, or a clip's media under a given name). */
   download(fileName: string, content: Blob | string, type?: string): void;
+  /** Turns preview proxies on or off; returns how many are ready, in progress or failed. */
+  setProxies(enabled: boolean): { enabled: boolean; ready: number; pending: number; failed: number };
+  /** Lottie JSON of an animated Noto emoji (fetched from Google's font CDN). */
+  loadSticker(code: string): Promise<string>;
   setProject(patch: { name?: string; format?: StudioFormat; fps?: number }): void;
   /** JPEG data URL of the composed frame at a timeline time. */
   captureFrame(time: number, maxWidth: number): Promise<string>;
@@ -293,6 +299,9 @@ function describeElement(element: MotionElement) {
     ...(element.loop && element.loop !== 'none' ? { loop: element.loop } : {}),
     ...(element.type === 'counter' ? { from: element.from ?? 0, to: element.to ?? 100, prefix: element.prefix ?? '', suffix: element.suffix ?? '' } : {}),
     ...(element.textAnimation ? { textAnimation: element.textAnimation } : {}),
+    ...(element.type === 'lottie'
+      ? { sticker: element.lottie?.emoji ? String.fromCodePoint(...element.lottie.emoji.split('_').map((hex) => parseInt(hex, 16))) : 'lottie file', speed: element.speed ?? 1, repeat: element.repeat !== false }
+      : {}),
   };
 }
 
@@ -1141,6 +1150,114 @@ export const AGENT_TOOLS: AgentTool[] = [
     },
   },
   {
+    name: 'find_stickers',
+    title: 'Buscar stickers animados',
+    readOnly: true,
+    description:
+      'Searches the 881 animated Noto emoji (Google, CC BY 4.0: free in videos, credit added automatically) by emoji character or English words, e.g. "fire", "heart", "thumbs up", "rocket", "party", "100". Empty query: the most popular. Then add one with add_sticker.',
+    inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 60 } }, additionalProperties: false },
+    run: (args) => {
+      const found = findNotoEmoji(String(args.query ?? ''), Number(args.limit ?? 24));
+      return {
+        ok: true,
+        message: found.length ? `${found.length} sticker(s): ${found.map((emoji) => `${emoji.char} ${emoji.name}`).join(', ')}.` : 'No sticker matches; try a simpler English word.',
+        data: { stickers: found.map((emoji) => ({ emoji: emoji.char, code: emoji.code, name: emoji.name })) },
+      };
+    },
+  },
+  {
+    name: 'add_sticker',
+    title: 'Agregar un sticker animado',
+    description:
+      'Adds an animated emoji sticker (Lottie, from the Noto set; see find_stickers). Without clipId it makes a new motion clip on an overlay track; with clipId it adds the sticker as an element of that motion clip (start/end then count from the clip start). x/y is the center (0..1 of the frame), size its width in pixels at the project base width (default about a quarter of the short side). It pops in and fades out by default; loop adds movement (pulse, float, spin, wiggle). The animation repeats while visible unless repeat is false. Check with get_frame.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        emoji: { type: 'string', description: 'An emoji character, its code or English name, e.g. "🔥", "1f525" or "fire".' },
+        clipId: { type: 'string', description: 'Optional motion clip to add it to.' },
+        start: time('Timeline start (new clip) or seconds from the clip start (with clipId). Default: the playhead / 0.'),
+        duration: { type: 'number', minimum: 0.3, maximum: 60, description: 'Seconds on screen. Default 2.5 for a new clip, the rest of the clip with clipId.' },
+        x: { type: 'number', minimum: -0.5, maximum: 1.5 },
+        y: { type: 'number', minimum: -0.5, maximum: 1.5 },
+        size: { type: 'number', minimum: 16, maximum: 2000 },
+        in: { type: 'string', enum: ['none', 'fade', 'rise', 'drop', 'pop', 'zoom', 'slide-left', 'slide-right'] },
+        out: { type: 'string', enum: ['none', 'fade', 'rise', 'drop', 'pop', 'zoom', 'slide-left', 'slide-right'] },
+        loop: { type: 'string', enum: ['none', 'pulse', 'float', 'spin', 'wiggle'] },
+        speed: { type: 'number', minimum: 0.1, maximum: 4 },
+        repeat: { type: 'boolean' },
+      },
+      required: ['emoji'],
+      additionalProperties: false,
+    },
+    run: async (args, env) => {
+      const state = env.getState();
+      const [emoji] = findNotoEmoji(String(args.emoji), 1);
+      if (!emoji) {
+        throw new ToolError(`No animated sticker for "${String(args.emoji)}". Use find_stickers.`);
+      }
+      const target = args.clipId !== undefined ? findMotionClip(state, args.clipId) : null;
+      if (target) {
+        assertUnlocked(state, target.trackId);
+      }
+      let data: string;
+      try {
+        data = await env.loadSticker(emoji.code);
+      } catch {
+        throw new ToolError('Could not download the sticker (no connection?). Try again.');
+      }
+      const length = Number(args.duration ?? 2.5);
+      const common = {
+        format: state.format,
+        data,
+        emoji: emoji.code,
+        credit: NOTO_EMOJI_CREDIT,
+        x: args.x as number | undefined,
+        y: args.y as number | undefined,
+        size: args.size as number | undefined,
+        in: args.in as MotionElement['in'],
+        out: args.out as MotionElement['out'],
+        loop: args.loop as MotionElement['loop'],
+        speed: args.speed as number | undefined,
+        repeat: args.repeat as boolean | undefined,
+      };
+      if (target) {
+        const begin = args.start === undefined ? 0 : seconds(args.start, state.fps, 'start');
+        const [id] = elementIds(target.motion.elements, [{ type: 'sticker' }]);
+        const element = stickerElement({ ...common, id, start: begin, ...(args.duration !== undefined ? { end: begin + length } : {}) });
+        const next: EditorClip = { ...target, motion: { ...target.motion, elements: [...target.motion.elements, element] } };
+        env.commit({ clips: state.clips.map((entry) => (entry.id === target.id ? next : entry)), select: [target.id] });
+        return { ok: true, message: `Sticker ${emoji.char} added to ${target.id} as ${id}.`, data: { clipId: target.id, elementId: id } };
+      }
+      const start = snapToFrame(args.start === undefined ? state.playhead : seconds(args.start, state.fps, 'start'), state.fps);
+      const clip: EditorClip = {
+        id: env.makeId('motion'),
+        name: `Sticker ${emoji.char}`,
+        kind: 'motion',
+        trackId: '',
+        startTime: start,
+        trimStart: 0,
+        trimEnd: length,
+        duration: length,
+        volume: 1,
+        muted: false,
+        x: 0.5,
+        y: 0.5,
+        scale: 1,
+        opacity: 1,
+        rotation: 0,
+        motion: { elements: [stickerElement({ ...common, id: 'sticker-1' })] },
+      };
+      clip.trackId = resolveTrack(state, 'motion', undefined, start, length, () => env.addTrack('overlay'));
+      const { clips, placed, adjusted } = placeNew(state, clip);
+      env.commit({ clips, select: [placed.id] });
+      return {
+        ok: true,
+        message: `Sticker ${emoji.char} added on ${placed.trackId} at ${formatTimecode(placed.startTime, state.fps)}${adjusted ? ' (moved to the nearest free spot)' : ''}.`,
+        data: { clipId: placed.id, elementId: 'sticker-1' },
+      };
+    },
+  },
+  {
     name: 'list_video_styles',
     title: 'Ver los estilos de video',
     readOnly: true,
@@ -1566,7 +1683,8 @@ export const AGENT_TOOLS: AgentTool[] = [
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     readOnly: true,
     run: (_args, env) => {
-      const credits = [...new Set(env.getState().clips.flatMap((clip) => (clip.credit ? [clip.credit] : [])))];
+      const clips = env.getState().clips;
+      const credits = [...new Set([...clips.flatMap((clip) => (clip.credit ? [clip.credit] : [])), ...stickerCredits(clips.flatMap((clip) => clip.motion?.elements ?? []))])];
       return { ok: true, message: credits.length ? `${credits.length} credit(s).` : 'No stock media in the project.', data: { credits, text: credits.join('\n') } };
     },
   },
@@ -2097,6 +2215,23 @@ export const AGENT_TOOLS: AgentTool[] = [
     description: 'Saves the project in this browser (with its media), optionally under a new name.',
     inputSchema: { type: 'object', properties: { name: { type: 'string' } }, additionalProperties: false },
     run: async (args, env) => ({ ok: true, message: await env.saveProject(args.name as string | undefined) }),
+  },
+  {
+    name: 'set_proxies',
+    title: 'Proxies de vista previa',
+    description:
+      'Turns preview proxies on or off. With proxies on, heavy videos (4K, 1440p, 1080p at more than 40 fps) get a light 720p copy made in the browser, so the preview plays and scrubs smoothly; export always uses the original files. It is a view setting: it does not change the project and has no undo step.',
+    inputSchema: { type: 'object', properties: { enabled: { type: 'boolean' } }, required: ['enabled'], additionalProperties: false },
+    run: (args, env) => {
+      const status = env.setProxies(Boolean(args.enabled));
+      return {
+        ok: true,
+        message: status.enabled
+          ? `Proxies on: ${status.ready} ready, ${status.pending} in progress${status.failed ? `, ${status.failed} could not be made in this browser` : ''}.`
+          : 'Proxies off: the preview plays the original files.',
+        data: status,
+      };
+    },
   },
   {
     name: 'export_timeline',

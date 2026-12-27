@@ -221,6 +221,9 @@ const allShortcutGroups = [...STUDIO_SHORTCUTS.map((group) => ({ ...group, title
             <li><strong>Modos de fusión:</strong> multiplicar, trama, superponer y otros, para mezclar un clip con lo que hay debajo.</li>
             <li><strong>Capa de ajuste:</strong> un clip que aplica sus efectos a todas las pistas de abajo mientras dura. Ideal para dar el mismo color a varias tomas.</li>
           </ul>
+          <h3 id="proxies">Proxies (videos 4K y 60 fps)</h3>
+          <p>Los videos pesados (4K, 1440p o 1080p a más de 40 cuadros por segundo) se ven en la vista previa desde una <strong>copia liviana de 720p</strong> que el editor crea en tu navegador apenas los importas. Así la reproducción y el arrastre del cabezal van fluidos. El botón <strong>Proxy</strong> sobre la vista previa muestra el avance y los activa o desactiva. La exportación usa siempre el archivo original, en su calidad completa. La copia queda guardada junto al medio, así que no se vuelve a crear al abrir el proyecto, y se borra cuando el medio deja de usarse. La IA los controla con <code>set_proxies</code>.</p>
+
           <h3 id="scopes">Scopes de color</h3>
           <p>En <strong>Efectos → Scopes de color</strong> ves la <strong>forma de onda</strong> (brillo de cada columna, de 0 a 100), el <strong>vectorscopio</strong> (tono y saturación; la línea amarilla marca el tono de piel) y el <strong>histograma RGB</strong> del cuadro que está en la vista previa, con todo el color y los efectos aplicados. Se actualizan solos mientras reproduces y avisan si hay blancos quemados o negros aplastados.</p>
         </section>
@@ -273,6 +276,10 @@ const allShortcutGroups = [...STUDIO_SHORTCUTS.map((group) => ({ ...group, title
                   <h3 id="estilos">Estilos de video</h3>
           <p>Arriba del panel <strong>Motion</strong>, <strong>Estilo del video</strong> le da al video completo un look de una sola vez: colores, tipografía, cómo entran los textos y las formas, transiciones, subtítulos, un fondo animado (si no hay video grabado) y un acabado de color y efectos. Hay 21: Collage, Futurista, Minimal, Neón, Retro VHS, Editorial, Cómic pop, Documental, 8-bit, Papel pastel, Brutalista, Lujo, Corporativo, Vaporwave, Pizarra, Orgánico, Cristal, Tipográfico, Infantil, Terminal hacker y Deportivo. Puedes probar varios: cada uno reemplaza al anterior y se deshace con <kbd>Ctrl/Cmd</kbd> + <kbd>Z</kbd>.</p>
           <p>La IA también los usa: en <strong>Reel desde texto</strong> elige el estilo, o pídele «haz un video animado estilo collage». Las herramientas son <code>list_video_styles</code> y <code>apply_video_style</code>.</p>
+
+          <h3 id="stickers">Stickers animados y Lottie</h3>
+          <p>En el panel <strong>Motion</strong>, <strong>Stickers animados</strong> tiene los 881 emoji animados de Google (Noto Emoji). Búscalos por el emoji o por su nombre en inglés (fire, heart, party) y haz clic para agregarlos en el playhead. Su licencia es <strong>CC BY 4.0</strong>: puedes usarlos gratis en tus videos, también comerciales, dando crédito; el editor agrega el crédito solo y la IA lo entrega con <code>get_credits</code>, listo para la descripción del video.</p>
+          <p>Cada sticker es un gráfico de motion: arrástralo en la vista previa para moverlo o escalarlo y, en el inspector, cambia su entrada, salida, movimiento, velocidad y si se repite. Con <strong>Importar animación Lottie (.json)</strong> agregas cualquier animación que tengas, por ejemplo de LottieFiles; revisa su licencia. Por seguridad, las animaciones con expresiones (código dentro del archivo) se dibujan sin ellas. La IA los agrega con <code>find_stickers</code> y <code>add_sticker</code>.</p>
         </section>
 
         <section id="proyectos" class="scroll-mt-24">

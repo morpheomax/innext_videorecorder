@@ -8,6 +8,7 @@ import type { EditorClip, MotionElement, TextAnimation } from '../../features/ed
 import type { Canvas2D, FrameSize } from './composition';
 import { flashAt, pixelBlock, type Scene3D } from '../../features/editor/model/scene3d';
 import { renderScene3D } from './scene3d/runtime';
+import { lottieFrame } from './lottie-runtime';
 
 const DEFAULT_FONT = 'Inter, system-ui, sans-serif';
 /** Same metrics as plain text clips, so selection boxes match. */
@@ -383,6 +384,15 @@ function drawElement(ctx: Canvas2D, element: MotionElement, frame: FrameSize, ti
     case 'counter':
       drawTextBlock(ctx, elementTextSpec(element, counterText(element, state.localTime), frame, state.localTime, state.length));
       break;
+    case 'lottie': {
+      const sticker = element.lottie ? lottieFrame(element.lottie.data, state.localTime, element.speed ?? 1, element.repeat !== false) : null;
+      if (sticker) {
+        // Contain: the animation keeps its proportions inside the element's box.
+        const fit = Math.min(width / sticker.width, height / sticker.height);
+        ctx.drawImage(sticker.image, (-sticker.width * fit) / 2, (-sticker.height * fit) / 2, sticker.width * fit, sticker.height * fit);
+      }
+      break;
+    }
   }
   ctx.restore();
 }

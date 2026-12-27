@@ -273,6 +273,14 @@ class StudioStorage {
         await mediaStore.deleteAsset(assetId);
       }
     }
+    // Preview proxies live as long as the asset they stand for.
+    const assets = await mediaStore.listAssets();
+    for (const asset of assets) {
+      const proxyOf = asset.extra?.proxyOf;
+      if (typeof proxyOf === 'string' && assetIds.includes(proxyOf) && !referenced.has(proxyOf)) {
+        await mediaStore.deleteAsset(asset.id);
+      }
+    }
   }
 
   /** Removes ready assets that no recording or project uses and are older than the grace period. */
@@ -284,7 +292,8 @@ class StudioStorage {
     let removed = 0;
 
     for (const asset of assets) {
-      if (asset.status !== 'ready' || referenced.has(asset.id)) {
+      const proxyOf = asset.extra?.proxyOf;
+      if (asset.status !== 'ready' || referenced.has(asset.id) || (typeof proxyOf === 'string' && referenced.has(proxyOf))) {
         continue;
       }
       if (now - Date.parse(asset.createdAt) < ORPHAN_GRACE_MS) {

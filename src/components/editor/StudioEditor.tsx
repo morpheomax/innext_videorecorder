@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { ensureScene3D, onScene3DReady } from '../../core/engine/scene3d/runtime';
+import { onLottieReady, parseLottie, prepareLottie } from '../../core/engine/lottie-runtime';
+import { StickersPanel } from './StickersPanel';
+import { NOTO_EMOJI_CREDIT, notoEmojiList } from '../../features/editor/model/noto-emoji';
+import { stickerElement } from '../../features/editor/model/stickers';
+import { fetchNotoSticker } from '../../core/media/sticker-fetch';
 import { SpeakCancelled, synthesizeSpeech, type SpeakProgress } from '../../core/speech/text-to-speech';
 import { denoiseMedia } from '../../core/audio/denoise';
 import { searchStockVideos, stockCredit } from '../../core/stock/stock';
@@ -50,6 +55,7 @@ import type { ExportQuality } from '../../core/export/mp4-transcoder';
 import { RecorderPipeline } from '../../core/recorder/recorder-pipeline';
 import { studioStorage, type PoolAssetRecord, type ProjectRecord } from '../../core/storage/studio-storage';
 import { describeStorageError, mediaStore } from '../../core/storage/media-store';
+import { createProxy, needsProxy, probeVideo } from '../../core/media/proxy';
 import { draftIdFor, isDraftProject } from '../../features/editor/project-drafts';
 import { Icon } from '../ui/Icon';
 import { EDITOR_TRACKS, insertTrack, overlayTracksOnTop } from '../../features/editor/tracks';
@@ -415,6 +421,25 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
     return window.localStorage.getItem('studio-recorder-safe-areas') !== 'false';
   });
+  const [useProxies, setUseProxies] = useState(() => typeof window === 'undefined' || window.localStorage.getItem('studio-recorder-proxies') !== 'false');
+  /** Preview proxies by media key: ready (url), in progress (0..1), not needed or failed. */
+  const [proxyStatus, setProxyStatus] = useState<Record<string, number | 'ready' | 'none' | 'failed'>>({});
+  const proxiesRef = useRef<Map<string, string>>(new Map());
+  const useProxiesRef = useRef(useProxies);
+  useProxiesRef.current = useProxies;
+  const proxyQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const proxyStartedRef = useRef<Set<string>>(new Set());
+  const [stickerBusy, setStickerBusy] = useState(false);
+  const ensureProxyRef = useRef<(clip: EditorClip) => void>(() => undefined);
+  const proxySummary = useMemo(() => {
+    const values = Object.values(proxyStatus);
+    const working = values.filter((value): value is number => typeof value === 'number');
+    return {
+      ready: values.filter((value) => value === 'ready').length,
+      failed: values.filter((value) => value === 'failed').length,
+      progress: working.length ? working.reduce((sum, value) => sum + value, 0) / working.length : null,
+    };
+  }, [proxyStatus]);
   const [openTrackControl, setOpenTrackControl] = useState<{ trackId: EditorTrackId; type: 'volume' | 'pan' } | null>(null);
 
   // The track volume/pan popover closes on Escape or a click outside it.
@@ -1038,10 +1063,18 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   renderPreviewRef.current = renderPreview;
   // three.js loads on demand: draw again when a 3D scene's renderer arrives.
   useEffect(() => onScene3DReady(() => renderPreviewRef.current()), []);
+  useEffect(() => onLottieReady(() => renderPreviewRef.current()), []);
   useEffect(() => {
     syncMediaPlayback();
     renderPreview();
   });
+  // Heavy videos get a preview proxy in the background while proxies are on.
+  ensureProxyRef.current = ensureProxy;
+  useEffect(() => {
+    if (useProxies) {
+      clips.forEach((clip) => ensureProxyRef.current(clip));
+    }
+  }, [clips, useProxies]);
 
   // Rebuilt every render so drags see the latest zoom, snap settings, playhead and tracks.
   pointerMoveHandlerRef.current = (event: PointerEvent) => {
@@ -2142,7 +2175,11 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     }
 
     const element = document.createElement(clip.kind === 'video' ? 'video' : 'audio');
-    element.src = clip.url;
+    const proxyUrl = clip.kind === 'video' && useProxiesRef.current ? proxiesRef.current.get(proxyKey(clip)) : undefined;
+    element.src = proxyUrl ?? clip.url;
+    if (proxyUrl) {
+      element.dataset.proxy = 'true';
+    }
     element.preload = 'auto';
     element.crossOrigin = 'anonymous';
     element.muted = false;
@@ -2759,6 +2796,56 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     const clip = { ...draft, trackId: placement.trackId };
     commitOverlayClips([clip], placement.tracks);
     ensureToast(`${clip.name} agregado en el playhead. Edita textos y colores en el inspector.`);
+  }
+
+  /** A motion clip holding one Lottie sticker, at the playhead on a free overlay track. */
+  function addStickerClip(data: string, name: string, extra: { emoji?: string; credit?: string } = {}) {
+    const startTime = playhead.get();
+    const length = 2.5;
+    const draft: EditorClip = {
+      id: createClipId(),
+      name,
+      kind: 'motion',
+      trackId: '',
+      startTime,
+      trimStart: 0,
+      trimEnd: length,
+      duration: length,
+      volume: 1,
+      muted: false,
+      x: 0.5,
+      y: 0.5,
+      scale: 1,
+      opacity: 1,
+      rotation: 0,
+      motion: { elements: [stickerElement({ id: 'sticker-1', format: projectFormat, data, ...extra })] },
+    };
+    const placement = overlayTrackOnTop(startTime, length);
+    commitOverlayClips([{ ...draft, trackId: placement.trackId }], placement.tracks);
+  }
+
+  async function addNotoSticker(code: string) {
+    const emoji = notoEmojiList().find((entry) => entry.code === code);
+    setStickerBusy(true);
+    try {
+      const data = await fetchNotoSticker(code);
+      addStickerClip(data, `Sticker ${emoji?.char ?? ''}`.trim(), { emoji: code, credit: NOTO_EMOJI_CREDIT });
+      ensureToast('Sticker agregado en el playhead. Arrastralo en la vista previa para moverlo.');
+    } catch {
+      ensureToast('No se pudo descargar el sticker. Revisa tu conexion e intenta de nuevo.');
+    } finally {
+      setStickerBusy(false);
+    }
+  }
+
+  async function importLottieFile(file: File) {
+    const data = file.size <= 8 * 1024 * 1024 ? await file.text().catch(() => '') : '';
+    if (!parseLottie(data)) {
+      ensureToast('Ese archivo no es una animacion Lottie (.json) valida, o pesa mas de 8 MB.');
+      return;
+    }
+    addStickerClip(data, file.name.replace(/\.json$/i, ''));
+    ensureToast('Animacion Lottie agregada en el playhead. Recuerda respetar su licencia.');
   }
 
   function addScene3DClip() {
@@ -3781,6 +3868,69 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     });
   }
 
+  /** Proxies are shared by every clip cut from the same media. */
+  function proxyKey(clip: EditorClip) {
+    return clip.assetId ?? clip.url ?? clip.id;
+  }
+
+  /** Swaps the preview element of the clips that use `key`, keeping the playhead. */
+  function refreshProxyNodes(key?: string) {
+    // The next render's sync effect recreates the elements and seeks them to the playhead.
+    releaseClipNodes(clipsRef.current.filter((clip) => clip.kind === 'video' && (!key || proxyKey(clip) === key)));
+  }
+
+  /** Makes (or loads the saved) preview proxy of a heavy video; runs one at a time. */
+  function ensureProxy(clip: EditorClip) {
+    const key = proxyKey(clip);
+    const blob = clip.blob;
+    if (clip.kind !== 'video' || !blob || proxyStartedRef.current.has(key)) {
+      return;
+    }
+    proxyStartedRef.current.add(key);
+    setProxyStatus((current) => ({ ...current, [key]: 0 }));
+    proxyQueueRef.current = proxyQueueRef.current.then(async () => {
+      try {
+        const info = await probeVideo(blob);
+        if (!info || !needsProxy(info)) {
+          setProxyStatus((current) => ({ ...current, [key]: 'none' }));
+          return;
+        }
+        let proxy: Blob | null = null;
+        if (clip.assetId) {
+          const saved = (await mediaStore.listAssets().catch(() => [])).find((asset) => asset.status === 'ready' && asset.extra?.proxyOf === clip.assetId);
+          proxy = saved ? await mediaStore.getFile(saved.id) : null;
+        }
+        if (!proxy) {
+          proxy = await createProxy(blob, info, { onProgress: (progress) => setProxyStatus((current) => ({ ...current, [key]: Math.min(0.99, progress) })) });
+          if (proxy && clip.assetId) {
+            await mediaStore.putBlob(proxy, { name: `proxy-${clip.name}`, extra: { proxyOf: clip.assetId } }).catch(() => undefined);
+          }
+        }
+        if (!proxy) {
+          setProxyStatus((current) => ({ ...current, [key]: 'failed' }));
+          return;
+        }
+        proxiesRef.current.set(key, URL.createObjectURL(proxy));
+        setProxyStatus((current) => ({ ...current, [key]: 'ready' }));
+        if (useProxiesRef.current) {
+          refreshProxyNodes(key);
+        }
+      } catch {
+        setProxyStatus((current) => ({ ...current, [key]: 'failed' }));
+      }
+    });
+  }
+
+  function setProxiesEnabled(next: boolean) {
+    if (next === useProxiesRef.current) {
+      return;
+    }
+    setUseProxies(next);
+    useProxiesRef.current = next;
+    window.localStorage.setItem('studio-recorder-proxies', String(next));
+    refreshProxyNodes();
+  }
+
   function toggleSafeAreas() {
     setShowSafeAreas((current) => {
       const next = !current;
@@ -4268,6 +4418,10 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       if (clipsRef.current.some((clip) => clip.motion?.scene3d)) {
         await ensureScene3D();
       }
+      const stickers = clipsRef.current.flatMap((clip) => clip.motion?.elements ?? []).flatMap((element) => (element.type === 'lottie' && element.lottie ? [element.lottie.data] : []));
+      if (stickers.length) {
+        await prepareLottie(stickers);
+      }
       const canvas = canvasRef.current;
       if (!canvas) {
         throw new Error('The preview is not available.');
@@ -4290,6 +4444,17 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     getPeaks: async (clipId) => {
       const clip = clipsRef.current.find((entry) => entry.id === clipId);
       return clip?.blob ? getAssetPeaks(waveformKeyFor(clip.blob, clip.assetId), clip.blob) : null;
+    },
+    loadSticker: (code) => fetchNotoSticker(code),
+    setProxies: (enabled) => {
+      flushSync(() => setProxiesEnabled(enabled));
+      const values = Object.values(proxyStatus);
+      return {
+        enabled,
+        ready: values.filter((value) => value === 'ready').length,
+        pending: values.filter((value) => typeof value === 'number').length,
+        failed: values.filter((value) => value === 'failed').length,
+      };
     },
     addTrack: (kind, position) => {
       let id = '';
@@ -4610,8 +4775,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
               ) : null}
 
               {activeSidebarSection === 'motion' ? (
-                <div className="mb-4">
+                <div className="mb-4 space-y-4">
                   <StylesPanel onApply={(styleId) => void applyVideoStyle(styleId)} disabled={clips.length === 0} />
+                  <StickersPanel onAdd={(code) => void addNotoSticker(code)} onImport={(file) => void importLottieFile(file)} busy={stickerBusy} />
                 </div>
               ) : null}
               {activeSidebarSection === 'motion' ? (
@@ -4782,6 +4948,17 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
                       ))}
                     </div>
                     <div className="ui-divider" />
+                    <button
+                      type="button"
+                      title={`Proxies: la vista previa usa copias livianas de los videos 4K, 1440p y 60 fps para moverse fluida. La exportacion siempre usa el original.${proxySummary.ready ? ` ${proxySummary.ready} listo(s).` : ''}${proxySummary.failed ? ' Este navegador no pudo crear algunos.' : ''}`}
+                      aria-pressed={useProxies}
+                      data-testid="proxy-toggle"
+                      className="ui-btn ui-btn-ghost px-2 text-[11px] font-semibold tracking-wide"
+                      data-active={useProxies}
+                      onClick={() => setProxiesEnabled(!useProxies)}
+                    >
+                      {proxySummary.progress !== null ? `Proxy ${Math.round(proxySummary.progress * 100)}%` : 'Proxy'}
+                    </button>
                     <button type="button" title="Guias y zonas seguras" aria-pressed={showSafeAreas} className="ui-btn ui-btn-ghost ui-icon-btn" data-active={showSafeAreas} onClick={toggleSafeAreas}><Icon name="grid" /></button>
                     <button type="button" title="Monitor en segunda pantalla" aria-pressed={externalPreviewOpen} className="ui-btn ui-btn-ghost ui-icon-btn" data-active={externalPreviewOpen} onClick={toggleExternalPreview}><Icon name="external" /></button>
                     <button type="button" title={previewFullscreen ? 'Salir de pantalla completa' : 'Preview a pantalla completa'} className="ui-btn ui-btn-ghost ui-icon-btn" onClick={() => void togglePreviewFullscreen()}><Icon name="maximize" /></button>
