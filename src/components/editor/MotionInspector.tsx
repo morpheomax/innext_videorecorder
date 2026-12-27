@@ -184,6 +184,26 @@ export function TextAnimationEditor({ animation, onChange, format, sample }: { a
               <input type="color" title="Color del resaltado" aria-label="Color del resaltado" value={colorToHex(active.highlightColor, '#facc15')} onChange={(event) => set({ highlightColor: event.target.value })} className="h-8 w-10 cursor-pointer rounded-md border border-white/10 bg-transparent p-0.5" />
             ) : null}
           </div>
+          <div className="grid grid-cols-[1fr_auto] items-end gap-2">
+            <label className="block text-[11px] text-zinc-400" title="Palabras que quedan marcadas en una caja de color mientras el texto esta en pantalla. Separalas con comas; no importan mayusculas ni tildes.">
+              Palabras clave
+              <input
+                type="text"
+                className="ui-input mt-1 h-8 w-full text-xs"
+                placeholder="ej: gratis, 3 pasos"
+                title="Palabras que quedan marcadas en una caja de color. Separalas con comas"
+                defaultValue={(active.keywords ?? []).join(', ')}
+                key={(active.keywords ?? []).join(',')}
+                onBlur={(event) => {
+                  const words = event.target.value.split(',').map((word) => word.trim()).filter(Boolean);
+                  set({ keywords: words.length ? words : undefined });
+                }}
+              />
+            </label>
+            {active.keywords?.length ? (
+              <input type="color" title="Color de la caja de las palabras clave" aria-label="Color de las palabras clave" value={colorToHex(active.keywordColor, '#facc15')} onChange={(event) => set({ keywordColor: event.target.value })} className="h-8 w-10 cursor-pointer rounded-md border border-white/10 bg-transparent p-0.5" />
+            ) : null}
+          </div>
           <button type="button" className="ui-btn ui-btn-sm w-full" onClick={() => onChange(undefined)} title="Quita la animacion por letra o palabra (el texto queda fijo)">
             Quitar animacion
           </button>

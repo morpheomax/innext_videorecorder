@@ -10,6 +10,7 @@ import { flashAt, pixelBlock, type Scene3D } from '../../features/editor/model/s
 import { renderScene3D } from './scene3d/runtime';
 import { lottieFrame } from './lottie-runtime';
 import { ICON_PATHS, isIconName } from '../../features/editor/model/icons';
+import { DEFAULT_KEYWORD_COLOR, keywordInk, keywordKey, keywordKeys } from '../../features/editor/model/keywords';
 
 const DEFAULT_FONT = 'Inter, system-ui, sans-serif';
 /** Same metrics as plain text clips, so selection boxes match. */
@@ -98,13 +99,19 @@ export function layoutKineticText(ctx: Canvas2D, spec: TextSpec): KineticLayout 
   ctx.save();
   ctx.font = font;
   const texts = spec.text.split('\n').flatMap((line) => wrapLine(ctx, line, spec.maxWidth));
+  // Key words get room on each side for their box.
+  const keys = keywordKeys(spec.animation?.keywords);
+  const keyGap = keys.size > 0 && unit !== 'line' ? spec.fontSize * 0.2 : 0;
   const words: string[] = [];
   const wordBoxes: WordBox[] = [];
   let charCursor = 0;
   const lines = texts.map((text, lineIndex) => {
-    const width = ctx.measureText(text).width;
     const units: TextUnit[] = [];
     const tokens = text.split(/(\s+)/);
+    const firstWord = tokens.find((token) => token && !/^\s+$/.test(token));
+    const lastWord = [...tokens].reverse().find((token) => token && !/^\s+$/.test(token));
+    let extra = 0;
+    const measure = (value: string) => ctx.measureText(value).width + extra;
     let prefix = '';
     let lineChar = charCursor;
     const lineUnits: TextUnit[] = [];
@@ -118,7 +125,11 @@ export function layoutKineticText(ctx: Canvas2D, spec: TextSpec): KineticLayout 
         continue;
       }
       const wordIndex = words.length;
-      const x = ctx.measureText(prefix).width;
+      const isKey = keyGap > 0 && keys.has(keywordKey(token));
+      if (isKey && token !== firstWord) {
+        extra += keyGap;
+      }
+      const x = measure(prefix);
       const wordWidth = ctx.measureText(token).width;
       words.push(token);
       wordBoxes.push({ line: lineIndex, x, width: wordWidth });
@@ -126,7 +137,7 @@ export function layoutKineticText(ctx: Canvas2D, spec: TextSpec): KineticLayout 
         let letterPrefix = prefix;
         let letterChar = lineChar;
         for (const grapheme of splitGraphemes(token)) {
-          units.push({ text: grapheme, x: ctx.measureText(letterPrefix).width, width: ctx.measureText(grapheme).width, wordIndex, charStart: letterChar });
+          units.push({ text: grapheme, x: measure(letterPrefix), width: ctx.measureText(grapheme).width, wordIndex, charStart: letterChar });
           letterPrefix += grapheme;
           letterChar += grapheme.length;
         }
@@ -137,7 +148,11 @@ export function layoutKineticText(ctx: Canvas2D, spec: TextSpec): KineticLayout 
       }
       prefix += token;
       lineChar += token.length;
+      if (isKey && token !== lastWord) {
+        extra += keyGap;
+      }
     }
+    const width = ctx.measureText(text).width + extra;
     charCursor = lineChar + 1;
     if (unit === 'line') {
       units.push({ text, x: 0, width, wordIndex: lineUnits[0]?.wordIndex ?? words.length, charStart: lineUnits[0]?.charStart ?? lineChar });
@@ -192,6 +207,16 @@ export function drawTextBlock(ctx: Canvas2D, spec: TextSpec): KineticLayout {
   const timed = spec.wordTimes && spec.wordTimes.length === layout.words.length ? spec.wordTimes : null;
   const active = animation && animation.highlight && animation.highlight !== 'none' ? (timed ? activeTimedWord(timed, spec.time) : activeWordIndex(layout.words, spec.time, spec.length)) : -1;
   const baseFilter = String(ctx.filter ?? 'none');
+  const keys = keywordKeys(animation?.keywords);
+  const isKey = keys.size > 0 ? layout.words.map((word) => keys.has(keywordKey(word))) : [];
+  const keyColor = animation?.keywordColor ?? DEFAULT_KEYWORD_COLOR;
+  const keyInk = keywordInk(keyColor);
+  const keyPad = layout.fontSize * 0.14;
+  const keyBox = (x: number, y: number, width: number) => {
+    ctx.fillStyle = keyColor;
+    roundRectPath(ctx, x - keyPad, y - layout.fontSize * 0.64, width + keyPad * 2, layout.fontSize * 1.28, layout.fontSize * 0.16);
+    ctx.fill();
+  };
 
   // Unit states first: the box follows the most visible unit.
   let index = 0;
@@ -225,6 +250,26 @@ export function drawTextBlock(ctx: Canvas2D, spec: TextSpec): KineticLayout {
     }
   }
 
+  // Key words animated by letter or line: a fixed box behind the whole word, shown with its first unit.
+  if (isKey.length > 0 && wordUnits === false) {
+    layout.wordBoxes.forEach((word, wordIndex) => {
+      if (!isKey[wordIndex]) {
+        return;
+      }
+      const line = layout.lines[word.line];
+      const unitIndex = line.units.findIndex((unit) => unit.wordIndex === wordIndex || (animation?.unit === 'line' && unit.wordIndex <= wordIndex));
+      const state = unitIndex >= 0 ? states[word.line][unitIndex] : null;
+      const alpha = state?.alpha ?? 1;
+      const firstChar = line.units[unitIndex]?.charStart ?? 0;
+      if (alpha > 0.001 && firstChar < revealed) {
+        ctx.save();
+        ctx.globalAlpha *= alpha;
+        keyBox(lineStart(line.width) + word.x, firstY + word.line * layout.lineHeight, word.width);
+        ctx.restore();
+      }
+    });
+  }
+
   ctx.font = layout.font;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
@@ -247,6 +292,7 @@ export function drawTextBlock(ctx: Canvas2D, spec: TextSpec): KineticLayout {
         return;
       }
       const highlighted = animation?.highlight === 'color' && unit.wordIndex === active;
+      const keyword = isKey[unit.wordIndex] === true && animation?.unit !== 'line';
       ctx.save();
       if (state) {
         ctx.globalAlpha *= clamp(state.alpha, 0, 1);
@@ -256,6 +302,20 @@ export function drawTextBlock(ctx: Canvas2D, spec: TextSpec): KineticLayout {
         ctx.filter = withBlur(baseFilter, state.blur * layout.fontSize);
       } else {
         ctx.translate(startX + unit.x + unit.width / 2, y);
+      }
+      if (keyword) {
+        // The box moves with the word (pop, rise...); the word reads on it without outline.
+        if (wordUnits) {
+          ctx.save();
+          ctx.shadowColor = 'transparent';
+          keyBox(-unit.width / 2, 0, unit.width);
+          ctx.restore();
+        }
+        ctx.shadowColor = 'transparent';
+        ctx.fillStyle = keyInk;
+        ctx.fillText(unit.text, -unit.width / 2, 0);
+        ctx.restore();
+        return;
       }
       if (spec.strokeWidth && spec.strokeWidth > 0) {
         ctx.lineWidth = layout.fontSize * spec.strokeWidth;

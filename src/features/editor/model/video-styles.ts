@@ -569,6 +569,8 @@ export function restyleClips(clips: EditorClip[], style: VideoStyle): EditorClip
           color: style.caption.color,
           background: style.caption.background,
           textStyle: { ...clip.textStyle, fontFamily: font.body, fontWeight: Math.max(600, Math.min(900, font.weight)), box: style.caption.background !== 'transparent', strokeColor: style.caption.stroke, strokeWidth: style.caption.stroke ? 0.12 : clip.textStyle?.strokeWidth },
+          // Key words take the style's accent.
+          ...(clip.textAnimation?.keywords?.length ? { textAnimation: { ...clip.textAnimation, keywordColor: palette.accent } } : {}),
         };
       }
       return { ...next, color: palette.ink, textStyle: { ...clip.textStyle, fontFamily: font.display, fontWeight: font.weight }, textAnimation: clip.textAnimation ? { ...clip.textAnimation, ...style.text, highlightColor: palette.accent } : clip.textAnimation };

@@ -87,7 +87,7 @@ export function hasTextAnimation(animation: TextAnimation | undefined): animatio
     return false;
   }
   const on = (value: string | undefined) => Boolean(value) && value !== 'none';
-  return on(animation.in) || on(animation.out) || on(animation.loop) || on(animation.highlight);
+  return on(animation.in) || on(animation.out) || on(animation.loop) || on(animation.highlight) || Boolean(animation.keywords?.length);
 }
 
 // ----- kinetic text -----

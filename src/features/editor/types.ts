@@ -155,6 +155,10 @@ export interface TextAnimation {
   loop?: TextLoopPreset;
   highlight?: TextHighlightMode;
   highlightColor?: string;
+  /** Key words that stay marked in a box the whole time the text is on screen (explainer captions). */
+  keywords?: string[];
+  /** Box color of the key words. The word is drawn dark or white to read on it. */
+  keywordColor?: string;
 }
 
 export type MotionElementType = 'rect' | 'ellipse' | 'text' | 'counter' | 'progress' | 'lottie' | 'icon';

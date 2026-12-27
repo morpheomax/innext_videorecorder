@@ -11,6 +11,8 @@ export interface SpeechOptions {
   language: string;
   quality: SpeechQuality;
   look: CaptionLook;
+  /** Mark one key word per caption in a yellow box (explainer shorts). */
+  keywords?: boolean;
 }
 
 export interface SpeechJob {
@@ -97,6 +99,10 @@ export function AutoCaptionsBox({ options, onOptionsChange, job, hasTranscript, 
           </button>
         ))}
       </div>
+      <label className="flex items-center gap-2 text-[11px] text-zinc-300" title="Marca en una caja amarilla la palabra clave de cada subtitulo (un numero, o su palabra mas importante), como en los shorts explicativos. Se cambian luego en Texto animado.">
+        <input type="checkbox" checked={options.keywords === true} onChange={(event) => onOptionsChange({ ...options, keywords: event.target.checked })} title="Resaltar la palabra clave de cada subtitulo" />
+        Resaltar palabras clave
+      </label>
       <SpeechSettings options={options} onChange={onOptionsChange} disabled={Boolean(job)} />
       {job ? (
         <JobStatus job={job} onCancel={onCancel} />

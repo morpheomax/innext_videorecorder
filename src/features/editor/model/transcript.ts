@@ -7,6 +7,7 @@ import { clamp, clipDuration, clipSpeed } from '../timeline-utils';
 import type { StudioFormat } from '../../../core/compositor/stream-compositor';
 import type { ClipTranscript, EditorClip, EditorTrackDefinition, TranscriptWord } from '../types';
 import { TEXT_ANIMATION_STYLES } from './motion';
+import { DEFAULT_KEYWORD_COLOR, keywordKey, keywordKeys, pickKeywords } from './keywords';
 import { CAPTION_STYLE } from './presets';
 
 /** A transcript word placed on the timeline. */
@@ -214,6 +215,30 @@ export function captionLookPatch(look: CaptionLook, format: StudioFormat, positi
   return { ...reel, textAnimation: animation };
 }
 
+/** Key words to mark in captions: given words, and/or one picked per caption (auto). */
+export interface CaptionKeywords {
+  words?: string[];
+  auto?: boolean;
+  color?: string;
+}
+
+/**
+ * The textAnimation of a caption with its key words: only the ones in its own text.
+ * Nothing changes when none of them is in the text.
+ */
+export function withKeywords(clip: Partial<EditorClip>, text: string, options?: CaptionKeywords): Partial<EditorClip> {
+  if (!options || (!options.auto && !options.words?.length)) {
+    return {};
+  }
+  const own = new Set(text.split(/\s+/).map(keywordKey).filter(Boolean));
+  const given = [...keywordKeys(options.words)].filter((key) => own.has(key));
+  const picked = given.length > 0 || !options.auto ? given : pickKeywords([text]);
+  if (picked.length === 0) {
+    return {};
+  }
+  return { textAnimation: { ...clip.textAnimation, keywords: picked, keywordColor: options.color ?? clip.textAnimation?.keywordColor ?? DEFAULT_KEYWORD_COLOR } };
+}
+
 /** Max characters per caption for a look: word-by-word captions are short and punchy. */
 export function captionMaxChars(look: CaptionLook, format: StudioFormat) {
   if (look === 'plain') {
@@ -226,7 +251,16 @@ export function captionMaxChars(look: CaptionLook, format: StudioFormat) {
  * Caption clips for grouped words. Each clip keeps its word timings (seconds from the clip start)
  * so kinetic styles show each word when it is said.
  */
-export function buildCaptionClips(groups: CaptionGroup[], look: CaptionLook, format: StudioFormat, trackId: string, makeId: () => string, fps = 30, position?: CaptionPosition): EditorClip[] {
+export function buildCaptionClips(
+  groups: CaptionGroup[],
+  look: CaptionLook,
+  format: StudioFormat,
+  trackId: string,
+  makeId: () => string,
+  fps = 30,
+  position?: CaptionPosition,
+  keywords?: CaptionKeywords,
+): EditorClip[] {
   const patch = captionLookPatch(look, format, position);
   const frame = 1 / fps;
   const snap = (value: number) => Math.round(value * fps) / fps;
@@ -256,6 +290,7 @@ export function buildCaptionClips(groups: CaptionGroup[], look: CaptionLook, for
       rotation: 0,
       text: group.text,
       caption: true,
+      ...withKeywords(patch, group.text, keywords),
       words: group.words.map((word) => ({ text: word.text, start: Math.max(0, word.start - start), end: Math.max(0, Math.min(length, word.end - start)) })),
     });
   });

@@ -29,7 +29,7 @@ import { formatDimensions, socialSafeZones } from '../editor/model/format';
 import { toEdl, toFcpxml } from '../editor/model/interchange';
 import { describeStyle, restyleClips, STYLE_BACKGROUND_NAME, STYLE_FINISH_NAME, styleBackgroundElements, VIDEO_STYLES, videoStyle } from '../editor/model/video-styles';
 import { extractRange, liftRange, removeRanges } from '../editor/model/range';
-import { buildCaptionClips, CAPTION_LOOKS, type CaptionPosition, captionGroupsFor, findFillers, freeCaptionTrack, isAutoCaption, timelineWords, wordRanges, type CaptionLook, type TimelineWord } from '../editor/model/transcript';
+import { buildCaptionClips, withKeywords, CAPTION_LOOKS, type CaptionPosition, captionGroupsFor, findFillers, freeCaptionTrack, isAutoCaption, timelineWords, wordRanges, type CaptionLook, type TimelineWord } from '../editor/model/transcript';
 import { SPEECH_LANGUAGES } from '../../core/speech/models';
 import { formatTimecode, parseTimecode, PROJECT_FPS_OPTIONS, snapToFrame } from '../editor/model/time';
 import { FREEZE_DEFAULT_SECONDS, freezeTarget, insertFreezeFrame, type FreezeStill } from '../editor/model/freeze';
@@ -438,6 +438,8 @@ const TEXT_ANIMATION_FIELDS: Record<string, JsonSchema> = {
   loop: { type: 'string', enum: TEXT_LOOP_PRESETS.map((entry) => entry.value), description: 'Movement while on screen.' },
   highlight: { type: 'string', enum: TEXT_HIGHLIGHT_MODES.map((entry) => entry.value), description: 'Marks the word being said (karaoke): color or box. Words are spread over the clip in proportion to their length.' },
   highlightColor: { type: 'string', description: 'CSS color of the highlight.' },
+  keywords: { type: 'array', items: { type: 'string' }, description: 'Key words that stay marked in a colored box while the text is on screen (case and accents ignored). [] removes them.' },
+  keywordColor: { type: 'string', description: 'Box color of the key words (default yellow #facc15); the word turns dark or white to read on it.' },
 };
 
 const ELEMENT_FIELDS: Record<string, JsonSchema> = {
@@ -765,6 +767,9 @@ export const AGENT_TOOLS: AgentTool[] = [
         look: { type: 'string', enum: CAPTION_LOOKS.map((look) => look.id), description: 'Default karaoke.' },
         maxChars: { type: 'integer', minimum: 8, maximum: 90, description: 'Most characters per caption.' },
         position: { type: 'string', enum: ['top', 'middle', 'bottom'], description: 'Default: the usual place for the format (9:16: middle third, above the app buttons). top: for illustrated scenes (add_reel_beat scene), which fill the middle.' },
+        keywords: { type: 'array', items: { type: 'string' }, description: 'Key words to mark in a colored box in the captions that contain them, explainer-short style (e.g. the numbers and names that matter).' },
+        autoKeywords: { type: 'boolean', description: 'Mark one key word per caption, picked automatically (a number, else its longest meaningful word), where keywords has none.' },
+        keywordColor: { type: 'string', description: 'Box color of the key words. Default yellow.' },
       },
       additionalProperties: false,
     },
@@ -782,9 +787,58 @@ export const AGENT_TOOLS: AgentTool[] = [
       const start = groups[0].start;
       const end = groups[groups.length - 1].end;
       const trackId = freeCaptionTrack(state.tracks, kept, start, end, state.lockedTrackIds, state.clips.find(isAutoCaption)?.trackId) ?? env.addTrack('overlay');
-      const captions = buildCaptionClips(groups, look, state.format, trackId, () => env.makeId('cap'), state.fps, args.position as CaptionPosition | undefined);
+      const keywords = { words: args.keywords as string[] | undefined, auto: args.autoKeywords === true, color: args.keywordColor as string | undefined };
+      const captions = buildCaptionClips(groups, look, state.format, trackId, () => env.makeId('cap'), state.fps, args.position as CaptionPosition | undefined, keywords);
       env.commit({ clips: [...kept, ...captions].sort(sortClips), select: captions.slice(0, 1).map((clip) => clip.id) });
-      return { ok: true, message: `${captions.length} caption(s) (${look}) on ${trackId}.`, data: { clipIds: captions.map((clip) => clip.id), trackId } };
+      const marked = captions.filter((clip) => clip.textAnimation?.keywords?.length).length;
+      return { ok: true, message: `${captions.length} caption(s) (${look}) on ${trackId}${marked ? `, ${marked} with key words` : ''}.`, data: { clipIds: captions.map((clip) => clip.id), trackId } };
+    },
+  },
+  {
+    name: 'highlight_keywords',
+    title: 'Resaltar palabras clave',
+    description:
+      'Marks key words in a colored box in captions (all captions, or the text clips in clipIds), like explainer shorts. words: the words or phrases to mark where they appear; auto: one key word per caption where words has none. Neither: removes the marks. One undo step.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        words: { type: 'array', items: { type: 'string' } },
+        auto: { type: 'boolean' },
+        color: { type: 'string', description: 'Box color. Default: the current one, else yellow.' },
+        clipIds: { type: 'array', items: { type: 'string' }, description: 'Text clips to change. Default: every caption.' },
+      },
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const ids = args.clipIds as string[] | undefined;
+      const targets = ids ? ids.map((id) => findClip(state, id)) : state.clips.filter((clip) => clip.kind === 'text' && clip.caption);
+      if (targets.length === 0) {
+        throw new ToolError('There are no captions. Make them first with auto_captions or add_captions.');
+      }
+      for (const clip of targets) {
+        if (clip.kind !== 'text') {
+          throw new ToolError(`${clip.id} is a ${clip.kind} clip; key words go on text clips (for motion text use set_text_animation with elementId).`);
+        }
+        assertUnlocked(state, clip.trackId);
+      }
+      const words = args.words as string[] | undefined;
+      const clear = !args.auto && !words?.length;
+      let marked = 0;
+      const changed = new Map(
+        targets.map((clip) => {
+          const { keywords: _old, keywordColor, ...rest } = clip.textAnimation ?? {};
+          const color = (args.color as string | undefined) ?? keywordColor;
+          const base = { ...clip, textAnimation: hasTextAnimation(rest) ? rest : undefined };
+          const patch = clear ? {} : withKeywords(base, clip.text ?? '', { words, auto: args.auto === true, color });
+          if (patch.textAnimation) {
+            marked += 1;
+          }
+          return [clip.id, { ...base, ...patch }];
+        }),
+      );
+      env.commit({ clips: state.clips.map((clip) => changed.get(clip.id) ?? clip), select: targets.slice(0, 1).map((clip) => clip.id) });
+      return { ok: true, message: clear ? `Key words removed from ${targets.length} clip(s).` : `${marked} of ${targets.length} clip(s) with key words.`, data: { clipIds: targets.map((clip) => clip.id) } };
     },
   },
   {

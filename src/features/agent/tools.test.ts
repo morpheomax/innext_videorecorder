@@ -422,6 +422,27 @@ describe('speech tools', () => {
     expect(commits).toHaveLength(2);
   });
 
+  it('marks key words in captions and changes or removes them in one step', async () => {
+    const { env, state, commits } = makeEnv(transcribed());
+    await runTool('auto_captions', { look: 'plain', keywords: ['Bienvenidos'], autoKeywords: true }, env);
+    const caps = state.clips.filter((clip) => clip.caption);
+    const first = caps.find((clip) => clip.text?.includes('bienvenidos'));
+    expect(first?.textAnimation?.keywords).toEqual(['bienvenidos']);
+    expect(first?.textAnimation?.keywordColor).toBe('#facc15');
+    // Auto: the other caption gets its own key word, never a stop word.
+    const other = caps.find((clip) => clip !== first);
+    expect(other?.textAnimation?.keywords?.[0]).toMatch(/vemos|hoy/);
+    const changed = await runTool('highlight_keywords', { words: ['hoy'], color: '#22d3ee' }, env);
+    expect(changed.ok).toBe(true);
+    const after = state.clips.filter((clip) => clip.caption);
+    expect(after.find((clip) => clip.text?.includes('Hoy'))?.textAnimation).toMatchObject({ keywords: ['hoy'], keywordColor: '#22d3ee' });
+    expect(after.find((clip) => clip.text?.includes('bienvenidos'))?.textAnimation).toBeUndefined();
+    await runTool('highlight_keywords', {}, env);
+    expect(state.clips.filter((clip) => clip.caption).every((clip) => !clip.textAnimation)).toBe(true);
+    expect(commits).toHaveLength(3);
+    expect((await runTool('highlight_keywords', { words: ['x'], clipIds: ['a'] }, env)).ok).toBe(false);
+  });
+
   it('refuses auto captions without a transcript', async () => {
     const { env } = makeEnv([videoClip('a', 0, 10)]);
     expect((await runTool('auto_captions', {}, env)).message).toMatch(/transcribe/);

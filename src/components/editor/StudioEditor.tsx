@@ -372,7 +372,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const [textDraft, setTextDraft] = useState('Nuevo texto');
   const [captionDraft, setCaptionDraft] = useState('Escribe un subtitulo');
   const [speechJob, setSpeechJob] = useState<{ label: string; progress: number | null; controller: AbortController } | null>(null);
-  const [speechOptions, setSpeechOptions] = useState<{ language: string; quality: SpeechQuality; look: CaptionLook }>({ language: 'spanish', quality: 'fast', look: 'karaoke' });
+  const [speechOptions, setSpeechOptions] = useState<{ language: string; quality: SpeechQuality; look: CaptionLook; keywords?: boolean }>({ language: 'spanish', quality: 'fast', look: 'karaoke', keywords: false });
   const [exportSettings, setExportSettings] = useState<ExportSettings>({ container: 'mp4', resolution: 1080, fps: 30, quality: 'standard' });
   const exportFormat: ExportFormat = exportSettings.container;
   const exportQuality: ExportQuality = exportSettings.quality;
@@ -3058,7 +3058,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
       setTracks((list) => [track, ...list]);
       trackId = track.id;
     }
-    const captions = buildCaptionClips(groups, look, projectFormat, trackId, createClipId, projectFps);
+    const captions = buildCaptionClips(groups, look, projectFormat, trackId, createClipId, projectFps, undefined, speechOptions.keywords ? { auto: true } : undefined);
     endHistoryTransaction();
     pushHistorySnapshot(current);
     const next = [...kept, ...captions].sort(sortClips);

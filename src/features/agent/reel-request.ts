@@ -35,7 +35,7 @@ export function buildReelRequest({ idea, seconds, format, style, voice, visual =
       : visual === 'mixed'
         ? `2. Escribe el guion por tramos (unos ${beats} tramos de una frase) y usa un add_reel_beat por tramo, en orden, con lo que dice la voz y: para ideas, datos y conceptos ${scenes}; para lo que se puede filmar, un query de video de stock que muestre esa frase. Titular animado (headline) solo en tramos con video de stock.${voiceLine}`
         : `2. Escribe el guion por tramos (unos ${beats} tramos de una frase) y usa un add_reel_beat por tramo, en orden: lo que dice la voz, un video de stock que muestre esa frase y un titular animado en el gancho.${voiceLine}`;
-  const captions = visual === 'footage' ? 'auto_captions con look "word-pop"' : 'auto_captions con look "word-pop" y position "top" (arriba, para no tapar las escenas)';
+  const captions = visual === 'footage' ? 'auto_captions con look "word-pop"' : 'auto_captions con look "word-pop", position "top" (arriba, para no tapar las escenas) y autoKeywords true (la palabra clave de cada subtitulo en una caja de color; pasa en keywords las cifras y nombres que importan)';
   const lines = [
     `Crea un reel de unos ${seconds} segundos en formato ${format} solo a partir de esta idea (no tengo material propio):`,
     `"${idea.trim()}"`,
