@@ -24,11 +24,17 @@ Criterio que se mantiene: **gratis para quien usa la herramienta**. Todo corre e
 - Proxies de vista previa: los videos 4K, 1440p y 1080p de más de 40 fps reciben una copia 720p hecha en el navegador (mediabunny, keyframe cada 0,5 s para buscar rápido), guardada junto al medio; la exportación usa el original. Botón Proxy en la vista previa y herramienta `set_proxies`.
 - Varias secuencias por proyecto (pestañas sobre la timeline): duplicar la abierta en el mismo formato o en otro (9:16, 1:1, 4:5, 16:9) o empezar una vacía; cada una con su formato e historial de deshacer; se guardan con el proyecto y en el .srproj. Herramientas `list_sequences`, `create_sequence`, `open_sequence`, `rename_sequence`, `delete_sequence`.
 - Videos de archivo sin Pexels: Pexels pausó las keys nuevas, así que se suman Pixabay (key gratuita del usuario, búsquedas guardadas 24 h como piden sus términos) y la biblioteca de la NASA (sin key).
+- Gemini como tercer proveedor de IA con API key (Google AI Studio, con nivel gratuito); el modo copiar y pegar abre Claude, Gemini o ChatGPT, a elección del usuario.
+- Escenas ilustradas para videos explicativos (como los shorts hechos con IA): elemento `icon` con 150 iconos de Lucide (ISC) y plantillas icon-hero, icon-cards, chat, checklist, flow y versus; los tramos de Reel desde texto pueden usar una escena en vez de video de stock (`add_reel_beat` con `scene`), opción «Imagen» en el panel y subtítulos arriba (`auto_captions` con `position`).
 
 ## Siguiente
 
-1. Interfaz en inglés.
-2. Dividir `src/components/editor/StudioEditor.tsx` (más de 5.000 líneas) en hooks y paneles.
+1. Subtítulos con la palabra clave resaltada en una caja de color.
+2. Efectos de sonido sincronizados (whoosh, golpe, clic) con licencia CC0 o sintetizados.
+3. Presentador en caricatura que señala o reacciona (reusando los personajes 2D de las escenas 3D).
+4. Portada y descripción para cada red al terminar un reel.
+5. Interfaz en inglés.
+6. Dividir `src/components/editor/StudioEditor.tsx` (más de 5.000 líneas) en hooks y paneles.
 
 ## Descartado
 

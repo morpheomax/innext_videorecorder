@@ -157,7 +157,7 @@ export interface TextAnimation {
   highlightColor?: string;
 }
 
-export type MotionElementType = 'rect' | 'ellipse' | 'text' | 'counter' | 'progress' | 'lottie';
+export type MotionElementType = 'rect' | 'ellipse' | 'text' | 'counter' | 'progress' | 'lottie' | 'icon';
 /** How a motion element appears or leaves. */
 export type MotionElementAnimation = 'none' | 'fade' | 'rise' | 'drop' | 'pop' | 'zoom' | 'slide-left' | 'slide-right' | 'wipe-left' | 'wipe-right' | 'wipe-up' | 'wipe-down';
 export type MotionElementLoop = 'none' | 'pulse' | 'float' | 'spin' | 'wiggle';
@@ -214,6 +214,10 @@ export interface MotionElement {
     /** Credit line when the animation's license asks for one. */
     credit?: string;
   };
+  /** Which palette color a video style gives it: ink (text on the background) or accent. Unset: the style decides (templates) or keeps it (illustrated scenes). */
+  paint?: 'ink' | 'accent';
+  /** Icons: name from the line icon set (model/icons.ts), drawn in `color` with `strokeWidth` (24-unit grid, default 2). */
+  icon?: string;
   /** Lottie playback speed (1 = as authored). */
   speed?: number;
   /** Lottie: repeat the animation (default) or hold its last frame. */

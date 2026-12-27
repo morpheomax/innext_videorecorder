@@ -59,7 +59,7 @@ Studio Recorder aims to be a lightweight open source alternative for:
 - Color scopes: luma waveform, vectorscope with skin-tone line and RGB histogram of the preview frame, with clipping warnings
 - 21 whole-video styles (collage, futuristic, neon, retro VHS, vaporwave, editorial, comic, documentary, 8-bit...): palette, type, animations, transitions, captions, animated background and finishing pass in one click or one AI call
 - Four voices for voice-over: Latin American (male), Argentina (female), Spain (female, male) with Castilian pronunciation; licenses Apache-2.0, CC BY-SA 4.0, CC BY 3.0 and CC0 (credits shown when required)
-- Motion graphics: animated templates (title, lower third, reel hook, counter, call to action, steps, callout, progress bar), custom scenes of shapes/text/counters, kinetic text per letter/word/line, reel structure and social safe zones; whole videos can be made of motion graphics only
+- Motion graphics: animated templates (title, lower third, reel hook, counter, call to action, steps, callout, progress bar), illustrated explainer scenes (icon hero, icon cards with check/cross marks, phone chat, checklist, flow, before/after) with 150 Lucide line icons (ISC), custom scenes of shapes/text/counters, kinetic text per letter/word/line, reel structure and social safe zones; whole videos can be made of motion graphics only
 - Animated 3D story scenes (three.js, loaded on demand): a toon world with ink outlines (town, park, room), props, 2D cartoon characters that walk and change expression, and a keyframed camera with glides, cuts, white flashes, push-in holds and shakes
 - Projects saved in the browser with autosave drafts, and portable `.srproj` files (project + media) for backup or moving to another computer
 - Every control explains itself in a tooltip; `?` opens the keyboard shortcuts in the studio and the editor
@@ -255,7 +255,7 @@ implementation phase:
 
 ## Roadmap
 
-Done: robust recording, local media store, frame-exact editor, WebCodecs export, keyframes, transitions, effects, audio tools, motion graphics, local auto captions and edit by text, AI panel (free chat or own API key, point and ask), freeze frame, auto zoom, 4:5, demo videos, 3D story scenes, voice-over from text, noise reduction, reels from text with stock footage, 21 video styles, FCPXML/EDL export, color scopes, preview proxies, animated stickers (Noto emoji and Lottie), multiple sequences per project.
+Done: robust recording, local media store, frame-exact editor, WebCodecs export, keyframes, transitions, effects, audio tools, motion graphics, local auto captions and edit by text, AI panel (free chat or own API key, point and ask), freeze frame, auto zoom, 4:5, demo videos, 3D story scenes, voice-over from text, noise reduction, reels from text with stock footage, 21 video styles, FCPXML/EDL export, color scopes, preview proxies, animated stickers (Noto emoji and Lottie), multiple sequences per project, Gemini as an AI provider, illustrated explainer scenes for reels from text.
 
 Next (see `docs/ROADMAP.md`): English UI and splitting `StudioEditor.tsx`.
 

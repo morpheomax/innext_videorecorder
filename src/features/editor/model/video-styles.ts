@@ -2,6 +2,10 @@ import type { StudioFormat } from '../../../core/compositor/stream-compositor';
 import type { ClipAdjustments, EditorClip, EffectType, MotionElement, MotionElementAnimation, MotionElementLoop, TextAnimation, TransitionType } from '../types';
 import type { Scene3DStyle } from './scene3d';
 import type { CaptionLook } from './transcript';
+import { SCENE_TEMPLATES } from './scene-templates';
+
+const SCENE_TEMPLATE_IDS = new Set(SCENE_TEMPLATES.map((template) => template.id));
+
 
 /**
  * Visual styles for whole videos (the looks that go viral: collage, futuristic, neon, VHS...).
@@ -576,6 +580,21 @@ export function restyleClips(clips: EditorClip[], style: VideoStyle): EditorClip
       // Code and browser windows keep their own look (monospace, syntax colors, a white page); only the accent follows the style.
       if (clip.motion.template === 'code' || clip.motion.template === 'browser') {
         return { ...next, motion: { ...clip.motion, elements: clip.motion.elements.map((element) => (element.id === 'accent' || element.id.startsWith('bullet-') ? { ...element, color: palette.accent } : element)) } };
+      }
+      // Illustrated scenes keep their white cards, dark text and green/red marks; only what sits on
+      // the background (ink) and the accents follow the palette, and titles take the style's font.
+      if (clip.motion.template && SCENE_TEMPLATE_IDS.has(clip.motion.template)) {
+        const elements = clip.motion.elements.map((element): MotionElement => {
+          if (element.paint === 'accent') {
+            return { ...element, color: element.color === 'transparent' ? element.color : palette.accent, strokeColor: element.strokeColor ? palette.accent : element.strokeColor };
+          }
+          if (element.paint === 'ink') {
+            const text = element.type === 'text' && font.uppercase && element.text ? element.text.toUpperCase() : element.text;
+            return { ...element, color: palette.ink, ...(element.type === 'text' ? { text, fontFamily: font.display, fontWeight: font.weight, strokeColor: style.textStroke?.color, strokeWidth: style.textStroke?.width } : {}) };
+          }
+          return element;
+        });
+        return { ...next, motion: { ...clip.motion, elements } };
       }
       let shapeIndex = 0;
       const elements = clip.motion.elements.map((element, index): MotionElement => {

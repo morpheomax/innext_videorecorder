@@ -7,6 +7,7 @@ import { sampleScene3D, type Scene3D } from './scene3d';
 import type { StudioFormat } from '../../../core/compositor/stream-compositor';
 import type { EditorClip, MotionElement } from '../types';
 import { formatDimensions } from './format';
+import { SCENE_TEMPLATES } from './scene-templates';
 
 export interface MotionTemplateParams {
   title?: string;
@@ -21,9 +22,11 @@ export interface MotionTemplateParams {
   textColor?: string;
   /** code template: seconds between the start of one line and the next (default 0.55). */
   lineDelay?: number;
+  /** Illustrated scenes: icon names from the line icon set, one per item (guessed from the text when missing). */
+  icons?: string[];
 }
 
-interface BuildContext {
+export interface BuildContext {
   /** Base frame size in pixels. */
   width: number;
   height: number;
@@ -298,6 +301,7 @@ export const MOTION_TEMPLATES: MotionTemplate[] = [
     defaults: {},
     build: (p, c) => [{ id: 'bar', type: 'progress', x: 0.5, y: c.fy(10), width: 0.96, height: c.fy(8), color: p.accentColor, trackColor: 'rgba(255, 255, 255, 0.22)', radius: 4, from: 0, to: 1 }],
   },
+  ...SCENE_TEMPLATES,
 ];
 
 export function motionTemplate(id: string) {

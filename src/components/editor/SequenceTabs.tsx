@@ -10,7 +10,7 @@ export interface SequenceTab {
   duration: number;
 }
 
-export type NewSequenceMode = { kind: 'empty' } | { kind: 'duplicate'; format?: StudioFormat };
+export type NewSequenceMode = { kind: 'empty'; format?: StudioFormat } | { kind: 'duplicate'; format?: StudioFormat };
 
 const NEW_OPTIONS: Array<{ label: string; title: string; mode: NewSequenceMode }> = [
   { label: 'Duplicar la actual', title: 'Copia la secuencia abierta con sus clips, efectos y mezcla', mode: { kind: 'duplicate' } },

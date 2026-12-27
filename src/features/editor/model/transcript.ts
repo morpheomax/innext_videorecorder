@@ -186,12 +186,16 @@ export const CAPTION_LOOKS: Array<{ id: CaptionLook; label: string; hint: string
   { id: 'word-pop', label: 'Palabra por palabra', hint: 'Cada palabra aparece cuando se dice, estilo reel' },
 ];
 
+/** Where captions sit: the default for the format, or top (clear of illustrated scenes, as in explainer shorts). */
+export type CaptionPosition = 'top' | 'middle' | 'bottom';
+
 /** Caption clip look for a style and format. Vertical formats sit above the app buttons. */
-export function captionLookPatch(look: CaptionLook, format: StudioFormat): Partial<EditorClip> {
+export function captionLookPatch(look: CaptionLook, format: StudioFormat, position?: CaptionPosition): Partial<EditorClip> {
   const portrait = format === '9:16';
   // Vertical: above the app buttons and clear of the reel call to action (y 0.7).
   const feed = format === '1:1' || format === '4:5';
-  const y = portrait ? 0.6 : format === '4:5' ? 0.78 : feed ? 0.8 : 0.86;
+  const usual = portrait ? 0.6 : format === '4:5' ? 0.78 : feed ? 0.8 : 0.86;
+  const y = position === 'top' ? (portrait ? 0.1 : 0.12) : position === 'middle' ? 0.5 : position === 'bottom' ? (portrait ? 0.74 : usual) : usual;
   // Font sizes are pixels at the format's base width (1280, 720 or 1080): the square needs more.
   if (look === 'plain') {
     return { ...CAPTION_STYLE, y, fontSize: feed ? 44 : 34, textAnimation: undefined };
@@ -222,8 +226,8 @@ export function captionMaxChars(look: CaptionLook, format: StudioFormat) {
  * Caption clips for grouped words. Each clip keeps its word timings (seconds from the clip start)
  * so kinetic styles show each word when it is said.
  */
-export function buildCaptionClips(groups: CaptionGroup[], look: CaptionLook, format: StudioFormat, trackId: string, makeId: () => string, fps = 30): EditorClip[] {
-  const patch = captionLookPatch(look, format);
+export function buildCaptionClips(groups: CaptionGroup[], look: CaptionLook, format: StudioFormat, trackId: string, makeId: () => string, fps = 30, position?: CaptionPosition): EditorClip[] {
+  const patch = captionLookPatch(look, format, position);
   const frame = 1 / fps;
   const snap = (value: number) => Math.round(value * fps) / fps;
   const clips: EditorClip[] = [];

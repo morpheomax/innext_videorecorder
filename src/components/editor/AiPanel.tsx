@@ -7,7 +7,7 @@
  */
 import { VIDEO_STYLES } from '../../features/editor/model/video-styles';
 import { VOICES } from '../../core/speech/voices';
-import { buildReelRequest } from '../../features/agent/reel-request';
+import { buildReelRequest, REEL_VISUALS, type ReelVisual } from '../../features/agent/reel-request';
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
 import { useEffect, useRef, useState } from 'react';
 import { extractScript, parseScript, type ScriptReport, type ScriptStep } from '../../features/agent/bridge';
@@ -90,6 +90,7 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
   const [reelStyle, setReelStyle] = useState('');
   const [reelFormat, setReelFormat] = useState<StudioFormat>('9:16');
   const [reelVoice, setReelVoice] = useState(VOICES[0].id);
+  const [reelVisual, setReelVisual] = useState<ReelVisual>('illustrated');
   const [answer, setAnswer] = useState('');
   const [steps, setSteps] = useState<ScriptStep[] | null>(null);
   const [chosen, setChosen] = useState<Set<number>>(() => new Set());
@@ -273,7 +274,7 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
           Reel desde texto (sin material propio)
         </summary>
         <div className="space-y-2 pt-2">
-          <p className="text-[11px] leading-4 text-zinc-400">Escribe tu idea y el contexto. Tu IA arma el reel: guion, voz natural, videos de stock gratis cortados a cada frase, titulares animados y subtitulos. En temas de programacion muestra el codigo escribiendose y el resultado. Con «Preparar pedido» el pedido queda escrito abajo con todo lo que elegiste, para que lo revises antes de enviarlo.</p>
+          <p className="text-[11px] leading-4 text-zinc-400">Escribe tu idea y el contexto. Tu IA arma el reel: guion, voz natural, escenas animadas con iconos o videos de stock gratis cortados a cada frase, titulares animados y subtitulos. En temas de programacion muestra el codigo escribiendose y el resultado. Con «Preparar pedido» el pedido queda escrito abajo con todo lo que elegiste, para que lo revises antes de enviarlo.</p>
           <textarea
             className="ui-input min-h-[60px] w-full resize-y py-2 text-xs"
             placeholder="Ej: 3 errores al tomar cafe en la manana, para mi cafeteria en Santiago"
@@ -282,6 +283,13 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
             aria-label="Idea del reel"
             title="De que trata el reel, para quien y cualquier dato que quieras incluir"
           />
+          <select className="ui-select h-8 w-full text-xs" value={reelVisual} onChange={(event) => setReelVisual(event.target.value as ReelVisual)} aria-label="Tipo de imagen del reel" title={REEL_VISUALS.find((entry) => entry.id === reelVisual)?.hint}>
+            {REEL_VISUALS.map((entry) => (
+              <option key={entry.id} value={entry.id} title={entry.hint}>
+                Imagen: {entry.label}
+              </option>
+            ))}
+          </select>
           <select className="ui-select h-8 w-full text-xs" value={reelStyle} onChange={(event) => setReelStyle(event.target.value)} aria-label="Estilo visual del reel" title="Estilo visual: colores, tipografia, animaciones y acabado">
             <option value="">Estilo: que elija la IA</option>
             {VIDEO_STYLES.map((style) => (
@@ -314,7 +322,7 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
                 </option>
               ))}
             </select>
-            <button type="button" className="ui-btn ui-btn-sm h-8" onClick={() => setRequest(buildReelRequest({ idea: reelIdea, seconds: reelSeconds, format: reelFormat, style: reelStyle || undefined, voice: reelVoice }))} disabled={!reelIdea.trim()} title="Escribe el pedido para tu IA; luego usa Tu chat o Tu API key">
+            <button type="button" className="ui-btn ui-btn-sm h-8" onClick={() => setRequest(buildReelRequest({ idea: reelIdea, seconds: reelSeconds, format: reelFormat, style: reelStyle || undefined, voice: reelVoice, visual: reelVisual }))} disabled={!reelIdea.trim()} title="Escribe el pedido para tu IA; luego usa Tu chat o Tu API key">
               Preparar pedido
             </button>
           </div>

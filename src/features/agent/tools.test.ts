@@ -675,6 +675,21 @@ describe('reel beats', () => {
     expect(styled.motion!.elements.find((element) => element.id === 'line-1')?.fontFamily).toContain('monospace');
   });
 
+  it('draws an illustrated scene instead of footage, and puts captions on top', async () => {
+    const { env, state, commits } = makeEnv();
+    const beat = await runTool('add_reel_beat', { text: 'Sin camara, sin microfono y sin editar.', scene: { template: 'icon-cards', items: ['✗ Camara', '✗ Microfono', '✗ Edicion'], icons: ['camera', 'mic', 'scissors'] } }, env);
+    expect(beat.ok, beat.message).toBe(true);
+    expect(commits).toHaveLength(1);
+    expect(state.clips.some((clip) => clip.kind === 'video')).toBe(false);
+    const scene = state.clips.find((clip) => clip.motion?.template === 'icon-cards')!;
+    expect([scene.startTime, scene.trimEnd]).toEqual([0, 3.5]);
+    expect(scene.motion!.elements.filter((element) => element.type === 'icon' && element.id.startsWith('icon-')).map((element) => element.icon)).toEqual(['camera', 'mic', 'scissors']);
+    expect((await runTool('add_reel_beat', { text: 'Solo una idea.' }, env)).ok).toBe(false);
+    expect((await runTool('add_reel_beat', { text: 'Hola.', scene: { template: 'nope' } }, env)).ok).toBe(false);
+    expect((await runTool('add_motion', { template: 'flow', items: ['Idea', 'Video'], icons: ['lightbulb', 'video'] }, env)).ok).toBe(true);
+    expect((await runTool('add_motion', { elements: [{ type: 'icon', icon: 'nope', x: 0.5, y: 0.5, width: 0.1, height: 0.1 }] }, env)).ok).toBe(false);
+  });
+
   it('returns the footage recipe', async () => {
     const { env } = makeEnv();
     const guide = await runTool('get_story_guide', { kind: 'footage' }, env);

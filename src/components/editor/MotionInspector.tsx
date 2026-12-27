@@ -10,6 +10,7 @@ import { SCENE3D_LIGHT_LABELS, SCENE3D_LIGHTS, SCENE3D_STYLES, SCENE3D_WORLDS, t
 import type { EditorClip, MotionElement, MotionElementAnimation, MotionElementLoop, TextAnimation, TextAnimationPreset, TextAnimationUnit, TextHighlightMode, TextLoopPreset } from '../../features/editor/types';
 import { Icon } from '../ui/Icon';
 import { ClipPreviewCanvas } from './MotionPreview';
+import { ICON_NAMES } from '../../features/editor/model/icons';
 
 function Panel({ title, hint, children, defaultOpen = true }: { title: string; hint?: string; children: ReactNode; defaultOpen?: boolean }) {
   return (
@@ -211,6 +212,7 @@ const ELEMENT_LABELS: Record<MotionElement['type'], string> = {
   counter: 'Contador',
   progress: 'Barra de progreso',
   lottie: 'Sticker animado',
+  icon: 'Icono',
 };
 
 function elementTitle(element: MotionElement) {
@@ -220,6 +222,9 @@ function elementTitle(element: MotionElement) {
   }
   if (element.type === 'counter') {
     return `${label}: ${element.prefix ?? ''}${element.to ?? 100}${element.suffix ?? ''}`;
+  }
+  if (element.type === 'icon' && element.icon) {
+    return `${label}: ${element.icon}`;
   }
   if (element.type === 'lottie' && element.lottie?.emoji) {
     return `${label}: ${String.fromCodePoint(...element.lottie.emoji.split('_').map((hex) => parseInt(hex, 16)))}`;
@@ -258,6 +263,21 @@ function ElementEditor({ element, onChange, onRemove, onBeginEdit, onEndEdit, fo
             </label>
           </div>
         ) : null}
+        {element.type === 'icon' ? (
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block">
+              <span className="ui-label mb-1.5 block">Icono</span>
+              <select className="ui-input h-8 w-full text-xs" value={element.icon ?? ''} onChange={(event) => onChange({ icon: event.target.value })} title="Icono que se dibuja (Lucide, licencia ISC)">
+                {ICON_NAMES.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <NumberField label="Grosor" value={element.strokeWidth ?? 2} onChange={(strokeWidth) => onChange({ strokeWidth: strokeWidth ?? 2 })} title="Grosor de la linea del icono" step={0.2} min={0.5} max={6} />
+          </div>
+        ) : null}
         {element.type === 'lottie' ? (
           <div className="grid grid-cols-2 gap-2">
             <NumberField label="Velocidad" value={element.speed ?? 1} onChange={(speed) => onChange({ speed: speed ?? 1 })} title="Velocidad de la animacion (1 = normal)" step={0.1} min={0.1} max={4} />
@@ -270,7 +290,7 @@ function ElementEditor({ element, onChange, onRemove, onBeginEdit, onEndEdit, fo
         ) : null}
         <div className={element.type === 'lottie' ? 'hidden' : 'grid grid-cols-2 gap-2'}>
           <ColorField label={textual ? 'Color del texto' : 'Color'} value={element.color} onChange={(color) => onChange({ color })} title="Color del elemento" />
-          {element.strokeWidth ? <ColorField label="Borde" value={element.strokeColor} onChange={(strokeColor) => onChange({ strokeColor })} title="Color del borde" /> : null}
+          {element.strokeWidth && element.type !== 'icon' ? <ColorField label="Borde" value={element.strokeColor} onChange={(strokeColor) => onChange({ strokeColor })} title="Color del borde" /> : null}
           {element.type === 'progress' ? <ColorField label="Fondo" value={element.trackColor} onChange={(trackColor) => onChange({ trackColor })} title="Color de la parte vacia de la barra" /> : null}
           {textual ? <NumberField label="Tamano (px)" value={element.fontSize} onChange={(fontSize) => onChange({ fontSize: fontSize ?? 48 })} title="Tamano de la letra" step={1} min={4} max={400} /> : null}
         </div>

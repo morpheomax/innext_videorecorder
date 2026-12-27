@@ -4099,7 +4099,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     }
     const current = captureSequenceData();
     const activeName = list.find((sequence) => !sequence.data)?.name ?? 'Secuencia';
-    const data = mode.kind === 'duplicate' ? duplicateSequenceData(current, mode.format) : emptySequenceData(current);
+    const data = mode.kind === 'duplicate' ? duplicateSequenceData(current, mode.format) : emptySequenceData(current, mode.format);
     const fallback = mode.kind === 'duplicate' ? (mode.format && mode.format !== current.format ? `${activeName} ${mode.format}` : `${activeName} (copia)`) : undefined;
     const entry: EditorSequence = { id: createSequenceId(), name: uniqueSequenceName(list, name ?? fallback), data };
     openSequenceFrom([...list, entry], entry.id, `Secuencia "${entry.name}" creada${data.format !== current.format ? ` en ${data.format}` : ''}.`);
@@ -4619,7 +4619,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
     },
     sequences: {
       create: ({ name, from, format }) => {
-        const created = createSequence(from === 'empty' ? { kind: 'empty' } : { kind: 'duplicate', format }, name);
+        const created = createSequence(from === 'empty' ? { kind: 'empty', format } : { kind: 'duplicate', format }, name);
         return created ? (describeSequences().find((sequence) => sequence.id === created.id) ?? null) : null;
       },
       open: (ref) => {

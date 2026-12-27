@@ -29,7 +29,7 @@ import { formatDimensions, socialSafeZones } from '../editor/model/format';
 import { toEdl, toFcpxml } from '../editor/model/interchange';
 import { describeStyle, restyleClips, STYLE_BACKGROUND_NAME, STYLE_FINISH_NAME, styleBackgroundElements, VIDEO_STYLES, videoStyle } from '../editor/model/video-styles';
 import { extractRange, liftRange, removeRanges } from '../editor/model/range';
-import { buildCaptionClips, CAPTION_LOOKS, captionGroupsFor, findFillers, freeCaptionTrack, isAutoCaption, timelineWords, wordRanges, type CaptionLook, type TimelineWord } from '../editor/model/transcript';
+import { buildCaptionClips, CAPTION_LOOKS, type CaptionPosition, captionGroupsFor, findFillers, freeCaptionTrack, isAutoCaption, timelineWords, wordRanges, type CaptionLook, type TimelineWord } from '../editor/model/transcript';
 import { SPEECH_LANGUAGES } from '../../core/speech/models';
 import { formatTimecode, parseTimecode, PROJECT_FPS_OPTIONS, snapToFrame } from '../editor/model/time';
 import { FREEZE_DEFAULT_SECONDS, freezeTarget, insertFreezeFrame, type FreezeStill } from '../editor/model/freeze';
@@ -38,6 +38,8 @@ import { autoZoomPatch, clearZoomKeyframes, type ActivitySample } from '../edito
 import { splitClipAt } from '../editor/timeline-ops';
 import { findNotoEmoji, NOTO_EMOJI_CREDIT } from '../editor/model/noto-emoji';
 import { stickerCredits, stickerElement } from '../editor/model/stickers';
+import { ICON_NAMES, isIconName } from '../editor/model/icons';
+import { SCENE_TEMPLATES } from '../editor/model/scene-templates';
 import { overlayTracksOnTop as overlayTracksOnTopOf } from '../editor/tracks';
 import { clipDuration, clipEnd, clipSpeed, isGeneratedClip, isMediaClip, isOverlayClip, isVisualClip, sortClips } from '../editor/timeline-utils';
 import type { EditorClip, EditorTrackDefinition, EffectType, KeyframeEasing, KeyframeProperty, MotionElement, TextAnimation, TransitionType } from '../editor/types';
@@ -318,6 +320,7 @@ function describeElement(element: MotionElement) {
     ...(element.loop && element.loop !== 'none' ? { loop: element.loop } : {}),
     ...(element.type === 'counter' ? { from: element.from ?? 0, to: element.to ?? 100, prefix: element.prefix ?? '', suffix: element.suffix ?? '' } : {}),
     ...(element.textAnimation ? { textAnimation: element.textAnimation } : {}),
+    ...(element.type === 'icon' ? { icon: element.icon } : {}),
     ...(element.type === 'lottie'
       ? { sticker: element.lottie?.emoji ? String.fromCodePoint(...element.lottie.emoji.split('_').map((hex) => parseInt(hex, 16))) : 'lottie file', speed: element.speed ?? 1, repeat: element.repeat !== false }
       : {}),
@@ -439,7 +442,7 @@ const TEXT_ANIMATION_FIELDS: Record<string, JsonSchema> = {
 
 const ELEMENT_FIELDS: Record<string, JsonSchema> = {
   id: { type: 'string', description: 'Optional; generated when missing.' },
-  type: { type: 'string', enum: ['rect', 'ellipse', 'text', 'counter', 'progress'] },
+  type: { type: 'string', enum: ['rect', 'ellipse', 'text', 'counter', 'progress', 'icon'] },
   x: { type: 'number', minimum: -1, maximum: 2, description: 'Center, 0..1 of the frame width.' },
   y: { type: 'number', minimum: -1, maximum: 2, description: 'Center, 0..1 of the frame height.' },
   width: { type: 'number', minimum: 0, maximum: 3, description: 'Fraction of the frame width (text: wrap width).' },
@@ -470,6 +473,7 @@ const ELEMENT_FIELDS: Record<string, JsonSchema> = {
   suffix: { type: 'string' },
   countDuration: { type: 'number', minimum: 0.1, maximum: 60, description: 'counter: seconds to reach `to`. Default 1.5.' },
   trackColor: { type: 'string', description: 'progress: color of the empty part.' },
+  icon: { type: 'string', description: `icon elements: a line icon drawn in color (strokeWidth = line width on a 24-unit grid, default 2; keep width and height square). Names: ${ICON_NAMES.join(', ')}.` },
 };
 
 const { id: _elementId, type: _elementType, ...ELEMENT_EDIT_FIELDS } = ELEMENT_FIELDS;
@@ -481,6 +485,9 @@ function cleanElement(raw: Record<string, unknown>, id: string): MotionElement {
   }
   if (element.start !== undefined && element.end !== undefined && element.end <= element.start) {
     throw new ToolError(`Element ${id}: end must be after start.`);
+  }
+  if (element.type === 'icon' && !isIconName(element.icon)) {
+    throw new ToolError(`Element ${id}: unknown icon "${String(element.icon ?? '')}". Use one of the names in the icon field description.`);
   }
   return element;
 }
@@ -757,6 +764,7 @@ export const AGENT_TOOLS: AgentTool[] = [
       properties: {
         look: { type: 'string', enum: CAPTION_LOOKS.map((look) => look.id), description: 'Default karaoke.' },
         maxChars: { type: 'integer', minimum: 8, maximum: 90, description: 'Most characters per caption.' },
+        position: { type: 'string', enum: ['top', 'middle', 'bottom'], description: 'Default: the usual place for the format (9:16: middle third, above the app buttons). top: for illustrated scenes (add_reel_beat scene), which fill the middle.' },
       },
       additionalProperties: false,
     },
@@ -774,7 +782,7 @@ export const AGENT_TOOLS: AgentTool[] = [
       const start = groups[0].start;
       const end = groups[groups.length - 1].end;
       const trackId = freeCaptionTrack(state.tracks, kept, start, end, state.lockedTrackIds, state.clips.find(isAutoCaption)?.trackId) ?? env.addTrack('overlay');
-      const captions = buildCaptionClips(groups, look, state.format, trackId, () => env.makeId('cap'), state.fps);
+      const captions = buildCaptionClips(groups, look, state.format, trackId, () => env.makeId('cap'), state.fps, args.position as CaptionPosition | undefined);
       env.commit({ clips: [...kept, ...captions].sort(sortClips), select: captions.slice(0, 1).map((clip) => clip.id) });
       return { ok: true, message: `${captions.length} caption(s) (${look}) on ${trackId}.`, data: { clipIds: captions.map((clip) => clip.id), trackId } };
     },
@@ -991,14 +999,15 @@ export const AGENT_TOOLS: AgentTool[] = [
     name: 'add_motion',
     title: 'Agregar motion graphics',
     description:
-      'Adds a motion graphics clip (animated shapes, kinetic text, counters, progress bars) on an overlay track. Use a template (see list_capabilities.motionTemplates: title-card, lower-third, hook, counter, cta, steps, callout, progress) with its texts, and/or your own elements. Elements use frame fractions (x/y = center, 0..1) and times in seconds from the clip start, so you can design any layout: e.g. a rect that wipes in behind a text that rises word by word. Check the result with get_frame.',
+      'Adds a motion graphics clip (animated shapes, kinetic text, counters, progress bars, line icons) on an overlay track. Use a template with its texts, and/or your own elements. Templates: title-card, lower-third, hook, counter, cta, steps, callout, progress, code, browser, and illustrated explainer scenes that need no footage: icon-hero (one big icon in a glowing circle + title/subtitle), icon-cards (one card per item with an icon; start an item with "✓ " to check it or "✗ " to cross it out), chat (a phone where items alternate: the user\'s message typed, then the reply; title = chat name), checklist (items checked one by one; title on the card), flow (icons joined by arrows, max 4 in 9:16), versus (two cards: items[0] crossed in red vs items[1] checked in green). Pass icons (one name per item, or one for icon-hero) or they are guessed from the text. Elements use frame fractions (x/y = center, 0..1) and times in seconds from the clip start, so you can design any layout: e.g. a rect that wipes in behind a text that rises word by word. Check the result with get_frame.',
     inputSchema: {
       type: 'object',
       properties: {
         template: { type: 'string', enum: MOTION_TEMPLATES.map((template) => template.id) },
         title: { type: 'string', description: 'Main text of the template.' },
         subtitle: { type: 'string', description: 'Second text (lower-third role, counter label...).' },
-        items: { type: 'array', items: { type: 'string' }, description: 'steps template: one entry per step (max 6). code template: the code lines (max 14), with title as the file name.' },
+        items: { type: 'array', items: { type: 'string' }, description: 'steps template: one entry per step (max 6). code template: the code lines (max 14), with title as the file name. Illustrated scenes: one short label (1-3 words) per card, step or message.' },
+        icons: { type: 'array', items: { type: 'string' }, description: 'Illustrated scenes: icon names, one per item (see the icon field of elements for the names). Unknown or missing ones are guessed from the text.' },
         value: { type: 'number', description: 'counter template: number to count up to.' },
         prefix: { type: 'string', description: 'counter template: text before the number, e.g. "$" or "+".' },
         suffix: { type: 'string', description: 'counter template: text after the number, e.g. "%".' },
@@ -1028,6 +1037,7 @@ export const AGENT_TOOLS: AgentTool[] = [
         suffix: args.suffix as string | undefined,
         accentColor: args.accentColor as string | undefined,
         textColor: args.textColor as string | undefined,
+        icons: args.icons as string[] | undefined,
       };
       const length = Number(args.duration ?? (args.template ? MOTION_TEMPLATES.find((template) => template.id === args.template)!.duration : 4));
       const id = env.makeId('motion');
@@ -1151,7 +1161,7 @@ export const AGENT_TOOLS: AgentTool[] = [
   {
     name: 'add_motion_element',
     title: 'Agregar un elemento a motion graphics',
-    description: 'Adds an element (rect, ellipse, text, counter, progress) to an existing motion clip, drawn on top of the others.',
+    description: 'Adds an element (rect, ellipse, text, counter, progress, icon) to an existing motion clip, drawn on top of the others.',
     inputSchema: {
       type: 'object',
       properties: { clipId: { type: 'string' }, element: { type: 'object', properties: ELEMENT_FIELDS, required: ['type', 'x', 'y', 'width', 'height'], additionalProperties: false } },
@@ -1640,12 +1650,25 @@ export const AGENT_TOOLS: AgentTool[] = [
     name: 'add_reel_beat',
     title: 'Agregar un tramo de reel (voz + video + titulo)',
     description:
-      'Builds one beat of a reel made from text, in sync and as one undo step: speaks the sentence with the natural voice (A3), right after the previous beat unless start is given; finds a stock video for the query and trims it to exactly the voice length (slowed down a little if it is shorter) on V1, filling the frame; with headline, adds big kinetic text at the top; with code, shows those code lines being typed in an editor window over the footage for exactly this beat (for programming topics, where stock footage cannot show the code); with result, a graphic of a browser window showing what that code renders. Both are graphics inside the video. Call it once per sentence or idea, in order; then auto_captions (look "word-pop") and a closing call to action. Works in scripts (no ids needed).',
+      'Builds one beat of a reel made from text, in sync and as one undo step: speaks the sentence with the natural voice (A3), right after the previous beat unless start is given; finds a stock video for the query and trims it to exactly the voice length (slowed down a little if it is shorter) on V1, filling the frame; with headline, adds big kinetic text at the top; with code, shows those code lines being typed in an editor window over the footage for exactly this beat (for programming topics, where stock footage cannot show the code); with result, a graphic of a browser window showing what that code renders; with scene, an illustrated explainer scene (icons, cards, a phone chat, a checklist, a flow or a before/after) instead of footage, the look of animated explainer shorts. All are graphics inside the video. Call it once per sentence or idea, in order; then auto_captions (look "word-pop") and a closing call to action. Works in scripts (no ids needed).',
     inputSchema: {
       type: 'object',
       properties: {
         text: { type: 'string', description: 'What the voice says in this beat (one or two short sentences, Spanish).' },
-        query: { type: 'string', description: 'Stock footage to show, short English words ("woman running beach sunrise").' },
+        query: { type: 'string', description: 'Stock footage to show, short English words ("woman running beach sunrise"). Not needed with scene.' },
+        scene: {
+          type: 'object',
+          properties: {
+            template: { type: 'string', enum: SCENE_TEMPLATES.map((template) => template.id), description: 'icon-hero: one big icon + title (hook, key idea). icon-cards: cards with icon and label, "✓ "/"✗ " at the start of an item checks/crosses it. chat: a phone, items alternate the user message (typed) and the reply; title = chat name. checklist: items checked one by one. flow: icons joined by arrows (max 4 in 9:16). versus: items[0] crossed vs items[1] checked.' },
+            title: { type: 'string' },
+            subtitle: { type: 'string', description: 'icon-hero only.' },
+            items: { type: 'array', items: { type: 'string' }, description: 'Short labels (1–3 words), or the chat messages.' },
+            icons: { type: 'array', items: { type: 'string' }, description: 'Icon names, one per item (icon-hero: one). Guessed from the text when missing. Names: see add_motion elements.icon.' },
+          },
+          required: ['template'],
+          additionalProperties: false,
+          description: 'Optional illustrated scene that replaces the stock footage in this beat: no search, it draws over the style background (apply_video_style adds it).',
+        },
         headline: { type: 'string', description: 'Optional 2–5 word kinetic title for this beat (the hook or a key idea).' },
         accentColor: { type: 'string', description: 'Highlight color of the headline. Default #34d399.' },
         code: { type: 'array', items: { type: 'string' }, description: 'Optional code lines (max 14, short: under ~32 characters in 9:16) typed in an editor window during this beat. Use real, correct code for what the voice explains.' },
@@ -1666,14 +1689,15 @@ export const AGENT_TOOLS: AgentTool[] = [
         speed: { type: 'number', minimum: 0.5, maximum: 2, description: 'Voice speed, default 1.1 (shorts).' },
         voice: { type: 'string', enum: VOICES.map((voice) => voice.id), description: `Voice: ${VOICES.map((voice) => `${voice.id} (${voice.label})`).join(', ')}. Default ${VOICES[0].id}.` },
       },
-      required: ['text', 'query'],
+      required: ['text'],
       additionalProperties: false,
     },
     run: async (args, env) => {
       const text = String(args.text ?? '').trim();
       const query = String(args.query ?? '').trim();
-      if (!text || !query) {
-        throw new ToolError('Pass the text to say and a stock query.');
+      const scene = args.scene as { template: string; title?: string; subtitle?: string; items?: unknown[]; icons?: unknown[] } | undefined;
+      if (!text || (!query && !scene)) {
+        throw new ToolError('Pass the text to say and a stock query or an illustrated scene.');
       }
       const first = env.getState();
       const voiceEnd = first.clips.filter((clip) => clip.trackId === 'audio-3').reduce((max, clip) => Math.max(max, clipEnd(clip)), 0);
@@ -1686,10 +1710,12 @@ export const AGENT_TOOLS: AgentTool[] = [
       // never stops the reel: the next match is tried, and at worst the beat goes without footage.
       let found: StockVideo[] = [];
       let searchError = '';
-      try {
-        found = await env.searchStock({ query, orientation, minDuration: Math.min(8, length), maxDuration: 90, limit: 5 });
-      } catch (error) {
-        searchError = error instanceof Error ? error.message : String(error);
+      if (!scene) {
+        try {
+          found = await env.searchStock({ query, orientation, minDuration: Math.min(8, length), maxDuration: 90, limit: 5 });
+        } catch (error) {
+          searchError = error instanceof Error ? error.message : String(error);
+        }
       }
       found.forEach((entry) => stockCache.set(entry.id, entry));
       // Under a code window or result page the footage is only a backdrop: an unrelated archive clip
@@ -1766,12 +1792,35 @@ export const AGENT_TOOLS: AgentTool[] = [
         clips = placed.clips;
         ids.result = placed.placed.id;
       }
-      env.commit({ clips, select: [ids.video ?? ids.voice] });
+      if (scene) {
+        const illustration = createMotionClip(
+          scene.template,
+          {
+            title: scene.title,
+            subtitle: scene.subtitle,
+            items: Array.isArray(scene.items) ? scene.items.map((item) => String(item)) : undefined,
+            icons: Array.isArray(scene.icons) ? scene.icons.map((icon) => String(icon)) : undefined,
+            accentColor: args.accentColor as string | undefined,
+          },
+          state.format,
+          { id: env.makeId('motion'), trackId: '', startTime: start, duration: length },
+        );
+        if (!illustration) {
+          throw new ToolError(`Unknown scene template "${scene.template}".`);
+        }
+        state = { ...env.getState(), clips };
+        illustration.trackId = resolveTrack(state, 'motion', undefined, start, length, () => env.addTrack('overlay'));
+        state = env.getState();
+        const placed = placeNew({ ...state, clips }, illustration);
+        clips = placed.clips;
+        ids.scene = placed.placed.id;
+      }
+      env.commit({ clips, select: [ids.video ?? ids.scene ?? ids.voice] });
       const backdropOnly = Array.isArray(args.code) || Boolean(args.result);
-      const noFootage = footage ? '' : backdropOnly ? ' No stock library footage for the backdrop (add a free Pixabay key in Medios → Videos de stock): the window shows over the style background.' : ` No stock footage could be used for "${query}" (${searchError || (found.length === 0 ? 'no match' : skipped[0])}): the beat has no video; apply_video_style adds an animated background, or try add_stock_video with other English words.`;
+      const noFootage = footage || scene ? '' : backdropOnly ? ' No stock library footage for the backdrop (add a free Pixabay key in Medios → Videos de stock): the window shows over the style background.' : ` No stock footage could be used for "${query}" (${searchError || (found.length === 0 ? 'no match' : skipped[0])}): the beat has no video; apply_video_style adds an animated background, or try add_stock_video with other English words.`;
       return {
         ok: true,
-        message: `Beat at ${formatTimecode(start, state.fps)}: ${length.toFixed(1)} s of voice${footage ? ` over "${footage.title}"` : ''}${ids.headline ? ' with a headline' : ''}${ids.code ? ' and a code window' : ''}${ids.result ? ' and the result page' : ''}${ids.cta ? ' and the call to action' : ''}.${footage?.creditRequired ? ' The footage needs a credit (get_credits).' : ''}${noFootage}`,
+        message: `Beat at ${formatTimecode(start, state.fps)}: ${length.toFixed(1)} s of voice${footage ? ` over "${footage.title}"` : ''}${ids.headline ? ' with a headline' : ''}${ids.code ? ' and a code window' : ''}${ids.result ? ' and the result page' : ''}${ids.scene ? ` and an illustrated ${scene!.template} scene` : ''}${ids.cta ? ' and the call to action' : ''}.${footage?.creditRequired ? ' The footage needs a credit (get_credits).' : ''}${noFootage}`,
         data: { start, end: start + length, clipIds: ids, footage: footage ? { title: footage.title, license: footage.license } : null },
       };
     },

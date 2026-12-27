@@ -9,6 +9,7 @@ import type { Canvas2D, FrameSize } from './composition';
 import { flashAt, pixelBlock, type Scene3D } from '../../features/editor/model/scene3d';
 import { renderScene3D } from './scene3d/runtime';
 import { lottieFrame } from './lottie-runtime';
+import { ICON_PATHS, isIconName } from '../../features/editor/model/icons';
 
 const DEFAULT_FONT = 'Inter, system-ui, sans-serif';
 /** Same metrics as plain text clips, so selection boxes match. */
@@ -311,6 +312,16 @@ function applySceneTransform(ctx: Canvas2D, frame: FrameSize, transform: SceneTr
   ctx.translate(-frame.width * (0.5 + anchorX), -frame.height * (0.5 + anchorY));
 }
 
+const iconPaths = new Map<string, Path2D | null>();
+
+/** Parsed icon path, cached (null when the name is unknown or Path2D is missing). */
+function iconPath(name: string) {
+  if (!iconPaths.has(name)) {
+    iconPaths.set(name, isIconName(name) && typeof Path2D !== 'undefined' ? new Path2D(ICON_PATHS[name]) : null);
+  }
+  return iconPaths.get(name)!;
+}
+
 function drawElement(ctx: Canvas2D, element: MotionElement, frame: FrameSize, time: number, sceneLength: number) {
   const state = elementStateAt(element, time, sceneLength);
   if (!state.visible || state.alpha <= 0.001) {
@@ -385,6 +396,21 @@ function drawElement(ctx: Canvas2D, element: MotionElement, frame: FrameSize, ti
     case 'counter':
       drawTextBlock(ctx, elementTextSpec(element, counterText(element, state.localTime), frame, state.localTime, state.length));
       break;
+    case 'icon': {
+      const path = element.icon ? iconPath(element.icon) : null;
+      if (path) {
+        // Line icons live on a 24-unit grid: fit it in the element's box, keeping it square.
+        const size = Math.min(width, height);
+        ctx.scale(size / 24, size / 24);
+        ctx.translate(-12, -12);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = element.strokeWidth && element.strokeWidth > 0 ? Math.min(element.strokeWidth, 6) : 2;
+        ctx.strokeStyle = fill ?? '#ffffff';
+        ctx.stroke(path);
+      }
+      break;
+    }
     case 'lottie': {
       const sticker = element.lottie ? lottieFrame(element.lottie.data, state.localTime, element.speed ?? 1, element.repeat !== false) : null;
       if (sticker) {
