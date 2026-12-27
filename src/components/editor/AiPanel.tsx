@@ -6,6 +6,9 @@
  * Every step is one undo step either way.
  */
 import { VIDEO_STYLES } from '../../features/editor/model/video-styles';
+import { VOICES } from '../../core/speech/voices';
+import { buildReelRequest } from '../../features/agent/reel-request';
+import type { StudioFormat } from '../../core/compositor/stream-compositor';
 import { useEffect, useRef, useState } from 'react';
 import { extractScript, parseScript, type ScriptReport, type ScriptStep } from '../../features/agent/bridge';
 import { AgentStopped, buildTaskMessage, LLM_PROVIDERS, runEditingAgent, type AgentEvent, type AgentFocus, type FrameRegion, type LlmProvider, type LlmSettings } from '../../features/agent/llm';
@@ -31,11 +34,6 @@ interface AiPanelProps {
 
 const clock = (value: number) => `${Math.floor(value / 60)}:${(value % 60).toFixed(1).padStart(4, '0')}`;
 
-/** Request for a reel made only from the user's idea (stock footage, voice, kinetic text, captions). */
-export function buildReelRequest(idea: string, seconds: number, style?: string) {
-  const look = style ? ` Usa el estilo visual "${style}": lee list_video_styles con ese estilo, sigue su paleta, tipografia y animaciones en los titulares, y al final aplica apply_video_style con ese estilo.` : '';
-  return `Crea un reel vertical de unos ${seconds} segundos solo a partir de esta idea (no tengo material propio): "${idea.trim()}". Primero lee get_story_guide con kind "footage" y sigue esa receta: escribe el guion por tramos, y por cada tramo usa add_reel_beat (voz natural + video de stock que muestre lo que se dice + titular animado en el gancho). Despues agrega subtitulos palabra por palabra, una llamada a la accion al final y dime los creditos de los videos si hacen falta.${look}`;
-}
 
 const SUGGESTIONS = [
   { label: 'Subtitulos de reel', text: 'Transcribe la voz y agrega subtitulos estilo karaoke.' },
@@ -43,8 +41,8 @@ const SUGGESTIONS = [
   { label: 'Estructura de reel', text: 'Agrega un gancho al inicio, una llamada a la accion al final y una barra de progreso.' },
   { label: 'Titulo animado', text: 'Agrega al inicio un titulo animado con el tema del video.' },
   { label: 'Video animado', text: 'Crea un video animado de 15 segundos solo con motion graphics: elige un estilo con list_video_styles (o el que te indique), arma 4 escenas con formas, texto cinetico y un contador siguiendo ese estilo, unidas con sus transiciones, un cierre con llamada a la accion, y al final aplica apply_video_style.' },
-  { label: 'Cambiar estilo', text: 'Muestrame los estilos de video disponibles (list_video_styles) y aplica el que mejor calce con el tema de este video con apply_video_style. Revisa un fotograma al final.' },
-  { label: 'Short de historia', text: 'Lee la guia de shorts de historia y escribe un guion de 60 segundos sobre un dato curioso de historia. Muestramelo por escenas y crea una escena 3D por cada parte, con cortes, destellos y personajes que reaccionan. Pon la voz en off con el guion y subtitulos palabra por palabra.' },
+  { label: 'Cambiar estilo', text: 'Muestrame los estilos de video disponibles (list_video_styles) y aplica el que mejor calce con el tema de este video con apply_video_style.' },
+  { label: 'Short de historia', text: 'Sigue la receta get_story_guide (kind "animated") y escribe un guion de 60 segundos sobre un dato curioso de historia. Crea una escena 3D por cada parte, con cortes, destellos y personajes que reaccionan. Pon la voz en off con el guion (add_voiceover) y subtitulos palabra por palabra (auto_captions, look "word-pop").' },
   { label: 'Mejores momentos', text: 'Deja solo los 30 segundos mas interesantes de lo que se dice, para un short.' },
 ];
 
@@ -82,6 +80,8 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
   const [reelIdea, setReelIdea] = useState('');
   const [reelSeconds, setReelSeconds] = useState(30);
   const [reelStyle, setReelStyle] = useState('');
+  const [reelFormat, setReelFormat] = useState<StudioFormat>('9:16');
+  const [reelVoice, setReelVoice] = useState(VOICES[0].id);
   const [answer, setAnswer] = useState('');
   const [steps, setSteps] = useState<ScriptStep[] | null>(null);
   const [chosen, setChosen] = useState<Set<number>>(() => new Set());
@@ -265,7 +265,7 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
           Reel desde texto (sin material propio)
         </summary>
         <div className="space-y-2 pt-2">
-          <p className="text-[11px] leading-4 text-zinc-400">Escribe tu idea y el contexto. Tu IA arma el reel: guion, voz natural, videos de stock gratis cortados a cada frase, titulares animados y subtitulos.</p>
+          <p className="text-[11px] leading-4 text-zinc-400">Escribe tu idea y el contexto. Tu IA arma el reel: guion, voz natural, videos de stock gratis cortados a cada frase, titulares animados y subtitulos. En temas de programacion muestra el codigo escribiendose y el resultado. Con «Preparar pedido» el pedido queda escrito abajo con todo lo que elegiste, para que lo revises antes de enviarlo.</p>
           <textarea
             className="ui-input min-h-[60px] w-full resize-y py-2 text-xs"
             placeholder="Ej: 3 errores al tomar cafe en la manana, para mi cafeteria en Santiago"
@@ -282,6 +282,22 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
               </option>
             ))}
           </select>
+          <div className="grid grid-cols-2 gap-1.5">
+            <select className="ui-select h-8 w-full text-xs" value={reelFormat} onChange={(event) => setReelFormat(event.target.value as StudioFormat)} aria-label="Formato del reel" title="Formato del video: 9:16 para Reels, TikTok y Shorts; 4:5 o 1:1 para el feed; 16:9 para YouTube">
+              {(['9:16', '4:5', '1:1', '16:9'] as const).map((value) => (
+                <option key={value} value={value}>
+                  Formato {value}
+                </option>
+              ))}
+            </select>
+            <select className="ui-select h-8 w-full text-xs" value={reelVoice} onChange={(event) => setReelVoice(event.target.value)} aria-label="Voz del reel" title="Voz natural que lee el guion (se genera en tu navegador)">
+              {VOICES.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  Voz: {entry.label}
+                </option>
+              ))}
+            </select>
+          </div>
           <div className="grid grid-cols-[1fr_auto] gap-1.5">
             <select className="ui-select h-8 w-full text-xs" value={reelSeconds} onChange={(event) => setReelSeconds(Number(event.target.value))} aria-label="Duracion del reel" title="Duracion aproximada del reel">
               {[15, 30, 45, 60].map((value) => (
@@ -290,7 +306,7 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
                 </option>
               ))}
             </select>
-            <button type="button" className="ui-btn ui-btn-sm h-8" onClick={() => setRequest(buildReelRequest(reelIdea, reelSeconds, reelStyle || undefined))} disabled={!reelIdea.trim()} title="Escribe el pedido para tu IA; luego usa Tu chat o Tu API key">
+            <button type="button" className="ui-btn ui-btn-sm h-8" onClick={() => setRequest(buildReelRequest({ idea: reelIdea, seconds: reelSeconds, format: reelFormat, style: reelStyle || undefined, voice: reelVoice }))} disabled={!reelIdea.trim()} title="Escribe el pedido para tu IA; luego usa Tu chat o Tu API key">
               Preparar pedido
             </button>
           </div>

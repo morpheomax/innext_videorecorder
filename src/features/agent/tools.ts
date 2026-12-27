@@ -998,7 +998,7 @@ export const AGENT_TOOLS: AgentTool[] = [
         template: { type: 'string', enum: MOTION_TEMPLATES.map((template) => template.id) },
         title: { type: 'string', description: 'Main text of the template.' },
         subtitle: { type: 'string', description: 'Second text (lower-third role, counter label...).' },
-        items: { type: 'array', items: { type: 'string' }, description: 'steps template: one entry per step (max 6).' },
+        items: { type: 'array', items: { type: 'string' }, description: 'steps template: one entry per step (max 6). code template: the code lines (max 14), with title as the file name.' },
         value: { type: 'number', description: 'counter template: number to count up to.' },
         prefix: { type: 'string', description: 'counter template: text before the number, e.g. "$" or "+".' },
         suffix: { type: 'string', description: 'counter template: text after the number, e.g. "%".' },
@@ -1055,6 +1055,7 @@ export const AGENT_TOOLS: AgentTool[] = [
     title: 'Guia para un short de historia',
     description: 'Recipes for videos made from text. kind "animated" (default): a 55–70 s animated 3D story short (hook, escalation, pivot, payoff) with add_story_scene. kind "footage": a 15–45 s reel from the user\'s idea with voice-over, stock footage, kinetic text and captions (add_reel_beat). Read it before writing the script.',
     inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['animated', 'footage'] } }, additionalProperties: false },
+    readOnly: true,
     run: (args) => (args.kind === 'footage' ? { ok: true, message: 'Reel from text guide.', data: REEL_GUIDE } : { ok: true, message: 'Story short guide.', data: STORY_GUIDE }),
   },
   {
@@ -1632,7 +1633,7 @@ export const AGENT_TOOLS: AgentTool[] = [
     name: 'add_reel_beat',
     title: 'Agregar un tramo de reel (voz + video + titulo)',
     description:
-      'Builds one beat of a reel made from text, in sync and as one undo step: speaks the sentence with the natural voice (A3), right after the previous beat unless start is given; finds a stock video for the query and trims it to exactly the voice length (slowed down a little if it is shorter) on V1, filling the frame; and, with headline, adds big kinetic text at the top. Call it once per sentence or idea, in order; then auto_captions (look "word-pop") and a closing call to action. Works in scripts (no ids needed).',
+      'Builds one beat of a reel made from text, in sync and as one undo step: speaks the sentence with the natural voice (A3), right after the previous beat unless start is given; finds a stock video for the query and trims it to exactly the voice length (slowed down a little if it is shorter) on V1, filling the frame; with headline, adds big kinetic text at the top; with code, shows those code lines being typed in an editor window over the footage for exactly this beat (for programming topics, where stock footage cannot show the code); with result, a graphic of a browser window showing what that code renders. Both are graphics inside the video. Call it once per sentence or idea, in order; then auto_captions (look "word-pop") and a closing call to action. Works in scripts (no ids needed).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1640,6 +1641,20 @@ export const AGENT_TOOLS: AgentTool[] = [
         query: { type: 'string', description: 'Stock footage to show, short English words ("woman running beach sunrise").' },
         headline: { type: 'string', description: 'Optional 2–5 word kinetic title for this beat (the hook or a key idea).' },
         accentColor: { type: 'string', description: 'Highlight color of the headline. Default #34d399.' },
+        code: { type: 'array', items: { type: 'string' }, description: 'Optional code lines (max 14, short: under ~32 characters in 9:16) typed in an editor window during this beat. Use real, correct code for what the voice explains.' },
+        codeTitle: { type: 'string', description: 'File name shown on the code window, e.g. "app.js", "index.html", "styles.css".' },
+        cta: { type: 'string', description: 'Last beat only: call-to-action button text (e.g. "Sigueme para mas"), shown while the voice says it.' },
+        result: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', description: 'Page heading.' },
+            items: { type: 'array', items: { type: 'string' }, description: 'What the page shows, one row each (max 8).' },
+            url: { type: 'string', description: 'Address bar text. Default "localhost".' },
+          },
+          required: ['items'],
+          additionalProperties: false,
+          description: 'Optional: an animated graphic of a browser window, drawn inside the video during this beat, showing what the explained code renders (no real page is created).',
+        },
         start: time('Default: right after the last voice-over on the voice track (or 0).'),
         speed: { type: 'number', minimum: 0.5, maximum: 2, description: 'Voice speed, default 1.1 (shorts).' },
         voice: { type: 'string', enum: VOICES.map((voice) => voice.id), description: `Voice: ${VOICES.map((voice) => `${voice.id} (${voice.label})`).join(', ')}. Default ${VOICES[0].id}.` },
@@ -1688,10 +1703,42 @@ export const AGENT_TOOLS: AgentTool[] = [
         clips = placed.clips;
         ids.headline = placed.placed.id;
       }
+      const codeLines = Array.isArray(args.code) ? (args.code as unknown[]).map((line) => String(line)).slice(0, 14) : [];
+      if (codeLines.length > 0) {
+        // Lines spread over the beat so the last one is typed before the voice ends.
+        const lineDelay = Math.max(0.15, Math.min(0.9, (length - 0.9) / codeLines.length));
+        const codeClip = createMotionClip('code', { title: typeof args.codeTitle === 'string' && args.codeTitle.trim() ? args.codeTitle.trim() : 'codigo', items: codeLines, lineDelay, accentColor: args.accentColor as string | undefined }, state.format, { id: env.makeId('motion'), trackId: '', startTime: start, duration: length })!;
+        codeClip.name = `Codigo: ${codeClip.motion?.elements.find((element) => element.id === 'file')?.text ?? ''}`.slice(0, 48);
+        state = { ...env.getState(), clips };
+        codeClip.trackId = resolveTrack(state, 'motion', undefined, start, length, () => env.addTrack('overlay'));
+        state = env.getState();
+        const placed = placeNew({ ...state, clips }, codeClip);
+        clips = placed.clips;
+        ids.code = placed.placed.id;
+      }
+      if (typeof args.cta === 'string' && args.cta.trim()) {
+        const button = createMotionClip('cta', { title: args.cta.trim(), accentColor: args.accentColor as string | undefined }, state.format, { id: env.makeId('motion'), trackId: '', startTime: start, duration: length })!;
+        state = { ...env.getState(), clips };
+        button.trackId = resolveTrack(state, 'motion', undefined, start, length, () => env.addTrack('overlay'));
+        state = env.getState();
+        const placed = placeNew({ ...state, clips }, button);
+        clips = placed.clips;
+        ids.cta = placed.placed.id;
+      }
+      const result = args.result as { title?: string; items?: unknown[]; url?: string } | undefined;
+      if (result && Array.isArray(result.items) && result.items.length > 0) {
+        const page = createMotionClip('browser', { title: result.title, subtitle: result.url || 'localhost', items: result.items.map((item) => String(item)).slice(0, 8), accentColor: args.accentColor as string | undefined }, state.format, { id: env.makeId('motion'), trackId: '', startTime: start, duration: length })!;
+        state = { ...env.getState(), clips };
+        page.trackId = resolveTrack(state, 'motion', undefined, start, length, () => env.addTrack('overlay'));
+        state = env.getState();
+        const placed = placeNew({ ...state, clips }, page);
+        clips = placed.clips;
+        ids.result = placed.placed.id;
+      }
       env.commit({ clips, select: [ids.video] });
       return {
         ok: true,
-        message: `Beat at ${formatTimecode(start, state.fps)}: ${length.toFixed(1)} s of voice over "${found[0].title}"${ids.headline ? ' with a headline' : ''}.${found[0].creditRequired ? ' The footage needs a credit (get_credits).' : ''}`,
+        message: `Beat at ${formatTimecode(start, state.fps)}: ${length.toFixed(1)} s of voice over "${found[0].title}"${ids.headline ? ' with a headline' : ''}${ids.code ? ' and a code window' : ''}${ids.result ? ' and the result page' : ''}${ids.cta ? ' and the call to action' : ''}.${found[0].creditRequired ? ' The footage needs a credit (get_credits).' : ''}`,
         data: { start, end: start + length, clipIds: ids, footage: { title: found[0].title, license: found[0].license } },
       };
     },

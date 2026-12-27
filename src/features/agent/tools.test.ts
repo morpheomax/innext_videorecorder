@@ -646,6 +646,35 @@ describe('reel beats', () => {
     expect(headline.trimEnd).toBe(3.5);
   });
 
+  it('shows code being typed and the rendered result as graphics inside a technical beat', async () => {
+    const { env, state, commits } = makeEnv();
+    const code = ['const precios = new Map();', "precios.set('pan', 1200);", "precios.set('leche', 990);"];
+    const beat = await runTool('add_reel_beat', { text: 'Un Map guarda pares de clave y valor.', query: 'programmer typing laptop', code, codeTitle: 'app.js' }, env);
+    expect(beat.ok, beat.message).toBe(true);
+    const shown = await runTool('add_reel_beat', { text: 'Y asi se ve en la pagina.', query: 'code on monitor', result: { title: 'Precios', items: ['pan: 1200', 'leche: 990'] } }, env);
+    expect(shown.ok, shown.message).toBe(true);
+    expect(commits).toHaveLength(2);
+    const window = state.clips.find((clip) => clip.motion?.template === 'code')!;
+    expect([window.startTime, window.trimEnd]).toEqual([0, 3.5]);
+    const lines = window.motion!.elements.filter((element) => element.id.startsWith('line-'));
+    expect(lines.map((line) => line.text)).toEqual(code);
+    // Every line starts typing before the voice of the beat ends, in monospace.
+    expect(Math.max(...lines.map((line) => line.start ?? 0))).toBeLessThan(3.5);
+    expect(lines[0].fontFamily).toContain('monospace');
+    expect(window.motion!.elements.find((element) => element.id === 'file')?.text).toBe('app.js');
+    const page = state.clips.find((clip) => clip.motion?.template === 'browser')!;
+    expect(page.startTime).toBe(3.5);
+    expect(page.motion!.elements.filter((element) => element.id.startsWith('item-')).map((element) => element.text)).toEqual(['pan: 1200', 'leche: 990']);
+    const closing = await runTool('add_reel_beat', { text: 'Sigueme para mas trucos.', query: 'smiling developer', cta: 'Sigueme' }, env);
+    expect(closing.ok, closing.message).toBe(true);
+    const button = state.clips.find((clip) => clip.motion?.template === 'cta')!;
+    expect([button.startTime, button.trimEnd]).toEqual([7, 3.5]);
+    // A style recolors the accent only: the code keeps its font and syntax colors.
+    expect((await runTool('apply_video_style', { style: 'collage' }, env)).ok).toBe(true);
+    const styled = state.clips.find((clip) => clip.motion?.template === 'code')!;
+    expect(styled.motion!.elements.find((element) => element.id === 'line-1')?.fontFamily).toContain('monospace');
+  });
+
   it('returns the footage recipe', async () => {
     const { env } = makeEnv();
     const guide = await runTool('get_story_guide', { kind: 'footage' }, env);

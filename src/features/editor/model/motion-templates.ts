@@ -19,6 +19,8 @@ export interface MotionTemplateParams {
   suffix?: string;
   accentColor?: string;
   textColor?: string;
+  /** code template: seconds between the start of one line and the next (default 0.55). */
+  lineDelay?: number;
 }
 
 interface BuildContext {
@@ -47,6 +49,16 @@ const ACCENT = '#34d399';
 const INK = '#ffffff';
 const FONT = 'Inter, system-ui, sans-serif';
 const DISPLAY = '"Arial Black", Inter, system-ui, sans-serif';
+export const CODE_FONT = '"JetBrains Mono", "Fira Code", "SF Mono", Menlo, Consolas, monospace';
+
+/** Color of a code line: comments dim, markup green, CSS rules pink, the rest light. */
+export function codeLineColor(line: string) {
+  const trimmed = line.trim();
+  if (/^(\/\/|\/\*|\*|#|<!--)/.test(trimmed)) return '#8b949e';
+  if (trimmed.startsWith('<')) return '#7ee787';
+  if (/^[a-z-]+\s*:\s*[^;]+;$/i.test(trimmed) || /^[.#]?[a-z][\w-]*\s*\{$/i.test(trimmed)) return '#ff9bce';
+  return '#e6edf3';
+}
 
 export const MOTION_TEMPLATES: MotionTemplate[] = [
   {
@@ -153,6 +165,104 @@ export const MOTION_TEMPLATES: MotionTemplate[] = [
           { id: `dot-${index + 1}`, type: 'ellipse', x: left + c.fx(dot / 2), y, width: c.fx(dot), height: c.fy(dot), color: p.accentColor, start, in: 'pop', out: 'fade', animDuration: 0.4 },
           { id: `num-${index + 1}`, type: 'text', x: left + c.fx(dot / 2), y, width: c.fx(dot), height: c.fy(dot), text: String(index + 1), fontSize: Math.round(size * 0.8), fontWeight: 800, fontFamily: FONT, color: '#052e1c', start, in: 'pop', out: 'fade', animDuration: 0.4 },
           { id: `item-${index + 1}`, type: 'text', x: left + c.fx(dot * 1.5) + (1 - left * 2 - c.fx(dot * 1.5)) / 2, y, width: 1 - left * 2 - c.fx(dot * 1.5), height: c.fy(size * 1.3), text: item, fontSize: size, fontWeight: 600, fontFamily: FONT, color: p.textColor, align: 'left', start: start + 0.1, in: 'slide-left', out: 'fade', animDuration: 0.45 },
+        );
+      });
+      return elements;
+    },
+  },
+  {
+    id: 'code',
+    label: 'Ventana de codigo',
+    hint: 'Editor de codigo donde las lineas se escriben solas (tutoriales de programacion)',
+    duration: 5,
+    defaults: { title: 'app.js', items: ['const precios = new Map();', "precios.set('pan', 1200);", "precios.get('pan'); // 1200"] },
+    build: (p, c) => {
+      const lines = (p.items?.length ? p.items : ['// codigo']).slice(0, 14).map((line) => line.replace(/\t/g, '  ').trimEnd());
+      const longest = Math.max(16, ...lines.map((line) => line.length));
+      const panelW = c.portrait ? 0.92 : 0.7;
+      // The longest line fits inside the side paddings (a monospace character is ~0.6 em; 0.64 leaves room).
+      const size = Math.floor(Math.min(c.m * 0.045, (c.width * panelW) / (longest * 0.64 + 2.4)));
+      const lineH = size * 1.55;
+      const barH = size * 2.1;
+      const panelH = barH + lines.length * lineH + size * 1.4;
+      const top = 0.5 - c.fy(panelH) / 2;
+      const left = 0.5 - panelW / 2;
+      const padX = c.fx(size * 1.1);
+      const delay = p.lineDelay ?? 0.55;
+      const elements: MotionElement[] = [
+        { id: 'panel', type: 'rect', x: 0.5, y: 0.5, width: panelW, height: c.fy(panelH), color: 'rgba(13, 17, 23, 0.94)', radius: size * 0.6, shadow: true, strokeColor: 'rgba(255, 255, 255, 0.12)', strokeWidth: 2, in: 'pop', out: 'fade', animDuration: 0.35 },
+        { id: 'accent', type: 'rect', x: 0.5, y: top + c.fy(3), width: panelW, height: c.fy(6), color: p.accentColor, radius: 3, start: 0.1, in: 'wipe-right', out: 'fade', animDuration: 0.4 },
+        ...(['#ff5f57', '#febc2e', '#28c840'] as const).map((color, index): MotionElement => ({
+          id: `dot-${index + 1}`,
+          type: 'ellipse',
+          x: left + padX + c.fx(size * 0.45 + index * size * 1.1),
+          y: top + c.fy(barH / 2),
+          width: c.fx(size * 0.7),
+          height: c.fy(size * 0.7),
+          color,
+          start: 0.15,
+          in: 'pop',
+          out: 'fade',
+          animDuration: 0.3,
+        })),
+        { id: 'file', type: 'text', x: 0.5, y: top + c.fy(barH / 2), width: panelW * 0.6, height: c.fy(size * 1.2), text: p.title ?? 'codigo', fontSize: Math.round(size * 0.8), fontWeight: 600, fontFamily: CODE_FONT, color: '#8b949e', start: 0.2, in: 'fade', out: 'fade', animDuration: 0.3 },
+      ];
+      lines.forEach((line, index) => {
+        const chars = Math.max(1, line.length);
+        elements.push({
+          id: `line-${index + 1}`,
+          type: 'text',
+          x: 0.5,
+          y: top + c.fy(barH + size * 0.7 + lineH * (index + 0.5)),
+          width: panelW - padX * 2,
+          height: c.fy(lineH),
+          // Indentation survives text layout as no-break spaces.
+          text: line.replace(/^ +/, (spaces) => '\u00a0'.repeat(spaces.length)) || ' ',
+          fontSize: size,
+          fontWeight: 500,
+          fontFamily: CODE_FONT,
+          color: codeLineColor(line),
+          align: 'left',
+          start: 0.4 + index * delay,
+          out: 'fade',
+          animDuration: 0.3,
+          // Typed letter by letter, finishing before the next line starts.
+          textAnimation: { in: 'typewriter', unit: 'letter', stagger: Math.min(0.045, (delay * 0.8) / chars), duration: 0.01 },
+        });
+      });
+      return elements;
+    },
+  },
+  {
+    id: 'browser',
+    label: 'Ventana de navegador',
+    hint: 'Una pagina web simple: el resultado de un tutorial de HTML y CSS',
+    duration: 4,
+    defaults: { title: 'Mis precios', subtitle: 'localhost:3000', items: ['Pan: $1.200', 'Leche: $990', 'Cafe: $3.500'] },
+    build: (p, c) => {
+      const items = (p.items?.length ? p.items : ['Elemento']).slice(0, 8);
+      const panelW = c.portrait ? 0.86 : 0.56;
+      const size = Math.round(c.m * (c.portrait ? 0.042 : 0.036));
+      const barH = size * 2;
+      const rowH = size * 1.9;
+      const panelH = barH + size * 3.4 + items.length * rowH + size * 1.2;
+      const top = 0.5 - c.fy(panelH) / 2;
+      const left = 0.5 - panelW / 2;
+      const pad = c.fx(size * 1.3);
+      const elements: MotionElement[] = [
+        { id: 'panel', type: 'rect', x: 0.5, y: 0.5, width: panelW, height: c.fy(panelH), color: '#ffffff', radius: size * 0.6, shadow: true, in: 'zoom', out: 'fade', animDuration: 0.4 },
+        { id: 'bar', type: 'rect', x: 0.5, y: top + c.fy(barH / 2), width: panelW, height: c.fy(barH), color: '#e5e7eb', radius: size * 0.6, in: 'zoom', out: 'fade', animDuration: 0.4 },
+        { id: 'url', type: 'rect', x: 0.5 + c.fx(size), y: top + c.fy(barH / 2), width: panelW * 0.62, height: c.fy(size * 1.25), color: '#ffffff', radius: size, start: 0.15, in: 'fade', out: 'fade', animDuration: 0.3 },
+        { id: 'address', type: 'text', x: 0.5 + c.fx(size), y: top + c.fy(barH / 2), width: panelW * 0.58, height: c.fy(size), text: p.subtitle ?? 'localhost', fontSize: Math.round(size * 0.62), fontWeight: 500, fontFamily: FONT, color: '#6b7280', start: 0.2, in: 'fade', out: 'fade', animDuration: 0.3 },
+        { id: 'heading', type: 'text', x: 0.5, y: top + c.fy(barH + size * 1.9), width: panelW - pad * 2, height: c.fy(size * 1.6), text: p.title ?? '', fontSize: Math.round(size * 1.25), fontWeight: 800, fontFamily: FONT, color: '#111827', align: 'left', start: 0.35, in: 'rise', out: 'fade', animDuration: 0.4 },
+      ];
+      items.forEach((item, index) => {
+        const y = top + c.fy(barH + size * 3.6 + rowH * (index + 0.5));
+        const start = 0.6 + index * 0.25;
+        elements.push(
+          { id: `row-${index + 1}`, type: 'rect', x: 0.5, y, width: panelW - pad * 2, height: c.fy(rowH * 0.82), color: index % 2 ? '#f3f4f6' : '#ecfdf5', radius: size * 0.4, start, in: 'slide-left', out: 'fade', animDuration: 0.35 },
+          { id: `bullet-${index + 1}`, type: 'rect', x: left + pad + c.fx(size * 0.25), y, width: c.fx(size * 0.22), height: c.fy(rowH * 0.5), color: p.accentColor, radius: 2, start, in: 'slide-left', out: 'fade', animDuration: 0.35 },
+          { id: `item-${index + 1}`, type: 'text', x: 0.5 + c.fx(size * 0.4), y, width: panelW - pad * 2 - c.fx(size * 1.4), height: c.fy(rowH * 0.8), text: item, fontSize: size, fontWeight: 600, fontFamily: FONT, color: '#1f2937', align: 'left', start, in: 'slide-left', out: 'fade', animDuration: 0.35 },
         );
       });
       return elements;

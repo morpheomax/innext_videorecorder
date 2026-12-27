@@ -573,6 +573,10 @@ export function restyleClips(clips: EditorClip[], style: VideoStyle): EditorClip
       if (clip.name.startsWith(STYLE_BACKGROUND_NAME)) {
         return next;
       }
+      // Code and browser windows keep their own look (monospace, syntax colors, a white page); only the accent follows the style.
+      if (clip.motion.template === 'code' || clip.motion.template === 'browser') {
+        return { ...next, motion: { ...clip.motion, elements: clip.motion.elements.map((element) => (element.id === 'accent' || element.id.startsWith('bullet-') ? { ...element, color: palette.accent } : element)) } };
+      }
       let shapeIndex = 0;
       const elements = clip.motion.elements.map((element, index): MotionElement => {
         const tilt = style.tilt ? ((index % 3) - 1) * style.tilt : 0;

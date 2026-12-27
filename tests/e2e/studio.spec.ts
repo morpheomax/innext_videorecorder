@@ -838,7 +838,7 @@ test('point and ask: selected clip and a region marked on the preview go into th
   await page.locator('#agent-request').fill('Destaca esta zona');
   await page.getByRole('button', { name: 'Copiar instrucciones para la IA' }).click();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
-  expect(copied).toContain('Request: Destaca esta zona');
+  expect(copied).toContain('# REQUEST FROM THE USER (do exactly this)\nDestaca esta zona');
   expect(copied).toContain('The user is pointing at');
   expect(copied).toMatch(/Selected clip\(s\): \S+ \(video/);
   expect(copied).toMatch(/x 0\.1\d*\.\.0\.5\d*, y 0\.[12]\d*\.\.0\.[56]\d*/);

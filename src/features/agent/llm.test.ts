@@ -3,7 +3,8 @@ import { EDITOR_TRACKS } from '../editor/tracks';
 import type { EditorClip } from '../editor/types';
 import { extractScript, parseScript } from './bridge';
 import { buildTaskMessage, transcriptDigest, type AgentEvent } from './llm';
-import { buildAgentPrompt } from './prompt';
+import { buildAgentPrompt, referenceFor } from './prompt';
+import { buildReelRequest } from './reel-request';
 import type { AgentResult, AgentState } from './tools';
 
 const create = vi.fn();
@@ -130,5 +131,32 @@ describe('point and ask', () => {
   it('adds nothing when nothing is pointed at', () => {
     expect(buildTaskMessage(state([spoken]), 'x', { clipIds: [], range: null, region: null })).not.toContain('pointing at');
     expect(buildTaskMessage(state([spoken]), 'x')).not.toContain('pointing at');
+  });
+});
+
+describe('copy/paste prompt for a chat', () => {
+  it('puts the request first and includes the recipe and style the chat cannot read', () => {
+    const request = buildReelRequest({ idea: 'Como crear un Map en JavaScript y mostrarlo en HTML con CSS', seconds: 30, format: '9:16', style: 'collage', voice: 'es_AR-daniela-high' });
+    expect(request).toContain('"Como crear un Map en JavaScript y mostrarlo en HTML con CSS"');
+    expect(request).toContain('set_project con format "9:16"');
+    expect(request).toContain('voice "es_AR-daniela-high"');
+    expect(request).toContain('apply_video_style con style "collage"');
+    expect(request).toContain('argumento cta');
+    const prompt = buildAgentPrompt(state([]), request);
+    expect(prompt.startsWith('# REQUEST FROM THE USER')).toBe(true);
+    expect(prompt.indexOf('Como crear un Map')).toBeLessThan(prompt.indexOf('# HOW TO ANSWER'));
+    expect(prompt).toContain('# REFERENCE (already read for you)');
+    expect(prompt).toContain('get_story_guide {"kind": "footage"}');
+    expect(prompt).toContain('list_video_styles {"style": "collage"}');
+    // Read-only tools are named as unavailable, not offered as steps.
+    expect(prompt).not.toContain('"tool":"list_video_styles"');
+    expect(prompt).not.toContain('"tool":"get_story_guide"');
+  });
+
+  it('adds only the references a request names', () => {
+    expect(referenceFor('agrega un titulo')).toEqual([]);
+    expect(referenceFor('Sigue la receta get_story_guide (kind "animated")').map((block) => block.label)).toEqual(['get_story_guide {"kind": "animated"} (recipe for an animated story short)']);
+    expect(referenceFor('elige un estilo con list_video_styles')[0].label).toContain('pick one');
+    expect(referenceFor('usa el estilo "neon" y "minimal"').map((block) => block.label)).toEqual(['list_video_styles {"style": "minimal"}', 'list_video_styles {"style": "neon"}']);
   });
 });

@@ -76,7 +76,8 @@ function wrapLine(ctx: Canvas2D, text: string, maxWidth: number) {
     return [''];
   }
   const lines: string[] = [];
-  let current = words[0];
+  // Leading indentation (code lines) stays: the layout turns it into an offset.
+  let current = (text.match(/^\s+/)?.[0] ?? '') + words[0];
   for (const word of words.slice(1)) {
     const candidate = `${current} ${word}`;
     if (ctx.measureText(candidate).width <= maxWidth) {
