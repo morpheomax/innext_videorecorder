@@ -73,7 +73,7 @@ test('capture the AI video flow', async ({ page }) => {
   await style.selectOption({ label: 'Estilo: Futurista' });
   await page.getByLabel('Formato del video').selectOption({ label: 'Formato 9:16' });
   await page.getByLabel('Duracion del video').selectOption({ label: '30 segundos' });
-  await page.getByLabel('Voz del video').selectOption({ label: 'Voz: Latino · hombre' });
+  await page.getByLabel('Voz del video').selectOption({ label: 'Voz: México · mujer' });
   const looks = page.getByRole('radiogroup', { name: 'Imagen del video' });
   const voice = page.getByLabel('Voz del video');
   await voice.evaluate((element) => element.scrollIntoView({ block: 'center' }));
