@@ -232,3 +232,68 @@ test('English voices: US and British voices speak in the browser and Whisper und
     start += Math.ceil(duration) + 2;
   }
 });
+
+test('Kokoro voices: the most natural local voices speak Spanish and English and Whisper understands each', async ({ page }) => {
+  test.setTimeout(1_500_000);
+  await page.goto('/studio/');
+  await page.getByRole('button', { name: 'Editor', exact: true }).first().click();
+  await page.waitForFunction(() => Boolean(window.studioRecorder));
+  const lines: Record<string, { text: string; words: string[]; language: 'spanish' | 'english' }> = {
+    'kokoro:ef_dora': { text: 'El océano produce más de la mitad del oxígeno que respiras.', words: ['océano', 'mitad', 'oxígeno', 'respiras'], language: 'spanish' },
+    'kokoro:em_alex': { text: 'No son los bosques: son algas diminutas, invisibles a simple vista.', words: ['bosques', 'algas', 'diminutas', 'invisibles'], language: 'spanish' },
+    'kokoro:af_heart': { text: 'The weather was warm, so we walked to the river after lunch.', words: ['weather', 'warm', 'walked', 'river', 'lunch'], language: 'english' },
+    'kokoro:am_michael': { text: 'Create a map in JavaScript and show the result on the page.', words: ['map', 'result', 'page'], language: 'english' },
+  };
+  let start = 0;
+  for (const [voice, line] of Object.entries(lines)) {
+    const began = Date.now();
+    const spoken = await page.evaluate(([text, id, at]) => window.studioRecorder!.call('add_voiceover', { text, voice: id, start: at }), [line.text, voice, start] as const);
+    expect(spoken.ok, spoken.message).toBe(true);
+    const { clipId, duration } = spoken.data as { clipId: string; duration: number };
+    console.log(`${voice}: ${duration.toFixed(1)} s of voice in ${((Date.now() - began) / 1000).toFixed(1)} s`);
+    const transcribed = await page.evaluate(([id, language]) => window.studioRecorder!.call('transcribe', { clipId: id, language, quality: 'fast' }), [clipId, line.language] as const);
+    expect(transcribed.ok, transcribed.message).toBe(true);
+    const words = ((await page.evaluate(() => window.studioRecorder!.call('get_transcript', {}))).data as { words: Array<{ text: string; start: number }> }).words;
+    const heard = words.filter((word) => word.start >= start - 0.05 && word.start < start + duration + 0.5).map((word) => word.text).join(' ').toLowerCase();
+    console.log(`${voice} heard: ${heard}`);
+    const found = line.words.filter((word) => heard.includes(word));
+    expect(found.length, `${voice} understood ${found.join(', ')}`).toBeGreaterThanOrEqual(Math.ceil(line.words.length * 0.75));
+    start += Math.ceil(duration) + 2;
+  }
+});
+
+test('my voice over a reel: a beat recorded with the microphone replaces the guide voice and the next beats move', async ({ page }) => {
+  test.setTimeout(900_000);
+  await page.goto('/studio/');
+  await page.getByRole('button', { name: 'Editor', exact: true }).first().click();
+  await page.waitForFunction(() => Boolean(window.studioRecorder));
+  const beats = await page.evaluate(async () => {
+    const api = window.studioRecorder!;
+    await api.call('set_project', { format: '9:16' });
+    const out = [];
+    for (const text of ['Hoy te cuento un dato curioso sobre el mar.', 'Las algas producen el oxígeno que respiras.']) {
+      out.push(await api.call('add_reel_beat', { text, scene: { template: 'icon-hero', title: 'Mar', icons: ['star'] } }));
+    }
+    return out.map((result) => ({ ok: result.ok, message: result.message }));
+  });
+  beats.forEach((beat) => expect(beat.ok, beat.message).toBe(true));
+  const voices = async () => ((await page.evaluate(() => window.studioRecorder!.getState())) as { clips: Array<{ id: string; kind: string; track: string; start: number; end: number }> }).clips.filter((clip) => clip.kind === 'audio' && clip.track === 'audio-3').sort((a, b) => a.start - b.start);
+  const before = await voices();
+  expect(before).toHaveLength(2);
+
+  await page.getByRole('button', { name: 'Audio', exact: true }).click();
+  const panel = page.getByTestId('record-over-reel');
+  await expect(panel.getByText('Quedan 2 tramos con la voz guia.', { exact: false })).toBeVisible();
+  await panel.getByRole('button', { name: 'Grabar este tramo' }).click();
+  await expect(panel.getByLabel('Teleprompter')).toContainText('dato curioso');
+  await expect(panel.getByText(/Grabando/)).toBeVisible({ timeout: 6000 });
+  await page.waitForTimeout(4000);
+  await panel.getByRole('button', { name: 'Terminar' }).click();
+  await expect(page.getByText(/Tu voz reemplazo ese tramo/)).toBeVisible({ timeout: 60_000 });
+  const after = await voices();
+  expect(after).toHaveLength(2);
+  // The first beat now has the recorded length; the second beat starts right where it ends.
+  expect(after[1].start).toBeCloseTo(after[0].end, 1);
+  expect(after[1].end - after[1].start).toBeCloseTo(before[1].end - before[1].start, 1);
+  await expect(panel.getByText('Quedan 1 tramos con la voz guia.', { exact: false })).toBeVisible();
+});

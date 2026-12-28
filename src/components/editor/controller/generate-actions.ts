@@ -3,7 +3,11 @@ import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type { PlayheadStore } from '../../../features/editor/hooks/playhead-store';
 import { synthesizeSpeech, type SpeakProgress } from '../../../core/speech/text-to-speech';
 import { type SfxSound } from '../../../core/audio/sfx-synth';
-import { runTool, type AgentEnv } from '../../../features/agent/tools';
+import { placeVoiceClip, runTool, type AgentEnv } from '../../../features/agent/tools';
+import { cleanRecording } from '../../../core/capture/voice-recorder';
+import { snapToFrame } from '../../../features/editor/model/timeline/time';
+import { retimeSpan } from '../../../features/editor/model/timeline/retime';
+import { clipEnd } from '../../../features/editor/model/timeline/timeline-utils';
 import type { EditorClip } from '../../../features/editor/types';
 
 export interface CreateGenerateActionsDeps {
@@ -76,6 +80,88 @@ export function createGenerateActions(deps: CreateGenerateActionsDeps) {
     }
   }
 
+  /** The user's own recorded voice: cleaned, evened out and placed on A3 Voz at the playhead. */
+  async function addRecordedVoice(recording: Blob) {
+    const env = agentEnvRef.current;
+    if (!env) {
+      return false;
+    }
+    setVoiceStatus(t('Limpiando tu voz...'));
+    try {
+      const { blob, duration } = await cleanRecording(recording, (done) => setVoiceStatus(t('Limpiando tu voz: {v0}%', { v0: Math.round(done * 100) })));
+      const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const name = t('Mi voz {v0}', { v0: stamp });
+      const clip = await createClipFromBlob(new File([blob], `${name}.wav`, { type: 'audio/wav' }), name, 'audio', false, duration);
+      const start = snapToFrame(playhead.get(), env.getState().fps);
+      const { placed } = placeVoiceClip(env, clip, start);
+      ensureToast(t('Tu voz quedo en {track} ({v0} s). Para subtitularla usa Subtitulos automaticos.', { track: placed.trackId === 'audio-3' ? 'A3 Voz' : placed.trackId, v0: duration.toFixed(1) }));
+      return true;
+    } catch (error) {
+      ensureToast(t('No fue posible agregar tu voz: {message}', { message: error instanceof Error ? error.message : String(error) }));
+      return false;
+    } finally {
+      setVoiceStatus(null);
+    }
+  }
+
+  /**
+   * The user's voice recorded over one beat made with a guide voice: it replaces that voice, and
+   * the beat (footage, graphics) stretches or shrinks to the new length; later beats move. One undo step.
+   */
+  async function recordOverBeat(voiceClipId: string, recording: Blob) {
+    const env = agentEnvRef.current;
+    if (!env) {
+      return false;
+    }
+    setVoiceStatus(t('Limpiando tu voz...'));
+    try {
+      const { blob, duration } = await cleanRecording(recording, (done) => setVoiceStatus(t('Limpiando tu voz: {v0}%', { v0: Math.round(done * 100) })));
+      const guide = env.getState().clips.find((clip) => clip.id === voiceClipId);
+      if (!guide) {
+        throw new Error(t('Ese tramo ya no esta en la timeline.'));
+      }
+      const name = t('Mi voz: {v0}', { v0: (guide.transcript?.words.map((word) => word.text).join(' ') ?? '').slice(0, 24) });
+      const recorded = await createClipFromBlob(new File([blob], `${name}.wav`, { type: 'audio/wav' }), name, 'audio', false, duration);
+      const state = env.getState();
+      const old = state.clips.find((clip) => clip.id === voiceClipId);
+      if (!old) {
+        throw new Error(t('Ese tramo ya no esta en la timeline.'));
+      }
+      const span = { start: old.startTime, end: clipEnd(old) };
+      const others = retimeSpan(state.clips.filter((clip) => clip.id !== old.id), span, duration);
+      const voice: EditorClip = { ...recorded, startTime: span.start, trackId: old.trackId, volume: old.volume, transcript: undefined };
+      env.commit({ clips: [...others, voice], select: [voice.id] });
+      ensureToast(t('Tu voz reemplazo ese tramo ({v0} s) y el video se ajusto.', { v0: duration.toFixed(1) }));
+      return true;
+    } catch (error) {
+      ensureToast(t('No fue posible agregar tu voz: {message}', { message: error instanceof Error ? error.message : String(error) }));
+      return false;
+    } finally {
+      setVoiceStatus(null);
+    }
+  }
+
+  /** Captions again from the recorded voices: each one is transcribed (Whisper, local), then auto captions. */
+  async function recaptionVoices(language: 'spanish' | 'english') {
+    const env = agentEnvRef.current;
+    if (!env) {
+      return;
+    }
+    const pending = env.getState().clips.filter((clip) => clip.kind === 'audio' && clip.trackId === 'audio-3' && !clip.transcript);
+    for (const [index, clip] of pending.entries()) {
+      setVoiceStatus(t('Transcribiendo tu voz: tramo {v0} de {total}', { v0: index + 1, total: pending.length }));
+      const result = await runTool('transcribe', { clipId: clip.id, language }, env);
+      if (!result.ok) {
+        setVoiceStatus(null);
+        ensureToast(t('No fue posible transcribir tu voz: {message}', { message: result.message }));
+        return;
+      }
+    }
+    setVoiceStatus(null);
+    const captions = await runTool('auto_captions', { look: 'word-pop' }, env);
+    ensureToast(captions.ok ? t('Subtitulos rehechos con tu voz.') : t('No fue posible hacer los subtitulos: {message}', { message: captions.message }));
+  }
+
   async function denoiseClip(clipId: string) {
     const env = agentEnvRef.current;
     if (!env) {
@@ -96,7 +182,7 @@ export function createGenerateActions(deps: CreateGenerateActionsDeps) {
     if (!env) {
       return;
     }
-    const result = await runTool('export_cover', { time: playhead, ...(title.trim() ? { title } : {}) }, env);
+    const result = await runTool('export_cover', { time: playhead.get(), ...(title.trim() ? { title } : {}) }, env);
     ensureToast(result.ok ? t('Portada descargada.') : t('No se pudo crear la portada: {message}', { message: result.message }));
   }
 
@@ -107,7 +193,7 @@ export function createGenerateActions(deps: CreateGenerateActionsDeps) {
       return;
     }
     setSfxBusy(true);
-    const result = await runTool('add_sfx', { sound, times: [playhead] }, env).finally(() => setSfxBusy(false));
+    const result = await runTool('add_sfx', { sound, times: [playhead.get()] }, env).finally(() => setSfxBusy(false));
     if (!result.ok) {
       ensureToast(t('No se pudo agregar el efecto: {message}', { message: result.message }));
     }
@@ -191,6 +277,9 @@ export function createGenerateActions(deps: CreateGenerateActionsDeps) {
     describeVoiceProgress,
     speakToClip,
     generateVoiceover,
+    addRecordedVoice,
+    recordOverBeat,
+    recaptionVoices,
     denoiseClip,
     downloadCover,
     addSoundEffect,

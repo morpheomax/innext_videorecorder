@@ -1,13 +1,17 @@
 import { t } from '../../i18n';
 /**
- * Voice-over from text: Spanish or English text to a WAV with a Piper neural voice, all in the browser.
- * Free and private: the text never leaves the device; the voice model is downloaded once.
+ * Voice-over from text: Spanish or English text to a WAV. Local voices (Piper, Kokoro) run in the
+ * browser, free and private: the text never leaves the device and each model is downloaded once.
+ * Voices from the user's own AI account (Gemini, OpenAI) are sent to that provider (cloud-voices.ts).
  */
 import { spanishPhonemes } from './spanish-phonemes';
 import { englishPhonemes, loadEnglishDictionary } from './english-phonemes';
+import { encodeWav } from './text-to-speech-wav';
+import { cloudSpeech, type VoiceTone } from './cloud-voices';
 import { DEFAULT_VOICE, voiceInfo, type SpeakRequest, type VoiceWorkerMessage } from './voices';
 
 export { DEFAULT_VOICE, VOICES } from './voices';
+export { encodeWav } from './text-to-speech-wav';
 
 /** Phoneme symbols per sentence for a voice (English loads its pronunciation dictionary first). */
 export async function textPhonemes(text: string, voiceId: string): Promise<string[][]> {
@@ -30,42 +34,29 @@ export class SpeakCancelled extends Error {
 /** Longest text spoken at once (characters). */
 export const MAX_SPEECH_CHARS = 5000;
 
-let worker: Worker | null = null;
+const workers = new Map<string, Worker>();
 let nextId = 1;
 
-function getWorker() {
-  worker ??= new Worker(new URL('./voice-worker.ts', import.meta.url), { type: 'module' });
+/** One worker per local engine (Piper and Kokoro keep their models loaded apart). */
+function getWorker(engine: string) {
+  let worker = workers.get(engine);
+  if (!worker) {
+    worker = engine === 'kokoro' ? new Worker(new URL('./kokoro-worker.ts', import.meta.url), { type: 'module' }) : new Worker(new URL('./voice-worker.ts', import.meta.url), { type: 'module' });
+    workers.set(engine, worker);
+  }
   return worker;
 }
 
-/** 16-bit PCM WAV from mono samples. */
-export function encodeWav(samples: Float32Array, sampleRate: number) {
-  const buffer = new ArrayBuffer(44 + samples.length * 2);
-  const view = new DataView(buffer);
-  const text = (offset: number, value: string) => [...value].forEach((char, index) => view.setUint8(offset + index, char.charCodeAt(0)));
-  text(0, 'RIFF');
-  view.setUint32(4, 36 + samples.length * 2, true);
-  text(8, 'WAVE');
-  text(12, 'fmt ');
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  text(36, 'data');
-  view.setUint32(40, samples.length * 2, true);
-  for (let index = 0; index < samples.length; index += 1) {
-    const value = Math.max(-1, Math.min(1, samples[index]));
-    view.setInt16(44 + index * 2, value < 0 ? value * 0x8000 : value * 0x7fff, true);
-  }
-  return new Blob([buffer], { type: 'audio/wav' });
-}
-
 /** Speaks `text` and returns a WAV blob with its length in seconds. */
-export function synthesizeSpeech(text: string, options: { voice?: string; speed?: number } = {}, onProgress?: (progress: SpeakProgress) => void, signal?: AbortSignal) {
+export function synthesizeSpeech(text: string, options: { voice?: string; speed?: number; tone?: VoiceTone } = {}, onProgress?: (progress: SpeakProgress) => void, signal?: AbortSignal) {
   const voiceId = options.voice ?? DEFAULT_VOICE;
+  const voice = voiceInfo(voiceId);
+  if (voice.engine === 'gemini' || voice.engine === 'openai') {
+    onProgress?.({ phase: 'loading' });
+    return cloudSpeech(text.slice(0, MAX_SPEECH_CHARS), voice, { speed: options.speed, tone: options.tone }, signal).catch((error: unknown) => {
+      throw signal?.aborted ? new SpeakCancelled() : error;
+    });
+  }
   return textPhonemes(text.slice(0, MAX_SPEECH_CHARS), voiceId).then((all) => speakSentences(all.filter((sentence) => sentence.some((symbol) => /\p{L}/u.test(symbol))), voiceId, options.speed ?? 1, onProgress, signal));
 }
 
@@ -76,7 +67,8 @@ function speakSentences(sentences: string[][], voiceId: string, speed: number, o
       return;
     }
     const id = nextId++;
-    const target = getWorker();
+    const voice = voiceInfo(voiceId);
+    const target = getWorker(voice.engine);
     const cleanup = () => {
       target.removeEventListener('message', onMessage);
       signal?.removeEventListener('abort', onAbort);
@@ -84,8 +76,8 @@ function speakSentences(sentences: string[][], voiceId: string, speed: number, o
     const onAbort = () => {
       cleanup();
       target.terminate();
-      if (worker === target) {
-        worker = null;
+      if (workers.get(voice.engine) === target) {
+        workers.delete(voice.engine);
       }
       reject(new SpeakCancelled());
     };
@@ -112,7 +104,7 @@ function speakSentences(sentences: string[][], voiceId: string, speed: number, o
     }
     target.addEventListener('message', onMessage);
     signal?.addEventListener('abort', onAbort, { once: true });
-    const request: SpeakRequest = { type: 'speak', id, voice: voiceInfo(voiceId), sentences, speed };
+    const request: SpeakRequest = { type: 'speak', id, voice, sentences, speed };
     target.postMessage(request);
   });
 }

@@ -1665,6 +1665,9 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
   const {
     speakToClip,
     generateVoiceover,
+    addRecordedVoice,
+    recordOverBeat,
+    recaptionVoices,
     denoiseClip,
     downloadCover,
     addSoundEffect,
@@ -1981,7 +1984,7 @@ export default function StudioEditor({ initialAsset, sessionKey, onBackToStudio 
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <div className="flex min-h-0 flex-1 overflow-hidden border-b border-white/[0.07]">
-            <EditorSidebar {...{ activeSidebarSection, addAdjustmentLayer, addAutoCaptions, addCaptionClip, addEffectToSelected, addMotionClip, addNotoSticker, addReelKit, addScene3DClip, addSoundEffect, addTextClip, agentEnvRef, aiPointer, applyCaptionStyleToAll, applyClipTransition, applyDissolveToTrack, applyVideoStyle, autoSoundEffects, canvasRef, captionDraft, clearDropIndicator, clips, deleteProject, draggedLibraryClipIdRef, ensureToast, exportProjectFile, exportSubtitles, fileInputRef, generateVoiceover, getTrackDefinition, importLottieFile, importProjectFile, importSubtitles, insertPoolEntryAtPlayhead, loadProject, mediaPool, openSidebarSection, playhead, poolUsage, projectFileInputRef, projectFormat, projects, removeFillerWords, removePoolEntry, removeTranscriptWords, savingProject, scopesOpen, seekTo, selectedClip, selectedClipId, selectedClipIds, setAiRegion, setCaptionDraft, setPickingRegion, setScopesOpen, setSelectedClipId, setSidebarExpanded, setSpeechOptions, setTextDraft, sfxBusy, sidebarExpanded, sidebarSections, speechJob, speechOptions, stickerBusy, textDraft, toggleClipReverse, transcribeSpeech, transcriptWords, updateClip, voiceAbortRef, voiceStatus }} />
+            <EditorSidebar {...{ activeSidebarSection, addAdjustmentLayer, addRecordedVoice, recordOverBeat, recaptionVoices, addAutoCaptions, addCaptionClip, addEffectToSelected, addMotionClip, addNotoSticker, addReelKit, addScene3DClip, addSoundEffect, addTextClip, agentEnvRef, aiPointer, applyCaptionStyleToAll, applyClipTransition, applyDissolveToTrack, applyVideoStyle, autoSoundEffects, canvasRef, captionDraft, clearDropIndicator, clips, deleteProject, draggedLibraryClipIdRef, ensureToast, exportProjectFile, exportSubtitles, fileInputRef, generateVoiceover, getTrackDefinition, importLottieFile, importProjectFile, importSubtitles, insertPoolEntryAtPlayhead, loadProject, mediaPool, openSidebarSection, playhead, poolUsage, projectFileInputRef, projectFormat, projects, removeFillerWords, removePoolEntry, removeTranscriptWords, savingProject, scopesOpen, seekTo, selectedClip, selectedClipId, selectedClipIds, setAiRegion, setCaptionDraft, setPickingRegion, setScopesOpen, setSelectedClipId, setSidebarExpanded, setSpeechOptions, setTextDraft, sfxBusy, sidebarExpanded, sidebarSections, speechJob, speechOptions, stickerBusy, textDraft, toggleClipReverse, transcribeSpeech, transcriptWords, updateClip, voiceAbortRef, voiceStatus }} />
             <section className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-[#0b0c0f]">
               <div className="flex min-h-0 min-w-0 flex-1 flex-col p-3 xl:p-4">
                 <div className="mb-3 flex flex-wrap items-center gap-2">

@@ -21,7 +21,7 @@ import { CAPTION_STYLE, TEXT_TEMPLATES } from '../editor/model/look/presets';
 import { ELEMENT_ANIMATIONS, ELEMENT_LOOPS, hasTextAnimation, TEXT_ANIMATION_PRESETS, TEXT_ANIMATION_STYLES, TEXT_HIGHLIGHT_MODES, TEXT_LOOP_PRESETS } from '../editor/model/motion/motion';
 import { normalizeScene3D, SCENE3D_FACES, SCENE3D_HATS, SCENE3D_LIGHTS, SCENE3D_PROPS, SCENE3D_STYLES, SCENE3D_WORLDS } from '../editor/model/motion/scene3d';
 import { estimateWordTimings } from '../../core/speech/spanish-phonemes';
-import { VOICES, voiceInfo } from '../../core/speech/voices';
+import { isLocalVoice, VOICES, voiceInfo } from '../../core/speech/voices';
 import { REEL_GUIDE, STORY_GUIDE } from './story-guide';
 import type { StockOrientation, StockSearch, StockVideo } from '../../core/stock/stock';
 import { buildReelKit, createMotionClip, createScene3DClip, MOTION_TEMPLATES, type MotionTemplateParams } from '../editor/model/motion/motion-templates';
@@ -267,6 +267,29 @@ async function placeSfx(state: AgentState, env: AgentEnv, events: SfxEvent[], na
   }
   clips = clips.sort(sortClips);
   return { clips, placed };
+}
+
+/** The voice argument, as the agent reads it: free local voices first, the user's AI voices only on request. */
+const VOICE_ARG_DESCRIPTION = `Voice (pick male or female as the user asked). Free, in the browser: ${VOICES.filter(isLocalVoice)
+  .map((voice) => `${voice.id} (${voice.label})`)
+  .join(', ')}. Kokoro voices sound the most natural. With the user's own AI key, only if they ask for it: ${VOICES.filter((voice) => !isLocalVoice(voice))
+  .map((voice) => voice.id)
+  .join(', ')} (":en" = English). Default ${VOICES[0].id}.`;
+
+/**
+ * Puts a voice clip (generated or recorded) at `start`, on A3 Voz when it is free there, else on
+ * another free audio track. One undo step; the clip is selected.
+ */
+export function placeVoiceClip(env: AgentEnv, voice: EditorClip, start: number, trackId?: unknown) {
+  const state = env.getState();
+  const length = clipEnd({ ...voice, startTime: 0 });
+  const voiceTrack = state.tracks.find((track) => track.id === 'audio-3');
+  const voiceFree = voiceTrack && !state.lockedTrackIds.includes(voiceTrack.id) && !state.clips.some((clip) => clip.trackId === voiceTrack.id && clip.startTime < start + length - 1e-6 && clipEnd(clip) > start + 1e-6);
+  const clip: EditorClip = { ...voice, startTime: start, trackId: '' };
+  clip.trackId = resolveTrack(state, 'audio', trackId ?? (voiceFree ? 'audio-3' : undefined), start, length);
+  const { clips, placed, adjusted } = placeNew(state, clip);
+  env.commit({ clips, select: [placed.id] });
+  return { placed, adjusted, length, state };
 }
 
 function resolveTrack(state: AgentState, kind: EditorClip['kind'], requested: unknown, start: number, length: number, addTrack?: () => string) {
@@ -1744,8 +1767,8 @@ export const AGENT_TOOLS: AgentTool[] = [
       properties: {
         text: { type: 'string', description: 'What to say, in the language of the voice (up to 5000 characters).' },
         start: time('Timeline start. Default: playhead.'),
-        speed: { type: 'number', minimum: 0.5, maximum: 2, description: 'Speaking speed: 1 normal, 1.1 a bit faster (good for shorts).' },
-        voice: { type: 'string', enum: VOICES.map((voice) => voice.id), description: `Voice: ${VOICES.map((voice) => `${voice.id} (${voice.label})`).join(', ')}. Default ${VOICES[0].id}.` },
+        speed: { type: 'number', minimum: 0.5, maximum: 2, description: 'Speaking speed: 1 normal (sounds most natural, use it by default), 1.05 a touch faster.' },
+        voice: { type: 'string', enum: VOICES.map((voice) => voice.id), description: VOICE_ARG_DESCRIPTION },
         trackId: { type: 'string' },
       },
       required: ['text'],
@@ -1759,15 +1782,9 @@ export const AGENT_TOOLS: AgentTool[] = [
       const before = env.getState();
       const start = snapToFrame(args.start === undefined ? before.playhead : seconds(args.start, before.fps, 'start'), before.fps);
       const spoken = await env.speak(text, { speed: typeof args.speed === 'number' ? args.speed : undefined, voice: args.voice as string | undefined });
-      const state = env.getState();
-      const length = clipEnd({ ...spoken, startTime: 0 });
-      const voiceTrack = state.tracks.find((track) => track.id === 'audio-3');
-      const voiceFree = voiceTrack && !state.lockedTrackIds.includes(voiceTrack.id) && !state.clips.some((clip) => clip.trackId === voiceTrack.id && clip.startTime < start + length - 1e-6 && clipEnd(clip) > start + 1e-6);
       // The words are known: captions can be made right away (auto_captions), no transcription needed.
-      const clip: EditorClip = { ...spoken, startTime: start, trackId: '', transcript: { language: voiceInfo(String(args.voice ?? VOICES[0].id)).language === 'en' ? 'english' : 'spanish', model: 'voice-text', words: estimateWordTimings(text, spoken.duration) } };
-      clip.trackId = resolveTrack(state, 'audio', args.trackId ?? (voiceFree ? 'audio-3' : undefined), start, length);
-      const { clips, placed, adjusted } = placeNew(state, clip);
-      env.commit({ clips, select: [placed.id] });
+      const transcript: EditorClip['transcript'] = { language: voiceInfo(String(args.voice ?? VOICES[0].id)).language === 'en' ? 'english' : 'spanish', model: 'voice-text', words: estimateWordTimings(text, spoken.duration) };
+      const { placed, adjusted, length, state } = placeVoiceClip(env, { ...spoken, transcript }, start, args.trackId);
       return {
         ok: true,
         message: `Voice-over (${length.toFixed(1)} s) added on ${placed.trackId} at ${formatTimecode(placed.startTime, state.fps)}${adjusted ? ' (moved to the nearest free spot)' : ''}.`,
@@ -1937,8 +1954,8 @@ export const AGENT_TOOLS: AgentTool[] = [
           description: 'Optional: an animated graphic of a browser window, drawn inside the video during this beat, showing what the explained code renders (no real page is created).',
         },
         start: time('Default: right after the last voice-over on the voice track (or 0).'),
-        speed: { type: 'number', minimum: 0.5, maximum: 2, description: 'Voice speed, default 1.1 (shorts).' },
-        voice: { type: 'string', enum: VOICES.map((voice) => voice.id), description: `Voice: ${VOICES.map((voice) => `${voice.id} (${voice.label})`).join(', ')}. Default ${VOICES[0].id}.` },
+        speed: { type: 'number', minimum: 0.5, maximum: 2, description: 'Voice speed, default 1 (natural; faster sounds robotic).' },
+        voice: { type: 'string', enum: VOICES.map((voice) => voice.id), description: VOICE_ARG_DESCRIPTION },
       },
       required: ['text'],
       additionalProperties: false,
@@ -1958,7 +1975,7 @@ export const AGENT_TOOLS: AgentTool[] = [
       const start = snapToFrame(args.start === undefined ? voiceEnd : seconds(args.start, first.fps, 'start'), first.fps);
       const orientation: StockOrientation = first.format === '9:16' || first.format === '4:5' ? 'portrait' : first.format === '1:1' ? 'square' : 'landscape';
       // Voice and footage are fetched before anything is committed.
-      const spoken = await env.speak(text, { speed: typeof args.speed === 'number' ? args.speed : 1.1, voice: args.voice as string | undefined });
+      const spoken = await env.speak(text, { speed: typeof args.speed === 'number' ? args.speed : 1, voice: args.voice as string | undefined });
       const length = clipEnd({ ...spoken, startTime: 0 });
       // Short clips only (a 2-minute video is a talk, not a shot); a failed search or download
       // never stops the reel: the next match is tried, and at worst the beat goes without footage.

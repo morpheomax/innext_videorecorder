@@ -1,8 +1,13 @@
 import { t } from '../../i18n';
 /** Text-to-speech voices offered in the editor (no heavy imports: safe for the UI bundle). */
 
+export type VoiceEngine = 'piper' | 'kokoro' | 'gemini' | 'openai';
+
 export interface VoiceInfo {
   id: string;
+  /** What makes the voice: Piper or Kokoro in the browser, or the user's own AI account. */
+  engine: VoiceEngine;
+  gender: 'male' | 'female';
   label: string;
   /** Base URL of the .onnx and .onnx.json files (Hugging Face, rhasspy/piper-voices). */
   url: string;
@@ -21,9 +26,16 @@ export interface VoiceInfo {
   credit?: string;
 }
 
+/** Kokoro-82M v1.0 (Apache-2.0): one shared model, a small style file per voice. */
+const KOKORO_BASE = 'https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main';
+export const KOKORO_MODEL_URL = `${KOKORO_BASE}/onnx/model_quantized.onnx`;
+export const KOKORO_MODEL_MB = 92;
+
 export const VOICES: VoiceInfo[] = [
   {
     id: 'es_MX-claude-high',
+    engine: 'piper',
+    gender: 'male',
     label: t('Latino · hombre'),
     url: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/es/es_MX/claude/high/es_MX-claude-high',
     sizeMb: 63,
@@ -33,6 +45,8 @@ export const VOICES: VoiceInfo[] = [
   },
   {
     id: 'es_AR-daniela-high',
+    engine: 'piper',
+    gender: 'female',
     label: t('Argentina · mujer'),
     url: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/es/es_AR/daniela/high/es_AR-daniela-high',
     sizeMb: 114,
@@ -43,7 +57,9 @@ export const VOICES: VoiceInfo[] = [
   },
   {
     id: 'es_ES-sharvard-medium-F',
-    label: t('España · mujer'),
+    engine: 'piper',
+    gender: 'female',
+    label: t('España · mujer (básica)'),
     url: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/es/es_ES/sharvard/medium/es_ES-sharvard-medium',
     sizeMb: 77,
     license: 'CC BY 3.0',
@@ -54,7 +70,9 @@ export const VOICES: VoiceInfo[] = [
   },
   {
     id: 'es_ES-davefx-medium',
-    label: t('España · hombre'),
+    engine: 'piper',
+    gender: 'male',
+    label: t('España · hombre (básica)'),
     url: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/es/es_ES/davefx/medium/es_ES-davefx-medium',
     sizeMb: 63,
     license: 'CC0',
@@ -62,16 +80,9 @@ export const VOICES: VoiceInfo[] = [
     dialect: 'spain',
   },
   {
-    id: 'en_US-joe-medium',
-    label: t('Inglés EE. UU. · hombre'),
-    url: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/joe/medium/en_US-joe-medium',
-    sizeMb: 63,
-    license: 'CC0',
-    language: 'en',
-    dialect: 'en-us',
-  },
-  {
     id: 'en_US-ljspeech-high',
+    engine: 'piper',
+    gender: 'female',
     label: t('Inglés EE. UU. · mujer'),
     url: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ljspeech/high/en_US-ljspeech-high',
     sizeMb: 114,
@@ -80,8 +91,32 @@ export const VOICES: VoiceInfo[] = [
     dialect: 'en-gb',
   },
   {
+    id: 'en_GB-cori-high',
+    engine: 'piper',
+    gender: 'female',
+    label: t('Inglés británico · mujer'),
+    url: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/cori/high/en_GB-cori-high',
+    sizeMb: 114,
+    license: t('Dominio público'),
+    language: 'en',
+    dialect: 'en-gb',
+  },
+  {
+    id: 'en_US-joe-medium',
+    engine: 'piper',
+    gender: 'male',
+    label: t('Inglés EE. UU. · hombre (básica)'),
+    url: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/joe/medium/en_US-joe-medium',
+    sizeMb: 63,
+    license: 'CC0',
+    language: 'en',
+    dialect: 'en-us',
+  },
+  {
     id: 'en_US-norman-medium',
-    label: t('Inglés EE. UU. · hombre (narrador)'),
+    engine: 'piper',
+    gender: 'male',
+    label: t('Inglés EE. UU. · hombre, narrador (básica)'),
     url: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/norman/medium/en_US-norman-medium',
     sizeMb: 63,
     license: t('Dominio público'),
@@ -89,13 +124,257 @@ export const VOICES: VoiceInfo[] = [
     dialect: 'en-gb',
   },
   {
-    id: 'en_GB-cori-high',
-    label: t('Inglés británico · mujer'),
-    url: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_GB/cori/high/en_GB-cori-high',
-    sizeMb: 114,
-    license: t('Dominio público'),
+    id: 'kokoro:ef_dora',
+    engine: 'kokoro',
+    gender: 'female',
+    label: t('Español · mujer (Kokoro)'),
+    url: `${KOKORO_BASE}/voices/ef_dora.bin`,
+    sizeMb: KOKORO_MODEL_MB,
+    license: 'Apache-2.0',
+    language: 'es',
+    dialect: 'latam',
+  },
+  {
+    id: 'kokoro:em_alex',
+    engine: 'kokoro',
+    gender: 'male',
+    label: t('Español · hombre (Kokoro)'),
+    url: `${KOKORO_BASE}/voices/em_alex.bin`,
+    sizeMb: KOKORO_MODEL_MB,
+    license: 'Apache-2.0',
+    language: 'es',
+    dialect: 'latam',
+  },
+  {
+    id: 'kokoro:em_santa',
+    engine: 'kokoro',
+    gender: 'male',
+    label: t('Español · hombre 2 (Kokoro)'),
+    url: `${KOKORO_BASE}/voices/em_santa.bin`,
+    sizeMb: KOKORO_MODEL_MB,
+    license: 'Apache-2.0',
+    language: 'es',
+    dialect: 'latam',
+  },
+  {
+    id: 'kokoro:af_heart',
+    engine: 'kokoro',
+    gender: 'female',
+    label: t('Inglés EE. UU. · mujer (Kokoro)'),
+    url: `${KOKORO_BASE}/voices/af_heart.bin`,
+    sizeMb: KOKORO_MODEL_MB,
+    license: 'Apache-2.0',
+    language: 'en',
+    dialect: 'en-us',
+  },
+  {
+    id: 'kokoro:af_bella',
+    engine: 'kokoro',
+    gender: 'female',
+    label: t('Inglés EE. UU. · mujer 2 (Kokoro)'),
+    url: `${KOKORO_BASE}/voices/af_bella.bin`,
+    sizeMb: KOKORO_MODEL_MB,
+    license: 'Apache-2.0',
+    language: 'en',
+    dialect: 'en-us',
+  },
+  {
+    id: 'kokoro:am_michael',
+    engine: 'kokoro',
+    gender: 'male',
+    label: t('Inglés EE. UU. · hombre (Kokoro)'),
+    url: `${KOKORO_BASE}/voices/am_michael.bin`,
+    sizeMb: KOKORO_MODEL_MB,
+    license: 'Apache-2.0',
+    language: 'en',
+    dialect: 'en-us',
+  },
+  {
+    id: 'kokoro:bm_george',
+    engine: 'kokoro',
+    gender: 'male',
+    label: t('Inglés británico · hombre (Kokoro)'),
+    url: `${KOKORO_BASE}/voices/bm_george.bin`,
+    sizeMb: KOKORO_MODEL_MB,
+    license: 'Apache-2.0',
     language: 'en',
     dialect: 'en-gb',
+  },
+  {
+    id: 'gemini:Kore',
+    engine: 'gemini',
+    gender: 'female',
+    label: t('Español · mujer · Kore (Gemini)'),
+    url: '',
+    sizeMb: 0,
+    license: t('Tu cuenta de Gemini'),
+    language: 'es',
+    dialect: 'latam',
+  },
+  {
+    id: 'gemini:Aoede',
+    engine: 'gemini',
+    gender: 'female',
+    label: t('Español · mujer · Aoede (Gemini)'),
+    url: '',
+    sizeMb: 0,
+    license: t('Tu cuenta de Gemini'),
+    language: 'es',
+    dialect: 'latam',
+  },
+  {
+    id: 'gemini:Puck',
+    engine: 'gemini',
+    gender: 'male',
+    label: t('Español · hombre · Puck (Gemini)'),
+    url: '',
+    sizeMb: 0,
+    license: t('Tu cuenta de Gemini'),
+    language: 'es',
+    dialect: 'latam',
+  },
+  {
+    id: 'gemini:Charon',
+    engine: 'gemini',
+    gender: 'male',
+    label: t('Español · hombre · Charon (Gemini)'),
+    url: '',
+    sizeMb: 0,
+    license: t('Tu cuenta de Gemini'),
+    language: 'es',
+    dialect: 'latam',
+  },
+  {
+    id: 'gemini:Kore:en',
+    engine: 'gemini',
+    gender: 'female',
+    label: t('Inglés · mujer · Kore (Gemini)'),
+    url: '',
+    sizeMb: 0,
+    license: t('Tu cuenta de Gemini'),
+    language: 'en',
+    dialect: 'en-us',
+  },
+  {
+    id: 'gemini:Aoede:en',
+    engine: 'gemini',
+    gender: 'female',
+    label: t('Inglés · mujer · Aoede (Gemini)'),
+    url: '',
+    sizeMb: 0,
+    license: t('Tu cuenta de Gemini'),
+    language: 'en',
+    dialect: 'en-us',
+  },
+  {
+    id: 'gemini:Puck:en',
+    engine: 'gemini',
+    gender: 'male',
+    label: t('Inglés · hombre · Puck (Gemini)'),
+    url: '',
+    sizeMb: 0,
+    license: t('Tu cuenta de Gemini'),
+    language: 'en',
+    dialect: 'en-us',
+  },
+  {
+    id: 'gemini:Charon:en',
+    engine: 'gemini',
+    gender: 'male',
+    label: t('Inglés · hombre · Charon (Gemini)'),
+    url: '',
+    sizeMb: 0,
+    license: t('Tu cuenta de Gemini'),
+    language: 'en',
+    dialect: 'en-us',
+  },
+  {
+    id: 'openai:nova',
+    engine: 'openai',
+    gender: 'female',
+    label: t('Español · mujer · Nova (OpenAI)'),
+    url: '',
+    sizeMb: 0,
+    license: t('Tu cuenta de OpenAI'),
+    language: 'es',
+    dialect: 'latam',
+  },
+  {
+    id: 'openai:coral',
+    engine: 'openai',
+    gender: 'female',
+    label: t('Español · mujer · Coral (OpenAI)'),
+    url: '',
+    sizeMb: 0,
+    license: t('Tu cuenta de OpenAI'),
+    language: 'es',
+    dialect: 'latam',
+  },
+  {
+    id: 'openai:onyx',
+    engine: 'openai',
+    gender: 'male',
+    label: t('Español · hombre · Onyx (OpenAI)'),
+    url: '',
+    sizeMb: 0,
+    license: t('Tu cuenta de OpenAI'),
+    language: 'es',
+    dialect: 'latam',
+  },
+  {
+    id: 'openai:ash',
+    engine: 'openai',
+    gender: 'male',
+    label: t('Español · hombre · Ash (OpenAI)'),
+    url: '',
+    sizeMb: 0,
+    license: t('Tu cuenta de OpenAI'),
+    language: 'es',
+    dialect: 'latam',
+  },
+  {
+    id: 'openai:nova:en',
+    engine: 'openai',
+    gender: 'female',
+    label: t('Inglés · mujer · Nova (OpenAI)'),
+    url: '',
+    sizeMb: 0,
+    license: t('Tu cuenta de OpenAI'),
+    language: 'en',
+    dialect: 'en-us',
+  },
+  {
+    id: 'openai:coral:en',
+    engine: 'openai',
+    gender: 'female',
+    label: t('Inglés · mujer · Coral (OpenAI)'),
+    url: '',
+    sizeMb: 0,
+    license: t('Tu cuenta de OpenAI'),
+    language: 'en',
+    dialect: 'en-us',
+  },
+  {
+    id: 'openai:onyx:en',
+    engine: 'openai',
+    gender: 'male',
+    label: t('Inglés · hombre · Onyx (OpenAI)'),
+    url: '',
+    sizeMb: 0,
+    license: t('Tu cuenta de OpenAI'),
+    language: 'en',
+    dialect: 'en-us',
+  },
+  {
+    id: 'openai:ash:en',
+    engine: 'openai',
+    gender: 'male',
+    label: t('Inglés · hombre · Ash (OpenAI)'),
+    url: '',
+    sizeMb: 0,
+    license: t('Tu cuenta de OpenAI'),
+    language: 'en',
+    dialect: 'en-us',
   },
 ];
 
@@ -105,6 +384,11 @@ export const DEFAULT_ENGLISH_VOICE = 'en_US-joe-medium';
 /** The first voice for the interface language (English UI -> an English voice). */
 export function defaultVoiceFor(locale: 'es' | 'en') {
   return locale === 'en' ? DEFAULT_ENGLISH_VOICE : DEFAULT_VOICE;
+}
+
+/** Whether a voice runs in the browser (free) or on the user's AI account. */
+export function isLocalVoice(voice: VoiceInfo) {
+  return voice.engine === 'piper' || voice.engine === 'kokoro';
 }
 
 export function voiceInfo(id: string) {
@@ -120,6 +404,8 @@ export interface SpeakRequest {
   sentences: string[][];
   /** Speaking speed: 1 normal, higher is faster. */
   speed: number;
+  /** Rhythm variation (Piper noise_w); the voice's own value when not given. */
+  noiseW?: number;
 }
 
 export type VoiceWorkerMessage =

@@ -7,7 +7,8 @@ import { getLocale, t } from '../../../i18n';
  * Every step is one undo step either way.
  */
 import { VIDEO_STYLES } from '../../../features/editor/model/motion/video-styles';
-import { VOICES, defaultVoiceFor } from '../../../core/speech/voices';
+import { defaultVoiceFor } from '../../../core/speech/voices';
+import { OWN_VOICE, VoiceSelect } from './VoiceSelect';
 import { buildReelRequest, REEL_VISUALS, type ReelVisual } from '../../../features/agent/reel-request';
 import type { StudioFormat } from '../../../core/compositor/stream-compositor';
 import { useEffect, useRef, useState } from 'react';
@@ -15,6 +16,7 @@ import { extractScript, parseAnswer, rollbackScript, timelineSignature, type Scr
 import { applyFixes, checkScript, type ScriptCheck, type StepFix, type StepIssue } from '../../../features/agent/script-check';
 import { AgentStopped, buildTaskMessage, LLM_PROVIDERS, runEditingAgent, type AgentEvent, type AgentFocus, type FrameRegion, type LlmProvider, type LlmSettings } from '../../../features/agent/llm';
 import { buildAgentPrompt } from '../../../features/agent/prompt';
+import { loadSettings, saveSettings, type StoredSettings } from '../../../features/agent/llm-settings';
 import { AGENT_TOOLS, type AgentState } from '../../../features/agent/tools';
 
 /** What the user can point at for the request: selected clips, the in/out range, a frame region. */
@@ -48,7 +50,6 @@ const SUGGESTIONS = [
   { label: t('Mejores momentos'), text: t('Deja solo los 30 segundos mas interesantes de lo que se dice, para un short.') },
 ];
 
-const SETTINGS_KEY = 'studio-recorder:ai-settings';
 
 /** Chats the copy/paste mode can open; the user picks one, none is preferred. */
 const CHAT_TARGETS = {
@@ -57,25 +58,6 @@ const CHAT_TARGETS = {
   chatgpt: { label: t('ChatGPT'), host: 'chatgpt.com', url: 'https://chatgpt.com/' },
 } as const;
 type ChatTarget = keyof typeof CHAT_TARGETS;
-
-interface StoredSettings {
-  provider: LlmProvider;
-  model: string;
-  remember: boolean;
-  apiKey?: string;
-}
-
-function loadSettings(): StoredSettings {
-  try {
-    const stored = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null') as StoredSettings | null;
-    if (stored?.provider && LLM_PROVIDERS[stored.provider]) {
-      return stored;
-    }
-  } catch {
-    // Ignore a broken entry.
-  }
-  return { provider: 'claude', model: LLM_PROVIDERS.claude.models[0].id, remember: false };
-}
 
 const toolTitle = (name: string) => AGENT_TOOLS.find((tool) => tool.name === name)?.title ?? name;
 
@@ -154,7 +136,7 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
   const [useClips, setUseClips] = useState(true);
   const [useRange, setUseRange] = useState(true);
 
-  const reelRequest = reelIdea.trim() ? buildReelRequest({ idea: reelIdea, seconds: reelSeconds, format: reelFormat, style: reelStyle || undefined, voice: reelVoice, visual: reelVisual }) : '';
+  const reelRequest = reelIdea.trim() ? buildReelRequest({ idea: reelIdea, seconds: reelSeconds, format: reelFormat, style: reelStyle || undefined, voice: reelVoice === OWN_VOICE ? defaultVoiceFor(getLocale()) : reelVoice, visual: reelVisual }) : '';
   const creating = task === 'create';
   /** What the AI is asked: the built request when creating, the typed one when editing. */
   const ask = creating ? reelRequest : request;
@@ -175,11 +157,7 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
   }, []);
 
   useEffect(() => {
-    const value: StoredSettings = { ...settings, ...(settings.remember && apiKey ? { apiKey } : {}) };
-    if (!settings.remember) {
-      delete value.apiKey;
-    }
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(value));
+    saveSettings(settings, apiKey);
   }, [settings, apiKey]);
 
   useEffect(() => () => controllerRef.current?.abort(), []);
@@ -396,13 +374,7 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
                 </option>
               ))}
             </select>
-            <select className="ui-select h-8 w-full text-xs" value={reelVoice} onChange={(event) => setReelVoice(event.target.value)} aria-label={t('Voz del video')} title={t('Voz natural que lee el guion (se genera en tu navegador, gratis)')}>
-              {VOICES.map((entry) => (
-                <option key={entry.id} value={entry.id}>
-                  {t('Voz:')} {entry.label}
-                </option>
-              ))}
-            </select>
+            <VoiceSelect value={reelVoice} onChange={setReelVoice} allowOwnVoice label={t('Voz del video')} />
           </div>
           {reelRequest ? (
             <details className="text-[11px] text-zinc-400">
@@ -605,7 +577,7 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
           ) : null}
           {report && creating ? (
             <p className={['rounded-md border px-2 py-1.5 text-[11px] leading-4', report.ok ? 'border-emerald-400/30 text-emerald-100' : 'border-orange-400/40 text-orange-100'].join(' ')} role="status">
-              {report.ok ? t('Listo: el video esta en la timeline. Dale ▶ para verlo y usa Exportar para descargarlo. La portada y el texto para redes se descargaron aparte.') : t('Se detuvo en el paso {v0}: {v1} Lo hecho hasta ahi quedo en la timeline; puedes pedirle a tu chat que corrija ese paso.', { v0: report.completed + 1, v1: report.results[report.results.length - 1]?.message ?? '' })}
+              {report.ok && reelVoice === OWN_VOICE ? t('Listo: el video esta en la timeline con una voz guia. Ahora ve a Audio → Grabar mi voz sobre el reel y graba cada tramo; el video se ajusta a lo que dures.') : report.ok ? t('Listo: el video esta en la timeline. Dale ▶ para verlo y usa Exportar para descargarlo. La portada y el texto para redes se descargaron aparte.') : t('Se detuvo en el paso {v0}: {v1} Lo hecho hasta ahi quedo en la timeline; puedes pedirle a tu chat que corrija ese paso.', { v0: report.completed + 1, v1: report.results[report.results.length - 1]?.message ?? '' })}
             </p>
           ) : null}
           {report && !report.ok && report.completed > 0 && !rolledBack ? (

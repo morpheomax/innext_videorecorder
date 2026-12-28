@@ -62,6 +62,9 @@ export interface EditorSidebarProps {
   exportSubtitles: (format: "srt" | "vtt") => void;
   fileInputRef: RefObject<HTMLInputElement | null>;
   generateVoiceover: (text: string, speed: number, voice: string) => Promise<void>;
+  addRecordedVoice: (recording: Blob) => Promise<boolean>;
+  recordOverBeat: (voiceClipId: string, recording: Blob) => Promise<boolean>;
+  recaptionVoices: (language: 'spanish' | 'english') => Promise<void>;
   getTrackDefinition: (trackId: EditorTrackId) => EditorTrackDefinition;
   importLottieFile: (file: File) => Promise<void>;
   importProjectFile: (file: File) => Promise<void>;
@@ -109,7 +112,12 @@ export interface EditorSidebarProps {
 
 /** Left side of the editor: the section rail and the open panel (media, audio, text, motion, captions, transcript, transitions, effects, AI, projects). */
 export function EditorSidebar(props: EditorSidebarProps) {
-  const { activeSidebarSection, addAdjustmentLayer, addAutoCaptions, addCaptionClip, addEffectToSelected, addMotionClip, addNotoSticker, addReelKit, addScene3DClip, addSoundEffect, addTextClip, agentEnvRef, aiPointer, applyCaptionStyleToAll, applyClipTransition, applyDissolveToTrack, applyVideoStyle, autoSoundEffects, canvasRef, captionDraft, clearDropIndicator, clips, deleteProject, draggedLibraryClipIdRef, ensureToast, exportProjectFile, exportSubtitles, fileInputRef, generateVoiceover, getTrackDefinition, importLottieFile, importProjectFile, importSubtitles, insertPoolEntryAtPlayhead, loadProject, mediaPool, openSidebarSection, playhead, poolUsage, projectFileInputRef, projectFormat, projects, removeFillerWords, removePoolEntry, removeTranscriptWords, savingProject, scopesOpen, seekTo, selectedClip, selectedClipId, selectedClipIds, setAiRegion, setCaptionDraft, setPickingRegion, setScopesOpen, setSelectedClipId, setSidebarExpanded, setSpeechOptions, setTextDraft, sfxBusy, sidebarExpanded, sidebarSections, speechJob, speechOptions, stickerBusy, textDraft, toggleClipReverse, transcribeSpeech, transcriptWords, updateClip, voiceAbortRef, voiceStatus } = props;
+  const { activeSidebarSection, addAdjustmentLayer, addRecordedVoice, recordOverBeat, recaptionVoices, addAutoCaptions, addCaptionClip, addEffectToSelected, addMotionClip, addNotoSticker, addReelKit, addScene3DClip, addSoundEffect, addTextClip, agentEnvRef, aiPointer, applyCaptionStyleToAll, applyClipTransition, applyDissolveToTrack, applyVideoStyle, autoSoundEffects, canvasRef, captionDraft, clearDropIndicator, clips, deleteProject, draggedLibraryClipIdRef, ensureToast, exportProjectFile, exportSubtitles, fileInputRef, generateVoiceover, getTrackDefinition, importLottieFile, importProjectFile, importSubtitles, insertPoolEntryAtPlayhead, loadProject, mediaPool, openSidebarSection, playhead, poolUsage, projectFileInputRef, projectFormat, projects, removeFillerWords, removePoolEntry, removeTranscriptWords, savingProject, scopesOpen, seekTo, selectedClip, selectedClipId, selectedClipIds, setAiRegion, setCaptionDraft, setPickingRegion, setScopesOpen, setSelectedClipId, setSidebarExpanded, setSpeechOptions, setTextDraft, sfxBusy, sidebarExpanded, sidebarSections, speechJob, speechOptions, stickerBusy, textDraft, toggleClipReverse, transcribeSpeech, transcriptWords, updateClip, voiceAbortRef, voiceStatus } = props;
+  // Reel beats still spoken by a generated guide voice (A3 Voz), and the ones the user recorded.
+  const voiceClips = clips.filter((clip) => clip.kind === 'audio' && clip.trackId === 'audio-3').sort(sortClips);
+  const guideBeats = voiceClips.filter((clip) => clip.transcript?.model === 'voice-text').map((clip) => ({ id: clip.id, text: clip.transcript!.words.map((word) => word.text).join(' '), start: clip.startTime, duration: clipDuration(clip) }));
+  // Recorded voices have no transcript yet: they can be captioned again once transcribed.
+  const recordedBeats = voiceClips.filter((clip) => !clip.transcript).length;
   return (
     <aside className="flex min-h-0 shrink-0 border-r border-white/[0.07] bg-[#0e1013]">
       <div className="flex w-12 flex-col items-center gap-1 border-r border-white/[0.07] bg-[#0e1013] py-2">
@@ -250,7 +258,7 @@ export function EditorSidebar(props: EditorSidebarProps) {
             <p className="mt-1 text-xs text-slate-500">{t('Importa musica, fx o voz y ubicalos en A1, A2 o A3.')}</p>
             <button type="button" className="mt-4 rounded-md border border-white/10 px-3 py-1.5 text-[13px] text-slate-200" onClick={() => fileInputRef.current?.click()} title={t('Agrega musica, locucion o efectos de sonido')}>{t('Importar audio')}</button>
           </div>
-          <VoiceoverPanel status={voiceStatus} onGenerate={(text, speed, voice) => void generateVoiceover(text, speed, voice)} onCancel={() => voiceAbortRef.current?.abort()} />
+          <VoiceoverPanel status={voiceStatus} onGenerate={(text, speed, voice) => void generateVoiceover(text, speed, voice)} onRecorded={addRecordedVoice} beats={guideBeats} recordedBeats={recordedBeats} onRecordBeat={recordOverBeat} onRecaption={recaptionVoices} onCancel={() => voiceAbortRef.current?.abort()} />
           <SfxPanel busy={sfxBusy} onAdd={(sound) => void addSoundEffect(sound)} onAuto={(density) => void autoSoundEffects(density)} />
           <div className="grid gap-3">
             {clips.filter((clip) => clip.kind === 'audio').map((clip) => (

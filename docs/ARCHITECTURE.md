@@ -72,6 +72,8 @@ Hay voces Piper en español y en inglés (`core/speech/voices.ts`, campo `langua
 - español: reglas propias (`spanish-phonemes.ts`);
 - inglés: el CMU Pronouncing Dictionary (`public/speech/cmudict-en.txt`, licencia en `cmudict-LICENSE.txt`, se descarga la primera vez) más raíz + sufijo, palabras compuestas y reglas de ortografía para lo que no está (`english-phonemes.ts`). Las voces `en_US-ljspeech` y `en_US-norman` se entrenaron con el juego de fonemas británico (`dialect: 'en-gb'`) aunque suenan estadounidenses.
 
+Hay cuatro motores de voz (`VoiceInfo.engine`): **Piper** (`voice-worker.ts`) y **Kokoro** (`kokoro-worker.ts`, tokens en `kokoro-tokens.ts`) corren en el navegador con los mismos fonemas; **Gemini** y **OpenAI** (`cloud-voices.ts`) usan la clave que la persona puso en el panel IA (`features/agent/llm-settings.ts`). `synthesizeSpeech()` elige el motor por el id de la voz (`kokoro:ef_dora`, `gemini:Kore`, `openai:onyx:en`). Toda voz generada pasa por `pauses.ts` (pausa según la puntuación, la misma que usan los subtítulos) y `voice-polish.ts` (recorte de silencio, EQ, compresión, -16 LUFS). La voz grabada (`core/capture/voice-recorder.ts`) pasa por RNNoise y el mismo procesamiento; grabar sobre un tramo de reel usa `retimeSpan()` (`model/timeline/retime.ts`) para estirar el tramo y mover lo que sigue.
+
 En la interfaz en inglés, la voz por defecto es inglesa y el pedido a la IA indica el idioma del guion según la voz elegida. `SPEECH_E2E=1 npx playwright test speech -g "English voices"` comprueba con Whisper que se entienden.
 
 ### Rutas

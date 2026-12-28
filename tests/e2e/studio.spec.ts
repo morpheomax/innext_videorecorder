@@ -624,6 +624,30 @@ test('an AI agent edits through window.studioRecorder and the script panel', asy
   expect((await download).suggestedFilename()).toMatch(/\.mp4$/);
 });
 
+test('record my voice: the script shows as a teleprompter and the cleaned take lands on A3 Voz at the playhead', async ({ page }) => {
+  test.setTimeout(120_000);
+  await recordClip(page, 3);
+  await openEditor(page);
+  await page.waitForFunction(() => Boolean(window.studioRecorder));
+  await page.evaluate(() => window.studioRecorder!.call('seek', { time: 1 }));
+  await page.getByRole('button', { name: 'Audio', exact: true }).click();
+  await page.getByLabel('Texto para la voz').fill('Hola, esta es mi propia voz para el video.');
+  await page.getByRole('button', { name: 'Grabar mi voz' }).click();
+  const recorder = page.getByTestId('voice-recorder');
+  await expect(recorder.getByLabel('Teleprompter')).toContainText('mi propia voz');
+  await expect(recorder.getByText(/Empieza en/)).toBeVisible();
+  await expect(recorder.getByText(/Grabando/)).toBeVisible({ timeout: 6000 });
+  await page.waitForTimeout(2500);
+  await recorder.getByRole('button', { name: 'Terminar' }).click();
+  await expect(page.getByText(/Tu voz quedo en A3 Voz/)).toBeVisible({ timeout: 60_000 });
+  const state = (await page.evaluate(() => window.studioRecorder!.getState())) as { clips: Array<{ kind: string; track: string; start: number; end: number; name?: string }> };
+  const voice = state.clips.find((clip) => clip.kind === 'audio' && clip.track === 'audio-3')!;
+  expect(voice).toBeTruthy();
+  expect(voice.start).toBeCloseTo(1, 1);
+  // Chrome's fake microphone beeps; noise reduction keeps only part of it.
+  expect(voice.end - voice.start).toBeGreaterThan(0.3);
+});
+
 test('a pasted AI answer is checked before it runs, fixed in one click and taken back after a failure', async ({ page }) => {
   await recordClip(page, 3);
   await openEditor(page);

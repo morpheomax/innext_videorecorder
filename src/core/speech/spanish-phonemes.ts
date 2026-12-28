@@ -5,6 +5,7 @@
  * the default rules), secondary stress, diphthongs and hiatus, the soft b/d/g between vowels, tap
  * and trill r, seseo, nasal assimilation and numbers written as digits.
  */
+import { PARAGRAPH_MARK, closingMark, pauseAfter } from './pauses';
 
 const ACCENTED: Record<string, string> = { á: 'a', é: 'e', í: 'i', ó: 'o', ú: 'u' };
 const STRONG = new Set(['a', 'e', 'o']);
@@ -430,6 +431,15 @@ export function splitSentences(text: string) {
   return (text.match(/(?:\d\.\d|[^.!?…])+[.!?…]*/g) ?? []).map((sentence) => sentence.trim()).filter((sentence) => /[\p{L}\d]/u.test(sentence));
 }
 
+/** Sentences with whether each one closes a paragraph (a blank line, or a line break, after it). */
+export function splitSentencesWithBreaks(text: string) {
+  const paragraphs = text.split(/\n\s*\n|\n/).filter((paragraph) => paragraph.trim());
+  return paragraphs.flatMap((paragraph, paragraphIndex) => {
+    const sentences = splitSentences(paragraph);
+    return sentences.map((sentence, index) => ({ sentence, paragraphEnd: index === sentences.length - 1 && paragraphIndex < paragraphs.length - 1 }));
+  });
+}
+
 /** One sentence to phoneme symbols (stress marks included). */
 export function sentencePhonemes(sentence: string): string[] {
   const text = normalizeSpanishText(sentence.replace(/(\d)\s*[:x]\s*(\d)/g, '$1 $2')).replace(/[¿¡«»"“”]/g, ' ').replace(/[()[\]]/g, ' | ').replace(/[—–]/g, ',').replace(/…/g, '.');
@@ -490,14 +500,12 @@ export type SpanishDialect = 'latam' | 'spain';
 export function spanishPhonemes(text: string, dialect: SpanishDialect = 'latam'): string[][] {
   castilian = dialect === 'spain';
   try {
-    return splitSentences(text).map((sentence) => sentencePhonemes(sentence));
+    return splitSentencesWithBreaks(text).map(({ sentence, paragraphEnd }) => (paragraphEnd ? [...sentencePhonemes(sentence), PARAGRAPH_MARK] : sentencePhonemes(sentence)));
   } finally {
     castilian = false;
   }
 }
 
-/** Seconds of silence the voice worker puts between sentences (keep in sync with voice-worker.ts). */
-export const SENTENCE_PAUSE_SECONDS = 0.28;
 
 /**
  * When each word of a text spoken by the voice is said, for captions: time is shared by the
@@ -505,12 +513,15 @@ export const SENTENCE_PAUSE_SECONDS = 0.28;
  * sentences. Times are seconds from the start of the audio.
  */
 export function estimateWordTimings(text: string, duration: number) {
-  const sentences = splitSentences(text);
+  const breaks = splitSentencesWithBreaks(text);
+  const sentences = breaks.map((entry) => entry.sentence);
   const words: Array<{ text: string; start: number; end: number }> = [];
   if (sentences.length === 0 || duration <= 0) {
     return words;
   }
-  const speaking = Math.max(0.1, duration - SENTENCE_PAUSE_SECONDS * (sentences.length - 1));
+  // The same pauses the voice worker puts between sentences (pauses.ts).
+  const pauses = breaks.slice(0, -1).map((entry, index) => pauseAfter(closingMark(entry.sentence), entry.paragraphEnd, index));
+  const speaking = Math.max(0.1, duration - pauses.reduce((sum, pause) => sum + pause, 0));
   const plan = sentences.map((sentence) =>
     sentence
       .split(/\s+/)
@@ -521,7 +532,7 @@ export function estimateWordTimings(text: string, duration: number) {
   let time = 0;
   plan.forEach((sentence, index) => {
     if (index > 0) {
-      time += SENTENCE_PAUSE_SECONDS;
+      time += pauses[index - 1];
     }
     for (const entry of sentence) {
       const length = (entry.weight / total) * speaking;

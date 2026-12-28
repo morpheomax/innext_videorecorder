@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { pauseAfter, sentencePauses, PARAGRAPH_MARK } from './pauses';
 import { estimateWordTimings, normalizeSpanishText, numberToWords, sentencePhonemes, spanishPhonemes, splitSentences } from './spanish-phonemes';
 
 // Reference phonemes produced by espeak-ng (es-419), the phonemizer Piper voices were trained with.
@@ -183,7 +184,7 @@ describe('spanish phonemes', () => {
     const words = estimateWordTimings('Hola. El océano produce oxígeno.', 3.28);
     expect(words.map((word) => word.text)).toEqual(['Hola', 'El', 'océano', 'produce', 'oxígeno']);
     expect(words[0].start).toBe(0);
-    expect(words[1].start - words[0].end).toBeCloseTo(0.28, 5);
+    expect(words[1].start - words[0].end).toBeCloseTo(pauseAfter('.', false, 0), 5);
     expect(words.at(-1)!.end).toBeCloseTo(3.28, 5);
     expect(words[4].end - words[4].start).toBeGreaterThan(words[1].end - words[1].start);
   });
@@ -199,5 +200,25 @@ describe('Spanish from Spain (distinción, lleísmo)', () => {
 
   it('keeps seseo by default', () => {
     expect(spanishPhonemes('Zapato, cereza y llave.').map((s) => s.join(''))).toEqual(['sapˈato, seɾˈesa i ʝˈaβe.']);
+  });
+
+  it('pauses longer after a question and at the end of a paragraph, a little differently each time', () => {
+    const sentences = spanishPhonemes('¿Sabías esto? Es así.\n\nOtro párrafo: aquí. Fin.');
+    expect(sentences.map((symbols) => symbols.includes(PARAGRAPH_MARK))).toEqual([false, true, false, false]);
+    const pauses = sentencePauses(sentences);
+    expect(pauses).toHaveLength(3);
+    expect(pauses[0]).toBeGreaterThan(0.34);
+    expect(pauses[1]).toBeGreaterThan(0.55);
+    expect(pauses[2]).toBeLessThan(0.4);
+    expect(new Set([pauseAfter('.', false, 0), pauseAfter('.', false, 1), pauseAfter('.', false, 2)]).size).toBe(3);
+  });
+
+  it('times captions with the same pauses the voice makes', () => {
+    const text = 'Uno dos. Tres cuatro.\nCinco seis.';
+    const words = estimateWordTimings(text, 4);
+    const pauses = sentencePauses(spanishPhonemes(text));
+    expect(words[2].start - words[1].end).toBeCloseTo(pauses[0], 5);
+    expect(words[4].start - words[3].end).toBeCloseTo(pauses[1], 5);
+    expect(words.at(-1)!.end).toBeCloseTo(4, 5);
   });
 });

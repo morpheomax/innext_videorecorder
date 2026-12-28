@@ -6,7 +6,8 @@
  * plus a suffix, from two known words (javascript = java + script), or from spelling rules.
  * No GPL phonemizer (espeak-ng) is involved.
  */
-import { splitSentences } from './spanish-phonemes';
+import { splitSentencesWithBreaks } from './spanish-phonemes';
+import { PARAGRAPH_MARK } from './pauses';
 
 export type EnglishDialect = 'en-us' | 'en-gb';
 /** ARPAbet pronunciation by lower-case word ("hello" -> "HH AH0 L OW1"). */
@@ -380,5 +381,8 @@ export function englishSentencePhonemes(sentence: string, lookup: EnglishLookup,
 
 /** Text to phoneme symbol lists, one per sentence. */
 export function englishPhonemes(text: string, lookup: EnglishLookup, dialect: EnglishDialect = 'en-us'): string[][] {
-  return splitSentences(text).map((sentence) => englishSentencePhonemes(sentence, lookup, dialect));
+  return splitSentencesWithBreaks(text).map(({ sentence, paragraphEnd }) => {
+    const symbols = englishSentencePhonemes(sentence, lookup, dialect);
+    return paragraphEnd ? [...symbols, PARAGRAPH_MARK] : symbols;
+  });
 }

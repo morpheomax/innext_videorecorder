@@ -41,6 +41,7 @@ Criterio que se mantiene: **gratis para quien usa la herramienta**. Todo corre e
 
 - Voces en inglés: 4 voces Piper sin crédito obligatorio (joe CC0; ljspeech, norman y cori de dominio público) con un fonetizador propio sobre el CMU Pronouncing Dictionary; Whisper entiende las frases de prueba completas.
 - Barra lateral del editor en su propio componente (`EditorSidebar.tsx`); `StudioEditor.tsx` queda en unas 2.500 líneas.
+- Narración natural: pausas según la puntuación, ambiente de sala, procesamiento de voz (EQ, compresión, -16 LUFS con limitador) y velocidad 1,0 por defecto; voces Kokoro locales (Apache-2.0, 3 en español y 4 en inglés, sin espeak) que Whisper entiende mejor que Piper; voces de Gemini y OpenAI con la clave del usuario y tono; «Grabar mi voz» con teleprompter y limpieza de ruido, también tramo por tramo sobre un reel (el video se ajusta a lo que dure cada grabación).
 
 ## Siguiente
 
