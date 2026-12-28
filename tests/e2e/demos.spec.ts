@@ -349,3 +349,354 @@ test('demo video demo-reel (reel from text with stock footage)', async ({ page }
   console.log(`demo-reel credits: ${JSON.stringify(credits.credits)}`);
   await exportDemo(page, 'demo-reel', 1.6, total);
 });
+
+test('demo video demo-3d (3D explainer from text)', async ({ page }) => {
+  test.setTimeout(1_500_000);
+  mkdirSync(OUT, { recursive: true });
+  await openEditor(page, '9:16', 'Demo explicativo 3D');
+  // What the user's AI writes with "3D estudio": one world, a beat per sentence, the camera and the events following the voice.
+  const beats: Array<Record<string, unknown>> = [
+    {
+      "text": "¿Sabías que un incendio en un data center se puede apagar sin una gota de agua?",
+      "voice": "es_MX-ald-medium",
+      "headline": "Apagar fuego sin agua",
+      "accentColor": "#fbbf24",
+      "explainer": {
+        "world": "datacenter",
+        "shots": [
+          {
+            "t": 0,
+            "shot": "establish"
+          }
+        ],
+        "events": [
+          {
+            "t": 0.5,
+            "event": "highlight",
+            "target": "rack-5"
+          }
+        ]
+      }
+    },
+    {
+      "text": "Todo empieza con una falla eléctrica dentro de un rack.",
+      "voice": "es_MX-ald-medium",
+      "accentColor": "#fbbf24",
+      "explainer": {
+        "world": "datacenter",
+        "shots": [
+          {
+            "t": 0,
+            "shot": "detail",
+            "target": "rack-5"
+          }
+        ],
+        "events": [
+          {
+            "t": 0.2,
+            "event": "spark",
+            "target": "rack-5"
+          },
+          {
+            "t": 0.45,
+            "event": "smoke",
+            "target": "rack-5"
+          },
+          {
+            "t": 0.5,
+            "event": "label",
+            "target": "rack-5",
+            "text": "Falla eléctrica"
+          }
+        ]
+      }
+    },
+    {
+      "text": "En segundos, los detectores de humo lo notan.",
+      "voice": "es_MX-ald-medium",
+      "accentColor": "#fbbf24",
+      "explainer": {
+        "world": "datacenter",
+        "shots": [
+          {
+            "t": 0,
+            "shot": "detail",
+            "target": "detector-1"
+          }
+        ],
+        "events": [
+          {
+            "t": 0,
+            "event": "smoke",
+            "target": "rack-5"
+          },
+          {
+            "t": 0,
+            "event": "fire",
+            "target": "rack-5"
+          },
+          {
+            "t": 0.2,
+            "event": "highlight",
+            "target": "detector-1"
+          },
+          {
+            "t": 0.3,
+            "event": "label",
+            "target": "detector-1",
+            "text": "Detección"
+          }
+        ]
+      }
+    },
+    {
+      "text": "Suena la alarma y el panel cuenta treinta segundos para que todos salgan.",
+      "voice": "es_MX-ald-medium",
+      "accentColor": "#fbbf24",
+      "explainer": {
+        "world": "datacenter",
+        "shots": [
+          {
+            "t": 0,
+            "shot": "detail",
+            "target": "panel"
+          },
+          {
+            "t": 0.6,
+            "shot": "wide",
+            "target": "person-1"
+          }
+        ],
+        "events": [
+          {
+            "t": 0,
+            "event": "smoke",
+            "target": "rack-5"
+          },
+          {
+            "t": 0,
+            "event": "fire",
+            "target": "rack-5"
+          },
+          {
+            "t": 0.05,
+            "event": "alarm"
+          },
+          {
+            "t": 0.2,
+            "event": "label",
+            "target": "panel",
+            "text": "30 s para salir",
+            "end": 0.6
+          },
+          {
+            "t": 0.55,
+            "event": "walk",
+            "target": "person-1",
+            "to": "door"
+          }
+        ]
+      }
+    },
+    {
+      "text": "Entonces el agente FK-5-1-12 viaja desde los cilindros por la red de tuberías.",
+      "voice": "es_MX-ald-medium",
+      "accentColor": "#fbbf24",
+      "explainer": {
+        "world": "datacenter",
+        "shots": [
+          {
+            "t": 0,
+            "shot": "orbit",
+            "target": "cylinder-2"
+          }
+        ],
+        "events": [
+          {
+            "t": 0,
+            "event": "smoke",
+            "target": "rack-5"
+          },
+          {
+            "t": 0,
+            "event": "fire",
+            "target": "rack-5"
+          },
+          {
+            "t": 0,
+            "event": "alarm"
+          },
+          {
+            "t": 0.15,
+            "event": "highlight",
+            "target": "cylinder-2"
+          },
+          {
+            "t": 0.25,
+            "event": "label",
+            "target": "cylinder-2",
+            "text": "FK-5-1-12"
+          },
+          {
+            "t": 0.4,
+            "event": "flow"
+          }
+        ]
+      }
+    },
+    {
+      "text": "Sale por las boquillas como un gas y llena la sala en menos de diez segundos.",
+      "voice": "es_MX-ald-medium",
+      "accentColor": "#fbbf24",
+      "explainer": {
+        "world": "datacenter",
+        "shots": [
+          {
+            "t": 0,
+            "shot": "wide",
+            "target": "nozzle-2"
+          },
+          {
+            "t": 0.55,
+            "shot": "establish"
+          }
+        ],
+        "events": [
+          {
+            "t": 0,
+            "event": "smoke",
+            "target": "rack-5",
+            "end": 0.8
+          },
+          {
+            "t": 0,
+            "event": "fire",
+            "target": "rack-5",
+            "end": 0.6
+          },
+          {
+            "t": 0,
+            "event": "alarm"
+          },
+          {
+            "t": 0,
+            "event": "flow",
+            "end": 0.2
+          },
+          {
+            "t": 0.1,
+            "event": "discharge"
+          },
+          {
+            "t": 0.3,
+            "event": "label",
+            "target": "nozzle-2",
+            "text": "Menos de 10 s"
+          }
+        ]
+      }
+    },
+    {
+      "text": "El fuego se apaga, y los servidores quedan secos, sin residuos y sin daños.",
+      "voice": "es_MX-ald-medium",
+      "accentColor": "#fbbf24",
+      "explainer": {
+        "world": "datacenter",
+        "shots": [
+          {
+            "t": 0,
+            "shot": "detail",
+            "target": "rack-5"
+          }
+        ],
+        "events": [
+          {
+            "t": 0,
+            "event": "discharge",
+            "end": 0.5
+          },
+          {
+            "t": 0.3,
+            "event": "highlight",
+            "target": "rack-5"
+          },
+          {
+            "t": 0.35,
+            "event": "label",
+            "target": "rack-5",
+            "text": "Sin residuos"
+          }
+        ]
+      }
+    },
+    {
+      "text": "Protege tu data center con un agente limpio. Escríbenos y te asesoramos.",
+      "voice": "es_MX-ald-medium",
+      "accentColor": "#fbbf24",
+      "cta": "Cotiza tu sistema",
+      "explainer": {
+        "world": "datacenter",
+        "shots": [
+          {
+            "t": 0,
+            "shot": "establish"
+          }
+        ],
+        "events": [
+          {
+            "t": 0.2,
+            "event": "celebrate",
+            "target": "person-2"
+          }
+        ]
+      }
+    }
+  ];
+  const placed: Array<{ start: number; end: number }> = [];
+  for (const beat of beats) {
+    placed.push((await call(page, 'add_reel_beat', beat)).data as { start: number; end: number });
+  }
+  const total = placed[placed.length - 1].end;
+  const project = (await call(page, 'get_project')).data as { clips: Array<{ id: string; kind: string }> };
+  for (const clip of project.clips.filter((entry) => entry.kind === 'audio')) {
+    await call(page, 'normalize_audio', { clipId: clip.id, target: '-14' });
+  }
+  await call(page, 'auto_captions', { look: 'word-pop', position: 'top', autoKeywords: true, keywords: ['FK-5-1-12', 'diez segundos', 'sin residuos'] });
+  await call(page, 'auto_sfx', { density: 'light' });
+  await call(page, 'check_layout', { fix: true });
+  await call(page, 'add_adjustment_layer', { name: 'Acabado', start: 0, duration: total, color: { vignette: 0.3, contrast: 0.06 } });
+  await exportDemo(page, 'demo-3d', 18.2, total);
+});
+
+test('demo video demo-2d (premium 2D explainer from text)', async ({ page }) => {
+  test.setTimeout(1_200_000);
+  mkdirSync(OUT, { recursive: true });
+  await openEditor(page, '9:16', 'Demo explicativo 2D');
+  // What the user's AI writes with "Animado 2D": a scene per sentence, never the same template twice in a row.
+  const voice = 'es_MX-ald-medium';
+  const accentColor = '#22d3ee';
+  const beats: Array<Record<string, unknown>> = [
+    { text: '¿Sabes a dónde se va tu sueldo cada mes?', voice, accentColor, scene: { template: 'icon-hero', title: '¿A dónde va tu sueldo?', subtitle: 'La regla que lo ordena', icons: ['wallet'] } },
+    { text: 'La regla cincuenta, treinta, veinte lo divide en tres partes.', voice, accentColor, scene: { template: 'diagram', title: '50/30/20', items: ['Necesidades', 'Gustos', 'Ahorro'], icons: ['house', 'heart', 'piggy-bank', 'wallet'] } },
+    { text: 'La mitad va a lo que necesitas: arriendo, comida y transporte.', voice, accentColor, scene: { template: 'icon-cards', title: '50 % necesidades', items: ['Arriendo', 'Comida', 'Transporte'], icons: ['house', 'utensils', 'car'] } },
+    { text: 'Un treinta por ciento es para tus gustos, sin culpa.', voice, accentColor, scene: { template: 'stat', title: 'Para tus gustos', value: 30, suffix: ' %', subtitle: 'salidas, viajes y caprichos', icons: ['heart'] } },
+    { text: 'Y el veinte por ciento se ahorra antes de gastar, no lo que sobra.', voice, accentColor, scene: { template: 'split', title: 'El orden importa', items: ['Ahorrar lo que sobra', 'Ahorrar primero'], icons: ['trending-down', 'piggy-bank'] } },
+    { text: 'En un año, ese ahorro ya es tu fondo de emergencia.', voice, accentColor, scene: { template: 'timeline', title: 'Tu primer año', items: ['Mes 1: Empiezas', 'Mes 6: Medio fondo', 'Mes 12: Fondo listo'] } },
+    { text: 'Empieza este mes. Guarda este video para no olvidarlo.', voice, accentColor, cta: 'Guárdalo', scene: { template: 'presenter', title: 'Empieza este mes', subtitle: 'Necesidades, gustos y ahorro' } },
+  ];
+  const placed: Array<{ start: number; end: number }> = [];
+  for (const beat of beats) {
+    placed.push((await call(page, 'add_reel_beat', beat)).data as { start: number; end: number });
+  }
+  const total = placed[placed.length - 1].end;
+  const project = (await call(page, 'get_project')).data as { clips: Array<{ id: string; kind: string }> };
+  for (const clip of project.clips.filter((entry) => entry.kind === 'audio')) {
+    await call(page, 'normalize_audio', { clipId: clip.id, target: '-14' });
+  }
+  await call(page, 'apply_video_style', { style: 'futurista' });
+  await call(page, 'auto_captions', { look: 'word-pop', position: 'top', autoKeywords: true, keywords: ['50/30/20', 'treinta', 'veinte'] });
+  await call(page, 'auto_sfx', { density: 'normal' });
+  const layout = (await call(page, 'check_layout', { fix: true })).data as { issues: Array<{ kind: string; fixed: boolean }> };
+  expect(layout.issues.filter((issue) => !issue.fixed)).toEqual([]);
+  await exportDemo(page, 'demo-2d', placed[1].start + 2.2, total);
+});

@@ -9,7 +9,8 @@ import type { Canvas2D, FrameSize } from './composition';
 import { flashAt, pixelBlock, type Scene3D } from '../../features/editor/model/motion/scene3d';
 import { renderExplainer3D, renderScene3D } from './scene3d/runtime';
 import { lottieFrame } from './lottie-runtime';
-import { drawToon, TOON_HEIGHT, TOON_WIDTH, type ToonPose } from './scene3d/toon';
+import { TOON_HEIGHT, TOON_WIDTH, type ToonPose } from './scene3d/toon';
+import { drawPresenterArt } from './presenter-art';
 import { ICON_PATHS, isIconName } from '../../features/editor/model/motion/icons';
 import { DEFAULT_KEYWORD_COLOR, keywordInk, keywordKey, keywordKeys } from '../../features/editor/model/captions/keywords';
 
@@ -551,7 +552,7 @@ function presenterFrame(element: MotionElement, time: number) {
     if (!made || !ctx) {
       return null;
     }
-    drawToon(ctx, { id: 'presenter', x: 0, z: 0, color: look.color ?? '#3b82f6', skin: look.skin, hair: look.hair, hat: look.hat }, pose);
+    drawPresenterArt(ctx, { color: look.color ?? '#3b82f6', skin: look.skin, hair: look.hair }, pose);
     if (presenterCache.size > 240) {
       presenterCache.clear();
     }
@@ -654,6 +655,15 @@ export function drawMotionScene(ctx: Canvas2D, clip: EditorClip, mediaTime: numb
       ctx.fillRect(0, 0, frame.width, frame.height);
       ctx.restore();
     }
+  }
+  const drift = clip.motion?.drift ?? 0;
+  if (drift > 0) {
+    // Slow push in on the scene, eased so it starts and ends gently.
+    const progress = clamp(time / length, 0, 1);
+    const zoom = 1 + drift * (progress * progress * (3 - 2 * progress));
+    ctx.translate(frame.width / 2, frame.height * 0.48);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-frame.width / 2, -frame.height * 0.48);
   }
   for (const element of elements) {
     drawElement(ctx, element, frame, time, length);

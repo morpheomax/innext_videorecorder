@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MotionElement } from '../../types';
-import { activeWordIndex, counterText, elementStateAt, hasTextAnimation, progressFill, splitGraphemes, unitStateAt, unitTiming } from './motion';
+import { activeWordIndex, counterText, elementStateAt, hasTextAnimation, progressFill, splitGraphemes, springOut, unitStateAt, unitTiming } from './motion';
 
 const box = (patch: Partial<MotionElement> = {}): MotionElement => ({ id: 'e', type: 'rect', x: 0.5, y: 0.5, width: 0.2, height: 0.1, ...patch });
 
@@ -103,5 +103,16 @@ describe('motion elements', () => {
     expect(progressFill(bar, 0, 10)).toBe(0);
     expect(progressFill(bar, 5, 10)).toBe(0.5);
     expect(progressFill(bar, 20, 10)).toBe(1);
+  });
+});
+
+describe('spring entrance', () => {
+  it('starts hidden and small, overshoots, and lands exactly at full size', () => {
+    expect(springOut(0)).toBe(0);
+    expect(springOut(1)).toBe(1);
+    expect(Math.max(...Array.from({ length: 50 }, (_, i) => springOut(i / 50)))).toBeGreaterThan(1);
+    const element = { id: 'a', type: 'rect', x: 0.5, y: 0.5, width: 0.2, height: 0.2, in: 'spring', animDuration: 0.5 } as const;
+    expect(elementStateAt(element, 0, 5).alpha).toBe(0);
+    expect(elementStateAt(element, 1, 5).scale).toBeCloseTo(1);
   });
 });

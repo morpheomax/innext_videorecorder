@@ -56,9 +56,11 @@ const demos = [
   { slug: 'demo-1x1', format: '1:1', label: t('Publicación de feed'), text: t('Gancho con texto cinético, subtítulos palabra por palabra, contador y llamada a la acción.'), aspect: 'aspect-square' },
 ];
 
-/** The newer pipelines: an animated 3D story and a reel made from text only. */
+/** The newer pipelines: an animated 3D story, a 3D explainer and a reel made from text only. */
 const storyDemos = [
   { slug: 'demo-story', format: '9:16', label: t('Historia animada en 3D'), text: t('Un mundo 3D con personajes, cámara con cortes y destellos, voz natural y subtítulos palabra por palabra. Lo arma la IA con «Short de historia».') },
+  { slug: 'demo-3d', format: '9:16', label: t('Explicativo 3D de estudio'), text: t('Solo con una idea: la IA escribe el guion y el editor arma la sala en 3D, mueve la cámara, anima el humo, la alarma y la descarga, y pone voz, etiquetas y subtítulos.') },
+  { slug: 'demo-2d', format: '9:16', label: t('Explicativo 2D premium'), text: t('Escenas ilustradas que se animan con resorte: diagrama, tarjetas con íconos duotono, dato que cuenta, pantalla dividida, línea de tiempo y un presentador ilustrado. Sin grabar ni dibujar nada.') },
   { slug: 'demo-reel', format: '9:16', label: t('Reel solo con texto'), text: t('Sin material propio: la IA escribe el guion, el editor genera la voz, busca video de archivo, lo recorta a cada frase y agrega titulares, subtítulos y efectos.') },
 ];
 
@@ -332,7 +334,7 @@ const howToSchema = {
           </figure>
         ))}
       </div>
-      <div class="mt-6 grid gap-6 sm:grid-cols-2 lg:mx-auto lg:max-w-3xl">
+      <div class="mt-6 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
         {storyDemos.map((demo) => (
           <figure class="glass rounded-[24px] p-3">
             <video

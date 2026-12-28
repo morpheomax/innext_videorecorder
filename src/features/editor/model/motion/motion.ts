@@ -53,6 +53,7 @@ export const ELEMENT_ANIMATIONS: Array<{ value: MotionElementAnimation; label: s
   { value: 'rise', label: t('Subir') },
   { value: 'drop', label: t('Caer') },
   { value: 'pop', label: t('Rebote') },
+  { value: 'spring', label: t('Resorte') },
   { value: 'zoom', label: t('Zoom') },
   { value: 'slide-left', label: t('Desde la izquierda') },
   { value: 'slide-right', label: t('Desde la derecha') },
@@ -265,6 +266,12 @@ export function elementWindow(element: MotionElement, sceneLength: number) {
   return { start, end };
 }
 
+/** 0 → 1 with a damped bounce past 1 (reaches exactly 1 at p = 1). */
+export function springOut(p: number) {
+  const t = clamp(p, 0, 1);
+  return 1 - Math.exp(-5.5 * t) * Math.cos(2.6 * Math.PI * t) * (1 - t);
+}
+
 function applyElementPreset(state: ElementState, preset: MotionElementAnimation, p: number) {
   const e = easeOutCubic(p);
   const away = 1 - e;
@@ -287,6 +294,12 @@ function applyElementPreset(state: ElementState, preset: MotionElementAnimation,
     case 'pop':
       state.scale *= Math.max(0, easeOutBack(p));
       state.alpha *= clamp(p * 3, 0, 1);
+      break;
+    case 'spring':
+      // A damped spring: overshoots, settles, and comes up from a little below.
+      state.scale *= 0.55 + 0.45 * springOut(p);
+      state.dy += (1 - springOut(p)) * 0.02;
+      state.alpha *= clamp(p * 4, 0, 1);
       break;
     case 'zoom':
       state.scale *= 0.6 + 0.4 * e;

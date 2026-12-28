@@ -3,7 +3,8 @@ import type { StudioFormat } from '../../../../core/compositor/stream-compositor
 import type { ClipAdjustments, EditorClip, EffectType, MotionElement, MotionElementAnimation, MotionElementLoop, TextAnimation, TransitionType } from '../../types';
 import type { Scene3DStyle } from './scene3d';
 import type { CaptionLook } from '../captions/transcript';
-import { SCENE_TEMPLATES } from './scene-templates';
+import { badgeGradient, SCENE_TEMPLATES } from './scene-templates';
+import { clear } from './color';
 
 const SCENE_TEMPLATE_IDS = new Set(SCENE_TEMPLATES.map((template) => template.id));
 
@@ -597,7 +598,10 @@ export function restyleClips(clips: EditorClip[], style: VideoStyle): EditorClip
       if (clip.motion.template && SCENE_TEMPLATE_IDS.has(clip.motion.template)) {
         const elements = clip.motion.elements.map((element): MotionElement => {
           if (element.paint === 'accent') {
-            return { ...element, color: element.color === 'transparent' ? element.color : palette.accent, strokeColor: element.strokeColor ? palette.accent : element.strokeColor };
+            // Lights fade the accent out; badges and panels are a lit duotone of it.
+            const gradient = element.gradient ? (element.gradient.radial ? { ...element.gradient, colors: [palette.accent, clear(palette.accent)] } : badgeGradient(palette.accent)) : undefined;
+            const strokeColor = element.strokeColor && element.strokeColor !== '#ffffff' ? palette.accent : element.strokeColor;
+            return { ...element, color: element.color === 'transparent' ? element.color : palette.accent, strokeColor, ...(gradient ? { gradient } : {}) };
           }
           if (element.paint === 'ink') {
             const text = element.type === 'text' && font.uppercase && element.text ? element.text.toUpperCase() : element.text;

@@ -22,12 +22,25 @@ import { ELEMENT_ANIMATIONS, ELEMENT_LOOPS, hasTextAnimation, TEXT_ANIMATION_PRE
 import { normalizeScene3D, SCENE3D_FACES, SCENE3D_HATS, SCENE3D_LIGHTS, SCENE3D_PROPS, SCENE3D_STYLES, SCENE3D_WORLDS } from '../editor/model/motion/scene3d';
 import { estimateWordTimings } from '../../core/speech/spanish-phonemes';
 import { isLocalVoice, VOICES, voiceInfo } from '../../core/speech/voices';
-import { REEL_GUIDE, STORY_GUIDE } from './story-guide';
+import { EXPLAINER_GUIDE, REEL_GUIDE, STORY_GUIDE } from './story-guide';
 import type { StockOrientation, StockSearch, StockVideo } from '../../core/stock/stock';
 import { buildReelKit, createExplainer3DClip, createMotionClip, createScene3DClip, MOTION_TEMPLATES, type MotionTemplateParams } from '../editor/model/motion/motion-templates';
 import { formatDimensions, safeArea, socialSafeZones } from '../editor/model/timeline/format';
 import { checkLayout } from './layout-check';
-import { EXPLAINER_EVENTS, EXPLAINER_SHOTS, EXPLAINER_WORLDS, explainerObject, explainerObjects, normalizeExplainer3D, sampleExplainer3D, type Explainer3D } from '../editor/model/motion/explainer3d';
+import {
+  continueExplainer,
+  EXPLAINER_EVENT_HELP,
+  EXPLAINER_EVENTS,
+  EXPLAINER_SHOTS,
+  EXPLAINER_WORLDS,
+  explainerFractionsToSeconds,
+  explainerObject,
+  explainerObjects,
+  normalizeExplainer3D,
+  sampleExplainer3D,
+  sampleLength,
+  type Explainer3D,
+} from '../editor/model/motion/explainer3d';
 import { toEdl, toFcpxml } from '../publish/interchange';
 import { describeStyle, restyleClips, STYLE_BACKGROUND_NAME, STYLE_FINISH_NAME, styleBackgroundElements, VIDEO_STYLES, videoStyle } from '../editor/model/motion/video-styles';
 import { extractRange, liftRange, removeRanges } from '../editor/model/timeline/range';
@@ -763,7 +776,11 @@ export const AGENT_TOOLS: AgentTool[] = [
         markerColors: MARKER_COLORS,
         fps: PROJECT_FPS_OPTIONS,
         formats: ['16:9', '9:16', '1:1', '4:5'],
-        explainer3d: { worlds: EXPLAINER_WORLDS.map((world) => ({ id: world.value, objects: explainerObjects(world.value).map((object) => `${object.id} (${object.kind})`) })), shots: EXPLAINER_SHOTS, events: EXPLAINER_EVENTS },
+        explainer3d: {
+          worlds: EXPLAINER_WORLDS.map((world) => ({ id: world.value, use: world.use, objects: explainerObjects(world.value).map((object) => `${object.id} (${object.kind})`) })),
+          shots: EXPLAINER_SHOTS,
+          events: Object.fromEntries(EXPLAINER_EVENTS.map((event) => [event, EXPLAINER_EVENT_HELP[event]])),
+        },
         scene3d: { worlds: SCENE3D_WORLDS.map((world) => world.value), lights: SCENE3D_LIGHTS, styles: SCENE3D_STYLES.map((style) => style.value), props: SCENE3D_PROPS, faces: SCENE3D_FACES, hats: SCENE3D_HATS },
         motionTemplates: MOTION_TEMPLATES.map((template) => ({ id: template.id, label: template.label, hint: template.hint, duration: template.duration, defaults: template.defaults })),
         motionElementTypes: ['rect', 'ellipse', 'text', 'counter', 'progress'],
@@ -1201,7 +1218,7 @@ export const AGENT_TOOLS: AgentTool[] = [
     name: 'add_motion',
     title: 'Agregar motion graphics',
     description:
-      'Adds a motion graphics clip (animated shapes, kinetic text, counters, progress bars, line icons) on an overlay track. Use a template with its texts, and/or your own elements. Templates: title-card, lower-third, hook, counter, cta, steps, callout, progress, code, browser, and illustrated explainer scenes that need no footage: icon-hero (one big icon in a glowing circle + title/subtitle), icon-cards (one card per item with an icon; start an item with "✓ " to check it or "✗ " to cross it out), chat (a phone where items alternate: the user\'s message typed, then the reply; title = chat name), checklist (items checked one by one; title on the card), flow (icons joined by arrows, max 4 in 9:16), versus (two cards: items[0] crossed in red vs items[1] checked in green). Pass icons (one name per item, or one for icon-hero) or they are guessed from the text. Elements use frame fractions (x/y = center, 0..1) and times in seconds from the clip start, so you can design any layout: e.g. a rect that wipes in behind a text that rises word by word. Check the result with get_frame.',
+      'Adds a motion graphics clip (animated shapes, kinetic text, counters, progress bars, line icons) on an overlay track. Use a template with its texts, and/or your own elements. Templates: title-card, lower-third, hook, counter, cta, steps, callout, progress, code, browser, and illustrated explainer scenes that need no footage: icon-hero (one big icon in a glowing circle + title/subtitle), icon-cards (one card per item with an icon; start an item with "✓ " to check it or "✗ " to cross it out), chat (a phone where items alternate: the user\'s message typed, then the reply; title = chat name), checklist (items checked one by one; title on the card), flow (icons joined by arrows, max 4 in 9:16), versus (two cards: items[0] crossed in red vs items[1] checked in green), stat (a big number on a card: value, prefix, suffix, title, subtitle), timeline (items "1998: text"), quote (title = the sentence, subtitle = author), split (items[0] problem vs items[1] solution), diagram (title = central idea, items = its parts). Pass icons (one name per item, or one for icon-hero) or they are guessed from the text. Elements use frame fractions (x/y = center, 0..1) and times in seconds from the clip start, so you can design any layout: e.g. a rect that wipes in behind a text that rises word by word. Check the result with get_frame.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1265,16 +1282,21 @@ export const AGENT_TOOLS: AgentTool[] = [
   {
     name: 'get_story_guide',
     title: 'Guia para un short de historia',
-    description: 'Recipes for videos made from text. kind "animated" (default): a 55–70 s animated 3D story short (hook, escalation, pivot, payoff) with add_story_scene. kind "footage": a 15–45 s reel from the user\'s idea with voice-over, stock footage, kinetic text and captions (add_reel_beat). Read it before writing the script.',
-    inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['animated', 'footage'] } }, additionalProperties: false },
+    description: 'Recipes for videos made from text. kind "animated" (default): a 55–70 s animated 3D story short (hook, escalation, pivot, payoff) with add_story_scene. kind "footage": a 15–45 s reel from the user\'s idea with voice-over, stock footage, kinetic text and captions (add_reel_beat). kind "explainer": a 30–60 s 3D explainer video in the studio look (isometric dioramas with people, add_reel_beat with explainer). Read it before writing the script.',
+    inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['animated', 'footage', 'explainer'] } }, additionalProperties: false },
     readOnly: true,
-    run: (args) => (args.kind === 'footage' ? { ok: true, message: 'Reel from text guide.', data: REEL_GUIDE } : { ok: true, message: 'Story short guide.', data: STORY_GUIDE }),
+    run: (args) =>
+      args.kind === 'footage'
+        ? { ok: true, message: 'Reel from text guide.', data: REEL_GUIDE }
+        : args.kind === 'explainer'
+          ? { ok: true, message: '3D explainer guide.', data: { ...EXPLAINER_GUIDE, worlds: EXPLAINER_WORLDS.map((world) => ({ id: world.value, use: world.use, objects: explainerObjects(world.value).map((object) => object.id) })) } }
+          : { ok: true, message: 'Story short guide.', data: STORY_GUIDE },
   },
   {
     name: 'add_explainer_scene',
     title: 'Agregar escena 3D explicativa (estudio)',
     description:
-      'Adds a 3D explainer scene in the studio look: an isometric diorama lit like a product render (soft shadows, reflections, glow on lights), with named objects, so you direct it with words. shots: camera keys {t, shot, target?, cut?} — establish (the whole room), wide (around a target), detail (close on a target), orbit (circles a target), top (from above); the camera glides about 1 s between shots and creeps in on holds. events: {t, event, target?, end?} — smoke (rising from a target), fire (flames at a target), alarm (strobe, panel in alarm), discharge (agent sprays from the nozzles, or one nozzle as target, and fills the room), highlight (an accent ring on a target). Times are seconds from the clip start. Worlds and object ids: see list_capabilities.explainer3d. Without scene, adds a sample fire-suppression scene (16 s). Titles and captions go on top as usual.',
+      `Adds a 3D explainer scene in the studio look: an isometric diorama lit like a product render (soft shadows, reflections, glow on lights), with named objects and people, so you direct it with words. Worlds: ${EXPLAINER_WORLDS.map((world) => `${world.value} (${world.use})`).join('; ')}. shots: camera keys {t, shot, target?, cut?} — establish (the whole place), wide (around a target), detail (close on a target), orbit (circles a target), top (from above); the camera glides about 1 s between shots, creeps in on holds and follows a person who walks. events: {t, event, target?, to?, text?, end?} — ${EXPLAINER_EVENTS.map((event) => `${event} (${EXPLAINER_EVENT_HELP[event]})`).join('; ')}. Times are seconds from the clip start. Object ids of each world (person-1, rack-5, whiteboard…): list_capabilities.explainer3d. On the stage only the props and people you mention appear (the first prop on a pedestal). With only a world (or no scene), adds that world's sample scene. Titles and captions go on top as usual.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -1289,14 +1311,26 @@ export const AGENT_TOOLS: AgentTool[] = [
             },
             events: {
               type: 'array',
-              items: { type: 'object', properties: { t: { type: 'number', minimum: 0 }, event: { type: 'string', enum: EXPLAINER_EVENTS }, target: { type: 'string' }, end: { type: 'number', minimum: 0 } }, required: ['t', 'event'], additionalProperties: false },
+              items: {
+                type: 'object',
+                properties: {
+                  t: { type: 'number', minimum: 0 },
+                  event: { type: 'string', enum: EXPLAINER_EVENTS },
+                  target: { type: 'string' },
+                  to: { type: 'string', description: 'walk / point: the object id to go to or point at.' },
+                  text: { type: 'string', description: 'label: 2–4 words (48 characters at most).' },
+                  end: { type: 'number', minimum: 0 },
+                },
+                required: ['t', 'event'],
+                additionalProperties: false,
+              },
             },
           },
-          required: ['world', 'shots'],
+          required: ['world'],
           additionalProperties: false,
         },
         start: time('Timeline start. Default: playhead.'),
-        duration: { type: 'number', minimum: 0.5, maximum: 600, description: 'Seconds. Default 16 (the sample) or 6.' },
+        duration: { type: 'number', minimum: 0.5, maximum: 600, description: 'Seconds. Default: the sample length (16 s in the data center, 8.5 s elsewhere), or 6 with your own shots and events.' },
         trackId: { type: 'string' },
         name: { type: 'string' },
       },
@@ -1305,11 +1339,13 @@ export const AGENT_TOOLS: AgentTool[] = [
     run: (args, env) => {
       const state = env.getState();
       const start = snapToFrame(args.start === undefined ? state.playhead : seconds(args.start, state.fps, 'start'), state.fps);
-      const scene = args.scene ? normalizeExplainer3D(args.scene as Partial<Explainer3D>) : sampleExplainer3D();
-      const unknown = [...((args.scene as Partial<Explainer3D> | undefined)?.shots ?? []), ...((args.scene as Partial<Explainer3D> | undefined)?.events ?? [])]
-        .map((key) => (key as { target?: string }).target)
+      const input = args.scene as Partial<Explainer3D> | undefined;
+      const useSample = !input || (!input.shots?.length && !input.events?.length);
+      const scene = useSample ? sampleExplainer3D(normalizeExplainer3D(input).world) : normalizeExplainer3D(input);
+      const unknown = [...(input?.shots ?? []), ...(input?.events ?? [])]
+        .flatMap((key) => [(key as { target?: string }).target, (key as { to?: string }).to])
         .filter((target): target is string => typeof target === 'string' && !explainerObject(scene.world, target));
-      const length = Number(args.duration ?? (args.scene ? 6 : 16));
+      const length = Number(args.duration ?? (useSample ? sampleLength(scene.world) : 6));
       const clip = createExplainer3DClip({ id: env.makeId('motion'), trackId: '', startTime: start, duration: length, name: typeof args.name === 'string' && args.name.trim() ? args.name.trim() : undefined }, scene);
       clip.trackId = resolveTrack(state, 'motion', args.trackId, start, length, () => env.addTrack('overlay'));
       const { clips, placed } = placeNew(state, clip);
@@ -1464,7 +1500,7 @@ export const AGENT_TOOLS: AgentTool[] = [
         x: { type: 'number', minimum: -0.5, maximum: 1.5 },
         y: { type: 'number', minimum: -0.5, maximum: 1.5 },
         size: { type: 'number', minimum: 16, maximum: 2000 },
-        in: { type: 'string', enum: ['none', 'fade', 'rise', 'drop', 'pop', 'zoom', 'slide-left', 'slide-right'] },
+        in: { type: 'string', enum: ['none', 'fade', 'rise', 'drop', 'pop', 'spring', 'zoom', 'slide-left', 'slide-right'] },
         out: { type: 'string', enum: ['none', 'fade', 'rise', 'drop', 'pop', 'zoom', 'slide-left', 'slide-right'] },
         loop: { type: 'string', enum: ['none', 'pulse', 'float', 'spin', 'wiggle'] },
         speed: { type: 'number', minimum: 0.1, maximum: 4 },
@@ -2014,7 +2050,7 @@ export const AGENT_TOOLS: AgentTool[] = [
     name: 'add_reel_beat',
     title: 'Agregar un tramo de reel (voz + video + titulo)',
     description:
-      'Builds one beat of a reel made from text, in sync and as one undo step: speaks the sentence with the natural voice (A3), right after the previous beat unless start is given; finds a stock video for the query and trims it to exactly the voice length (slowed down a little if it is shorter) on V1, filling the frame; with headline, adds big kinetic text at the top; with code, shows those code lines being typed in an editor window over the footage for exactly this beat (for programming topics, where stock footage cannot show the code); with result, a graphic of a browser window showing what that code renders; with scene, an illustrated explainer scene (icons, cards, a phone chat, a checklist, a flow or a before/after) instead of footage, the look of animated explainer shorts. All are graphics inside the video. Call it once per sentence or idea, in order; then auto_captions (look "word-pop") and a closing call to action. Works in scripts (no ids needed).',
+      'Builds one beat of a reel made from text, in sync and as one undo step: speaks the sentence with the natural voice (A3), right after the previous beat unless start is given; finds a stock video for the query and trims it to exactly the voice length (slowed down a little if it is shorter) on V1, filling the frame; with headline, adds big kinetic text at the top; with code, shows those code lines being typed in an editor window over the footage for exactly this beat (for programming topics, where stock footage cannot show the code); with result, a graphic of a browser window showing what that code renders; with scene, an illustrated explainer scene (icons, cards, a phone chat, a checklist, a flow or a before/after) instead of footage, the look of animated explainer shorts; with explainer, a 3D explainer scene (an isometric studio diorama: a data center, office, factory, lab, home, store, city or a stage with props, with people who walk and point) that continues from beat to beat. All are graphics inside the video. Call it once per sentence or idea, in order; then auto_captions (look "word-pop") and a closing call to action. Works in scripts (no ids needed).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2023,10 +2059,13 @@ export const AGENT_TOOLS: AgentTool[] = [
         scene: {
           type: 'object',
           properties: {
-            template: { type: 'string', enum: SCENE_TEMPLATES.map((template) => template.id), description: 'icon-hero: one big icon + title (hook, key idea). icon-cards: cards with icon and label, "✓ "/"✗ " at the start of an item checks/crosses it. chat: a phone, items alternate the user message (typed) and the reply; title = chat name. checklist: items checked one by one. flow: icons joined by arrows (max 4 in 9:16). versus: items[0] crossed vs items[1] checked. presenter: a cartoon presenter talks and points at a card with title, subtitle and up to 4 items (hook, explanation or call to action).' },
+            template: { type: 'string', enum: SCENE_TEMPLATES.map((template) => template.id), description: 'icon-hero: one big icon + title (hook, key idea). icon-cards: cards with icon and label, "✓ "/"✗ " at the start of an item checks/crosses it. chat: a phone, items alternate the user message (typed) and the reply; title = chat name. checklist: items checked one by one. flow: icons joined by arrows (max 4 in 9:16). versus: items[0] crossed vs items[1] checked. presenter: an illustrated presenter talks and points at a card with title, subtitle and up to 4 items (hook, explanation or call to action). stat: a big number that counts up on a card (value, prefix, suffix; title above, subtitle = what it means). timeline: milestones on a line, items "1998: text" (max 5 in 9:16). quote: a highlighted sentence (title) and its author (subtitle). split: two halves, items[0] the problem in grey vs items[1] the solution in the accent. diagram: a central idea (title) joined by lines to its parts (items, max 6). Vary the templates: never the same one 3 beats in a row.' },
             title: { type: 'string' },
-            subtitle: { type: 'string', description: 'icon-hero and presenter.' },
-            items: { type: 'array', items: { type: 'string' }, description: 'Short labels (1–3 words), or the chat messages.' },
+            subtitle: { type: 'string', description: 'icon-hero, presenter, stat (what the number means) and quote (the author).' },
+            items: { type: 'array', items: { type: 'string' }, description: 'Short labels (1–3 words), or the chat messages, or timeline milestones ("2020: text").' },
+            value: { type: 'number', description: 'stat: the number it counts up to.' },
+            prefix: { type: 'string', description: 'stat: text before the number ("$", "+").' },
+            suffix: { type: 'string', description: 'stat: text after the number (" %", " s", "x").' },
             icons: { type: 'array', items: { type: 'string' }, description: 'Icon names, one per item (icon-hero: one). Guessed from the text when missing. Names: see add_motion elements.icon.' },
           },
           required: ['template'],
@@ -2039,6 +2078,36 @@ export const AGENT_TOOLS: AgentTool[] = [
           required: ['world', 'characters', 'camera'],
           description:
             'Optional animated 3D story scene for this beat (the same scene as add_story_scene: world, props, cartoon characters, camera), sized to the voice: no footage, nothing to draw. Every time in it (camera t, moves t, faces t, character start/end, flashes, shakes) is a FRACTION of the beat from 0 to 1, because the voice length is only known when it is spoken. Keep each character the same in every beat (id, colors, hair, hat), change the camera angle from beat to beat and the faces on every new fact.',
+        },
+        explainer: {
+          type: 'object',
+          properties: {
+            world: { type: 'string', enum: EXPLAINER_WORLDS.map((world) => world.value) },
+            shots: {
+              type: 'array',
+              items: { type: 'object', properties: { t: { type: 'number', minimum: 0, maximum: 1 }, shot: { type: 'string', enum: EXPLAINER_SHOTS }, target: { type: 'string' }, cut: { type: 'boolean' } }, required: ['t', 'shot'], additionalProperties: false },
+            },
+            events: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  t: { type: 'number', minimum: 0, maximum: 1 },
+                  event: { type: 'string', enum: EXPLAINER_EVENTS },
+                  target: { type: 'string' },
+                  to: { type: 'string' },
+                  text: { type: 'string' },
+                  end: { type: 'number', minimum: 0, maximum: 1 },
+                },
+                required: ['t', 'event'],
+                additionalProperties: false,
+              },
+            },
+          },
+          required: ['world'],
+          additionalProperties: false,
+          description:
+            'Optional 3D explainer scene for this beat (the same scene as add_explainer_scene: an isometric studio diorama with named objects and people), sized to the voice: no footage. Times (t, end) are FRACTIONS of the beat from 0 to 1. Use the same world on consecutive beats to make one film: the camera travels from where the last beat left it, people stay where they walked, what appeared stays, and smoke, fire, alarm or the discharge said again at t 0 go on without starting over. Change the shot on every beat (establish → detail of what the voice names → wide…), use label (2–4 words) for the key name or figure, and highlight what the voice talks about.',
         },
         headline: { type: 'string', description: 'Optional 2–5 word kinetic title for this beat (the hook or a key idea).' },
         accentColor: { type: 'string', description: 'Highlight color of the headline. Default #34d399.' },
@@ -2066,12 +2135,13 @@ export const AGENT_TOOLS: AgentTool[] = [
     run: async (args, env) => {
       const text = String(args.text ?? '').trim();
       const query = String(args.query ?? '').trim();
-      const scene = args.scene as { template: string; title?: string; subtitle?: string; items?: unknown[]; icons?: unknown[] } | undefined;
+      const scene = args.scene as { template: string; title?: string; subtitle?: string; items?: unknown[]; icons?: unknown[]; value?: unknown; prefix?: unknown; suffix?: unknown } | undefined;
       const story = args.story && typeof args.story === 'object' ? (args.story as Record<string, unknown>) : undefined;
-      const onScreen = (Array.isArray(args.code) && args.code.length > 0) || Boolean(args.result) || Boolean(story);
+      const explainer = args.explainer && typeof args.explainer === 'object' ? (args.explainer as Partial<Explainer3D>) : undefined;
+      const onScreen = (Array.isArray(args.code) && args.code.length > 0) || Boolean(args.result) || Boolean(story) || Boolean(explainer);
       // Code, result and story beats carry their own graphic: footage behind them is optional.
       if (!text || (!query && !scene && !onScreen)) {
-        throw new ToolError('Pass the text to say and a stock query, an illustrated scene, a 3D story scene, code or a result.');
+        throw new ToolError('Pass the text to say and a stock query, an illustrated scene, a 3D explainer or story scene, code or a result.');
       }
       const first = env.getState();
       const voiceEnd = first.clips.filter((clip) => clip.trackId === 'audio-3').reduce((max, clip) => Math.max(max, clipEnd(clip)), 0);
@@ -2113,7 +2183,7 @@ export const AGENT_TOOLS: AgentTool[] = [
       const headlineText = typeof args.headline === 'string' ? args.headline.trim() : '';
       // The headline names the beat best; the sentence is the fallback.
       const fallbackIcon = headlineText && guessIcon(headlineText) !== 'sparkles' ? guessIcon(headlineText) : guessIcon(text);
-      const drawn = scene ?? (!media && !onScreen ? { template: 'icon-hero', title: '', icons: [fallbackIcon] } : undefined);
+      const drawn: typeof scene = scene ?? (!media && !onScreen ? { template: 'icon-hero', title: '', icons: [fallbackIcon] } : undefined);
       let state = env.getState();
       const voice: EditorClip = { ...spoken, startTime: start, transcript: { language: voiceInfo(String(args.voice ?? VOICES[0].id)).language === 'en' ? 'english' : 'spanish', model: 'voice-text', words: estimateWordTimings(text, spoken.duration) }, trackId: resolveTrack(state, 'audio', state.tracks.some((track) => track.id === 'audio-3') ? 'audio-3' : undefined, start, length) };
       let clips = state.clips;
@@ -2139,6 +2209,23 @@ export const AGENT_TOOLS: AgentTool[] = [
         const placed = placeNew({ ...state, clips }, storyClip);
         clips = placed.clips;
         ids.story = placed.placed.id;
+      }
+      if (explainer) {
+        let spec = normalizeExplainer3D(explainerFractionsToSeconds(explainer, length));
+        if (args.accentColor && !spec.accent) {
+          spec = { ...spec, accent: String(args.accentColor) };
+        }
+        const previous = clips.find((clip) => clip.motion?.explainer3d && Math.abs(clipEnd(clip) - start) < 0.05);
+        if (previous?.motion?.explainer3d) {
+          spec = continueExplainer(previous.motion.explainer3d, clipEnd(previous) - previous.startTime, spec);
+        }
+        const scene3d = createExplainer3DClip({ id: env.makeId('motion'), trackId: '', startTime: start, duration: length, name: `3D: ${spec.world}` }, spec);
+        state = { ...env.getState(), clips };
+        scene3d.trackId = resolveTrack(state, 'motion', previous?.trackId, start, length, () => env.addTrack('overlay'));
+        state = env.getState();
+        const placed = placeNew({ ...state, clips }, scene3d);
+        clips = placed.clips;
+        ids.explainer = placed.placed.id;
       }
       if (typeof args.headline === 'string' && args.headline.trim()) {
         const title = createMotionClip('hook', { title: args.headline.trim().toUpperCase(), accentColor: args.accentColor as string | undefined }, state.format, { id: env.makeId('motion'), trackId: '', startTime: start, duration: length })!;
@@ -2190,6 +2277,9 @@ export const AGENT_TOOLS: AgentTool[] = [
             subtitle: drawn.subtitle ?? (drawn.title !== undefined ? '' : undefined),
             items: Array.isArray(drawn.items) ? drawn.items.map((item) => String(item)) : undefined,
             icons: Array.isArray(drawn.icons) ? drawn.icons.map((icon) => String(icon)) : undefined,
+            value: typeof drawn.value === 'number' ? drawn.value : undefined,
+            prefix: typeof drawn.prefix === 'string' ? drawn.prefix : undefined,
+            suffix: typeof drawn.suffix === 'string' ? drawn.suffix : undefined,
             accentColor: args.accentColor as string | undefined,
           },
           state.format,
@@ -2207,12 +2297,12 @@ export const AGENT_TOOLS: AgentTool[] = [
         clips = placed.clips;
         ids.scene = placed.placed.id;
       }
-      env.commit({ clips, select: [ids.video ?? ids.story ?? ids.scene ?? ids.voice] });
+      env.commit({ clips, select: [ids.video ?? ids.explainer ?? ids.story ?? ids.scene ?? ids.voice] });
       const backdropOnly = Array.isArray(args.code) || Boolean(args.result);
-      const noFootage = footage || scene || story || (backdropOnly && !query) ? '' : backdropOnly ? ' No stock library footage for the backdrop (add a free Pixabay key in Medios → Videos de stock): the window shows over the style background.' : ` No stock footage matched "${query}" (${searchError || (found.length === 0 ? 'no match' : skipped[0])}): a big animated icon shows instead. A free Pixabay key (Medios → Videos de stock) gives much more footage, or try add_stock_video with other English words.`;
+      const noFootage = footage || scene || story || explainer || (backdropOnly && !query) ? '' : backdropOnly ? ' No stock library footage for the backdrop (add a free Pixabay key in Medios → Videos de stock): the window shows over the style background.' : ` No stock footage matched "${query}" (${searchError || (found.length === 0 ? 'no match' : skipped[0])}): a big animated icon shows instead. A free Pixabay key (Medios → Videos de stock) gives much more footage, or try add_stock_video with other English words.`;
       return {
         ok: true,
-        message: `Beat at ${formatTimecode(start, state.fps)}: ${length.toFixed(1)} s of voice${footage ? ` over "${footage.title}"` : ''}${ids.headline ? ' with a headline' : ''}${ids.code ? ' and a code window' : ''}${ids.result ? ' and the result page' : ''}${ids.story ? ' and a 3D story scene' : ''}${ids.scene ? (scene ? ` and an illustrated ${scene.template} scene` : ' and a big animated icon (no footage matched)') : ''}${ids.cta ? ' and the call to action' : ''}.${footage?.creditRequired ? ' The footage needs a credit (get_credits).' : ''}${noFootage}`,
+        message: `Beat at ${formatTimecode(start, state.fps)}: ${length.toFixed(1)} s of voice${footage ? ` over "${footage.title}"` : ''}${ids.headline ? ' with a headline' : ''}${ids.code ? ' and a code window' : ''}${ids.result ? ' and the result page' : ''}${ids.story ? ' and a 3D story scene' : ''}${ids.explainer ? ' and a 3D explainer scene' : ''}${ids.scene ? (scene ? ` and an illustrated ${scene.template} scene` : ' and a big animated icon (no footage matched)') : ''}${ids.cta ? ' and the call to action' : ''}.${footage?.creditRequired ? ' The footage needs a credit (get_credits).' : ''}${noFootage}`,
         data: { start, end: start + length, clipIds: ids, footage: footage ? { title: footage.title, license: footage.license } : null },
       };
     },

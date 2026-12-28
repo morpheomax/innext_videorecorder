@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ICON_NAMES, ICON_PATHS, isIconName } from './icons';
 import { buildMotionElements } from './motion-templates';
-import { guessIcon, parseMark, SCENE_TEMPLATES } from './scene-templates';
+import { guessIcon, parseMark, SCENE_TEMPLATES, splitWhen } from './scene-templates';
 
 const LONG = { title: 'Como se hace un video', items: ['✗ Camara', '✗ Microfono', '✓ Guion', 'Voz natural', 'Subtitulos'] };
 
@@ -12,7 +12,8 @@ describe('illustrated scene templates', () => {
         for (const params of [{}, LONG]) {
           const elements = buildMotionElements(template.id, params, format)!;
           expect(new Set(elements.map((element) => element.id)).size, template.id).toBe(elements.length);
-          for (const element of elements) {
+          // The soft lights behind a scene fill the frame on purpose.
+          for (const element of elements.filter((item) => !item.id.startsWith('depth-'))) {
             const where = `${template.id} ${format} ${element.id}`;
             expect(element.x - element.width / 2, where).toBeGreaterThanOrEqual(-0.001);
             expect(element.x + element.width / 2, where).toBeLessThanOrEqual(1.001);
@@ -66,5 +67,23 @@ describe('illustrated scene templates', () => {
       expect(ICON_PATHS[name], name).toMatch(/^[Mm][-\d.]/);
       expect(ICON_PATHS[name], name).not.toMatch(/undefined|NaN/);
     }
+  });
+});
+
+describe('premium scene templates', () => {
+  it('reads timeline dates before a colon', () => {
+    expect(splitWhen('1998: Primer correo')).toEqual({ when: '1998', label: 'Primer correo' });
+    expect(splitWhen('Sin fecha')).toEqual({ when: '', label: 'Sin fecha' });
+  });
+  it('counts the stat up to its value and lights every scene from behind', () => {
+    const elements = buildMotionElements('stat', { title: 'Ahorro', value: 42, suffix: ' %' }, '9:16')!;
+    expect(elements.find((element) => element.id === 'number')).toMatchObject({ type: 'counter', to: 42, suffix: ' %' });
+    for (const template of SCENE_TEMPLATES) {
+      expect(buildMotionElements(template.id, {}, '9:16')![0].id, template.id).toBe('depth-1');
+    }
+  });
+  it('guesses icons for safety and data center topics', () => {
+    expect(guessIcon('Fuego en el rack')).toBe('flame');
+    expect(guessIcon('Agente limpio')).not.toBe('users');
   });
 });

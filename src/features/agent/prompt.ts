@@ -1,6 +1,7 @@
 import { describeStyle, VIDEO_STYLES } from '../editor/model/motion/video-styles';
 import { focusLines, transcriptDigest, type AgentFocus } from './llm';
-import { REEL_GUIDE, STORY_GUIDE } from './story-guide';
+import { EXPLAINER_EVENT_HELP, EXPLAINER_SHOTS, EXPLAINER_WORLDS, explainerObjects } from '../editor/model/motion/explainer3d';
+import { EXPLAINER_GUIDE, REEL_GUIDE, STORY_GUIDE } from './story-guide';
 import { AGENT_TOOLS, describeProject, type AgentState } from './tools';
 
 const READ_ONLY_TOOLS = AGENT_TOOLS.filter((tool) => tool.readOnly || tool.name === 'transcribe').map((tool) => tool.name);
@@ -25,9 +26,21 @@ export function referenceFor(request: string) {
   const blocks: Array<{ label: string; data: unknown }> = [];
   if (/get_story_guide/.test(request)) {
     const footage = /footage/.test(request);
-    const animated = /animated/.test(request) || !footage;
+    const explainer = /kind "explainer"/.test(request);
+    const animated = /animated/.test(request) || (!footage && !explainer);
     if (footage) blocks.push({ label: 'get_story_guide {"kind": "footage"} (recipe for a reel from text)', data: REEL_GUIDE });
+    if (explainer) blocks.push({ label: 'get_story_guide {"kind": "explainer"} (recipe for a 3D explainer video)', data: EXPLAINER_GUIDE });
     if (animated) blocks.push({ label: 'get_story_guide {"kind": "animated"} (recipe for an animated story short)', data: STORY_GUIDE });
+  }
+  if (/explainer3d|kind "explainer"/.test(request)) {
+    blocks.push({
+      label: 'list_capabilities.explainer3d (worlds, their object ids, shots and events of a 3D explainer scene)',
+      data: {
+        worlds: EXPLAINER_WORLDS.map((world) => ({ id: world.value, use: world.use, objects: explainerObjects(world.value).map((object) => `${object.id} (${object.kind})`) })),
+        shots: EXPLAINER_SHOTS,
+        events: EXPLAINER_EVENT_HELP,
+      },
+    });
   }
   const named = VIDEO_STYLES.filter((style) => new RegExp(`["“'\\s]${style.id}["”'\\s.,]`, 'i').test(` ${request} `));
   if (named.length > 0) {

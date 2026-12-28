@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkLayout, textClipBox } from './layout-check';
+import { checkLayout, checkVariety, textClipBox } from './layout-check';
 import { buildCaptionClips, captionLookPatch } from '../editor/model/captions/transcript';
 import { createMotionClip, MOTION_TEMPLATES } from '../editor/model/motion/motion-templates';
 import { contentBox, fitToArea, placedBox } from '../editor/model/motion/fit-area';
@@ -103,5 +103,19 @@ describe('checkLayout', () => {
     expect(report.issues).toHaveLength(1);
     expect(report.issues[0].fixed).toBe(false);
     expect(report.clips[0]).toBe(stuck);
+  });
+});
+
+describe('scene variety', () => {
+  const scene = (template: string, start: number) => createMotionClip(template, { title: 'Hola', items: ['Uno', 'Dos'] }, '9:16', { id: `${template}-${start}`, trackId: 'overlay-1', startTime: start, duration: 3 })!;
+  it('warns when the same scene template repeats 3 times in a row, and suggests others', () => {
+    const issues = checkVariety([scene('icon-cards', 0), scene('icon-cards', 3), scene('icon-cards', 6), scene('stat', 9)]);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ kind: 'variety', fixed: false, time: 6 });
+    expect(issues[0].message).toContain('stat');
+    expect(issues[0].message).not.toContain('"icon-cards": change one to icon-cards');
+  });
+  it('accepts a varied video', () => {
+    expect(checkVariety([scene('icon-cards', 0), scene('stat', 3), scene('icon-cards', 6), scene('timeline', 9)])).toEqual([]);
   });
 });

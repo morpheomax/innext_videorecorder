@@ -166,7 +166,7 @@ export type MotionElementType = 'rect' | 'ellipse' | 'text' | 'counter' | 'progr
 /** What a cartoon presenter does: stands, talks, points at the content, waves, thinks or celebrates. */
 export type PresenterPose = 'idle' | 'talk' | 'point' | 'wave' | 'think' | 'celebrate';
 /** How a motion element appears or leaves. */
-export type MotionElementAnimation = 'none' | 'fade' | 'rise' | 'drop' | 'pop' | 'zoom' | 'slide-left' | 'slide-right' | 'wipe-left' | 'wipe-right' | 'wipe-up' | 'wipe-down';
+export type MotionElementAnimation = 'none' | 'fade' | 'rise' | 'drop' | 'pop' | 'spring' | 'zoom' | 'slide-left' | 'slide-right' | 'wipe-left' | 'wipe-right' | 'wipe-up' | 'wipe-down';
 export type MotionElementLoop = 'none' | 'pulse' | 'float' | 'spin' | 'wiggle';
 
 /**
@@ -250,6 +250,8 @@ export interface MotionScene {
   scene3d?: Scene3D;
   /** A 3D explainer diorama in the studio look (named objects, shots and events). */
   explainer3d?: Explainer3D;
+  /** Slow camera push over the scene: how much bigger it is at the end (0.04 = 4 %). */
+  drift?: number;
 }
 
 /** A spoken word with its times in seconds. */

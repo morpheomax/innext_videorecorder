@@ -45,9 +45,13 @@ Criterio que se mantiene: **gratis para quien usa la herramienta**. Todo corre e
 - Zonas seguras de verdad: área útil única (`safeArea`), subtítulos anclados por su borde (arriba cuelgan bajo la fila de la cuenta, abajo se apoyan sobre la descripción, al medio quedan a la izquierda de los botones), plantillas que se ajustan solas al área libre y revisión automática `check_layout` que corre al terminar un guion de la IA y corrige textos en zonas o subtítulos que tapan un gráfico. Degradados en las formas de motion; el estilo documental en vertical deja las franjas de cine.
 - Prototipo del estudio 3D explicativo (`add_explainer_scene`): diorama isométrico de una sala de servidores con materiales realistas, luz de estudio con reflejos, sombras suaves, brillo y partículas (humo, fuego, descarga de agente que llena la sala, alarma con estrobo). La IA dirige con planos (`establish`, `wide`, `detail`, `orbit`, `top`) y eventos sobre objetos con nombre, sin coordenadas.
 
+- Estudio 3D completo: 8 mundos con objetos con nombre (data center, oficina, fábrica, laboratorio, casa, tienda, ciudad y un escenario neutro que muestra solo los objetos que se nombran), personas procedurales con oficio (caminan, señalan, saludan, hablan y celebran), etiquetas con línea guía dentro del área segura y eventos nuevos (chispas, flujo por tuberías, aparecer y crecer). La IA lo usa con `add_reel_beat` + `explainer` (tiempos en fracciones del tramo, la cámara sigue de un tramo al siguiente) y la receta `get_story_guide` kind «explainer»; «3D estudio» es la opción por defecto en «Crear un video».
+- Rediseño 2D premium de las escenas ilustradas: luz de acento detrás de cada escena, tarjetas iluminadas, íconos duotono en blanco sobre degradado, entrada con resorte, empuje lento de cámara, presentador ilustrado (vector propio, sin licencias) y cinco plantillas nuevas: dato grande, línea de tiempo, cita, pantalla dividida y diagrama. `check_layout` avisa si una plantilla se repite 3 veces seguidas.
+- Demos de referencia en la portada: explicativo 3D de estudio y explicativo 2D premium.
+
 ## Siguiente
 
-Plan de calidad para los videos con IA (aprobado 2026-12-28): con el visto bueno del prototipo 3D, más mundos (oficina, fábrica, laboratorio, casa, tienda, ciudad, estudio neutro), personas, etiquetas 3D y el modo «Animado» usando estas escenas en `add_reel_beat`; después el rediseño 2D premium (fondos con profundidad, personajes ilustrados, más íconos, plantillas nuevas) y demos de referencia.
+Otras funciones del editor (por definir con Maximiliano). Pendiente del plan de calidad: plantilla de mapa, más ropa y peinados para las personas 3D, y modelos glTF CC0 opcionales si hiciera falta más detalle.
 
 Otras ideas: más idiomas de voz con el mismo enfoque (diccionario + reglas), y separar la timeline del editor cuando su estado se agrupe en un hook (hoy necesitaría más de 110 props).
 

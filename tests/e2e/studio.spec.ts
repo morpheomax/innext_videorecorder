@@ -1290,3 +1290,50 @@ test('sequences: a 9:16 cut edited apart from the main timeline survives a .srpr
   expect(frame.ok, frame.message).toBe(true);
   expect(await page.evaluate(() => window.studioRecorder!.getState()!.format)).toBe('9:16');
 });
+
+test('studio quality scenes: a 3D world, premium 2D templates and a varied layout that exports', async ({ page }) => {
+  test.setTimeout(240_000);
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto('/studio/');
+  await page.getByRole('button', { name: 'Editor', exact: true }).first().click();
+  await page.waitForFunction(() => Boolean(window.studioRecorder));
+  const results = await page.evaluate(async () => {
+    const api = window.studioRecorder!;
+    const steps: Array<[string, Record<string, unknown>]> = [
+      ['create_sequence', { from: 'empty', format: '9:16', name: 'Calidad de estudio' }],
+      // A world alone plays its sample: people walk, the camera travels, labels show.
+      ['add_explainer_scene', { start: 0, duration: 4, scene: { world: 'office' } }],
+      ['add_motion', { template: 'stat', start: 4, duration: 3, title: 'Ahorro', value: 80, suffix: ' %', subtitle: 'menos tiempo editando' }],
+      ['add_motion', { template: 'timeline', start: 7, duration: 3, title: 'Tu primer año', items: ['Mes 1: Empiezas', 'Mes 12: Listo'] }],
+      ['add_motion', { template: 'diagram', start: 10, duration: 3, title: 'Tu video', items: ['Guion', 'Voz', 'Escenas'] }],
+      ['apply_video_style', { style: 'futurista' }],
+    ];
+    const out: Array<{ ok: boolean; message: string }> = [];
+    for (const [tool, args] of steps) {
+      out.push(await api.call(tool, args));
+    }
+    return out;
+  });
+  for (const result of results) {
+    expect(result.ok, result.message).toBe(true);
+  }
+  for (const time of [2, 5.5, 8.5, 11.5]) {
+    let frame = await page.evaluate((at) => window.studioRecorder!.call('get_frame', { time: at, maxWidth: 360 }), time);
+    // The 3D studio loads three.js on first use.
+    for (let i = 0; i < 20 && (!frame.image || frame.image.length < 20_000); i += 1) {
+      await page.waitForTimeout(500);
+      frame = await page.evaluate((at) => window.studioRecorder!.call('get_frame', { time: at, maxWidth: 360 }), time);
+    }
+    expect(frame.ok, frame.message).toBe(true);
+    expect(frame.image!.length, `frame at ${time}`).toBeGreaterThan(20_000);
+  }
+  const layout = await page.evaluate(() => window.studioRecorder!.call('check_layout', { fix: true }));
+  expect(layout.ok, layout.message).toBe(true);
+  expect((layout.data as { issues: Array<{ fixed: boolean }> }).issues.filter((issue) => !issue.fixed)).toEqual([]);
+  const download = page.waitForEvent('download', { timeout: 180_000 });
+  const exported = await page.evaluate(() => window.studioRecorder!.call('export_video', { format: 'mp4', resolution: 720, start: 0, end: 6 }));
+  expect(exported.ok, exported.message).toBe(true);
+  expect((await download).suggestedFilename()).toMatch(/\.mp4$/);
+  expect(errors).toEqual([]);
+});

@@ -47,3 +47,26 @@ export const REEL_GUIDE = {
   ],
   style: 'Professional short-form editing: a cut every 2–4 s, motion in every shot, big bold captions in the middle third, one accent color, no more than one headline on screen at once. For a named look (collage, documental, futurista...), read list_video_styles and end with apply_video_style.',
 };
+
+/**
+ * A 3D explainer video (an isometric studio diorama, the look of agency explainer videos): one
+ * world per video, one add_reel_beat with explainer per sentence, so the voice, the camera and
+ * what happens in the scene stay in sync and the beats join into one film.
+ */
+export const EXPLAINER_GUIDE = {
+  length: '30–60 seconds; 6–14 beats of one sentence each (about 2.5–5 s of voice per beat).',
+  steps: [
+    'create_sequence from "empty" with the format asked (9:16 for Reels, TikTok and Shorts).',
+    'Pick ONE world that shows the topic (list_capabilities.explainer3d: datacenter, office, factory, lab, home, store, city, stage) and keep it for the whole video; use stage for abstract ideas (money, data, phones, energy, security, launches) with a few props.',
+    'Write the script: beat 1 is the hook (a surprising fact or question, spoken in the first second), then one idea per beat in the order things happen, then the payoff and a call to action. Spoken style, no hashtags or emojis.',
+    'For each beat: add_reel_beat with text (the voice) and explainer {world, shots, events}, times as fractions 0–1 of the beat. Beat 1: shot establish (the whole place) and a headline of 2–5 words. Then a new shot on every beat on what the voice names: detail (close), wide (around it), orbit (circling it, for a reveal), top (from above, for a layout); establish again for the conclusion.',
+    'Make things happen when they are said: highlight what the voice names, label it (2–4 words: the name or the figure), and use the events of the story (smoke → fire → spark → alarm → flow → discharge for safety; walk, point, talk, wave, celebrate for people; appear, grow, spin for props on the stage).',
+    'People: they walk to an object (walk with to), point at it (point with to), talk while their idea is said, celebrate at the payoff. The camera follows a person in a wide or detail shot on them.',
+    'Continuity: consecutive beats of the same world are one film. What is still happening (smoke, fire, alarm, discharge) must be said again at t 0 of the next beat to keep going; walks and things that appeared stay by themselves.',
+    'Last beat: the call to action with cta (the button text) and an establish or orbit shot.',
+    'auto_captions with look "word-pop", position "top" and autoKeywords true (keywords: the names and figures that matter); the 3D scene stays in the middle third, clear of captions and of the apps\' buttons.',
+    'apply_video_style if the user chose a style (the scene keeps its studio look; the style sets the captions, titles and accent); auto_sfx with density "light"; export_cover on a frame with the scene in, and export_post_copy.',
+    'Check 2–3 moments with get_frame.',
+  ],
+  style: 'Agency explainer look: one world, slow camera moves between shots (never a static frame for more than 3 s), one accent color, labels that name things, nothing written that the voice does not say.',
+};

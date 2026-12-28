@@ -68,7 +68,7 @@ test('capture the AI video flow', async ({ page }) => {
   await idea.fill('Cómo crear un Map en JavaScript y mostrar el resultado en HTML y CSS, para estudiantes que empiezan a programar');
   await shot(page, '3-idea', { idea: await box(idea) }, all);
 
-  await page.getByRole('radio', { name: 'Animado' }).click();
+  await page.getByRole('radio', { name: 'Animado 2D' }).click();
   const style = page.getByLabel('Estilo visual del video');
   await style.selectOption({ label: 'Estilo: Futurista' });
   await page.getByLabel('Formato del video').selectOption({ label: 'Formato 9:16' });
@@ -80,7 +80,7 @@ test('capture the AI video flow', async ({ page }) => {
   const lookBox = await box(looks);
   const voiceBox = await box(voice);
   const options = { x: lookBox.x, y: lookBox.y, width: lookBox.width, height: voiceBox.y + voiceBox.height - lookBox.y };
-  await shot(page, '4-look', { looks: lookBox, animated: await box(page.getByRole('radio', { name: 'Animado' })), options }, all);
+  await shot(page, '4-look', { looks: lookBox, animated: await box(page.getByRole('radio', { name: 'Animado 2D' })), options }, all);
 
   const chats = page.getByRole('button', { name: 'Claude', exact: true }).locator('xpath=..');
   await chats.scrollIntoViewIfNeeded();

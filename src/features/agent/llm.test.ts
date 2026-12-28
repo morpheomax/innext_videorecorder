@@ -188,8 +188,13 @@ describe('copy/paste prompt for a chat', () => {
     expect(prompt.startsWith('# REQUEST FROM THE USER')).toBe(true);
     expect(prompt.indexOf('Como crear un Map')).toBeLessThan(prompt.indexOf('# HOW TO ANSWER'));
     expect(prompt).toContain('# REFERENCE (already read for you)');
-    expect(prompt).toContain('get_story_guide {"kind": "footage"}');
+    expect(prompt).toContain('get_story_guide {"kind": "explainer"}');
+    expect(prompt).toContain('list_capabilities.explainer3d');
+    expect(prompt).toContain('person-1 (person)');
+    expect(prompt).not.toContain('get_story_guide {"kind": "animated"}');
     expect(prompt).toContain('list_video_styles {"style": "collage"}');
+    const illustrated = buildAgentPrompt(state([]), buildReelRequest({ idea: 'Un tema', seconds: 30, format: '9:16', visual: 'illustrated' }));
+    expect(illustrated).toContain('get_story_guide {"kind": "footage"}');
     // Read-only tools are named as unavailable, not offered as steps.
     expect(prompt).not.toContain('"tool":"list_video_styles"');
     expect(prompt).not.toContain('"tool":"get_story_guide"');

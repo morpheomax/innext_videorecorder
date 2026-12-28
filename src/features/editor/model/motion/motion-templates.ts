@@ -10,7 +10,7 @@ import type { StudioFormat } from '../../../../core/compositor/stream-compositor
 import type { EditorClip, MotionElement } from '../../types';
 import { formatDimensions, safeArea, type FrameRect } from '../timeline/format';
 import { fitToArea } from './fit-area';
-import { SCENE_TEMPLATES } from './scene-templates';
+import { SCENE_DRIFT, SCENE_TEMPLATES } from './scene-templates';
 
 export interface MotionTemplateParams {
   title?: string;
@@ -368,7 +368,7 @@ export function createMotionClip(
     ...placement,
     opacity: 1,
     rotation: 0,
-    motion: { template: templateId, elements },
+    motion: { template: templateId, elements, ...(SCENE_TEMPLATES.some((scene) => scene.id === templateId) ? { drift: SCENE_DRIFT } : {}) },
   };
 }
 

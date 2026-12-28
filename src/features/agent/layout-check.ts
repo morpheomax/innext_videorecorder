@@ -13,7 +13,7 @@ import { fitToArea, placedBox, type ClipPlacement } from '../editor/model/motion
 import { SCENE_TEMPLATES } from '../editor/model/motion/scene-templates';
 
 export interface LayoutIssue {
-  kind: 'zone' | 'overlap';
+  kind: 'zone' | 'overlap' | 'variety';
   clipId: string;
   /** Timeline seconds where it shows. */
   time: number;
@@ -210,5 +210,33 @@ export function checkLayout(clips: EditorClip[], format: StudioFormat, fix = tru
     issues.push({ kind: 'overlap', clipId: clip.id, time: round(clip.startTime), message: `Caption "${short(clip.text ?? '')}" covers "${short(hit.label)}".`, fixed });
   });
 
+  issues.push(...checkVariety(clips));
   return { issues, clips: issues.some((issue) => issue.fixed) ? result : clips };
+}
+
+/** Templates that should change from beat to beat so a video does not feel like one slide repeated. */
+const REPEAT_LIMIT = 3;
+const OTHER_TEMPLATES = ['stat', 'timeline', 'split', 'diagram', 'icon-cards', 'flow', 'quote'];
+
+/** Illustrated scenes using the same template 3 or more times in a row: a warning with options. */
+export function checkVariety(clips: EditorClip[]): LayoutIssue[] {
+  const scenes = clips.filter((clip) => isScene(clip) && clip.motion?.template).sort((a, b) => a.startTime - b.startTime);
+  const issues: LayoutIssue[] = [];
+  let run: EditorClip[] = [];
+  const close = () => {
+    if (run.length >= REPEAT_LIMIT) {
+      const template = run[0].motion!.template!;
+      const options = OTHER_TEMPLATES.filter((other) => other !== template).slice(0, 3).join(', ');
+      issues.push({ kind: 'variety', clipId: run[REPEAT_LIMIT - 1].id, time: round(run[REPEAT_LIMIT - 1].startTime), message: `${run.length} scenes in a row use "${template}": change one to ${options} so the video does not repeat itself.`, fixed: false });
+    }
+  };
+  for (const clip of scenes) {
+    if (run.length && run[run.length - 1].motion?.template !== clip.motion?.template) {
+      close();
+      run = [];
+    }
+    run.push(clip);
+  }
+  close();
+  return issues;
 }
