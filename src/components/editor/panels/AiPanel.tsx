@@ -104,6 +104,21 @@ function Step({ number, title, children }: { number: number; title: string; chil
   );
 }
 
+/**
+ * Layout review after the AI built or changed the video: fixes texts and graphics under the app
+ * zones and captions covering a graphic. Returns a sentence for the notice ('' when all was fine).
+ */
+async function reviewLayout(api: NonNullable<Window['studioRecorder']>) {
+  const result = await api.call('check_layout', { fix: true });
+  const issues = ((result.data as { issues?: Array<{ fixed: boolean }> } | undefined)?.issues ?? []);
+  if (!result.ok || issues.length === 0) {
+    return '';
+  }
+  const fixed = issues.filter((issue) => issue.fixed).length;
+  const left = issues.length - fixed;
+  return ' ' + (left > 0 ? t('Revisé las zonas seguras: corregí {fixed} y quedan {left} textos que conviene mover a mano.', { fixed, left }) : t('Revisé las zonas seguras y corregí {fixed} cosa(s).', { fixed }));
+}
+
 export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion }: AiPanelProps) {
   const [task, setTask] = useState<'create' | 'edit'>('create');
   const [mode, setMode] = useState<'chat' | 'api'>('chat');
@@ -267,7 +282,8 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
     try {
       const result = await api.run(selected);
       setReport(result);
-      notify(result.ok ? t('Listo: {completed} paso(s). Cada uno se deshace con Ctrl/Cmd + Z.', { completed: result.completed }) : t('Se detuvo en el paso {v0}.', { v0: result.completed + 1 }));
+      const layout = result.ok ? await reviewLayout(api) : '';
+      notify(result.ok ? t('Listo: {completed} paso(s). Cada uno se deshace con Ctrl/Cmd + Z.', { completed: result.completed }) + layout : t('Se detuvo en el paso {v0}.', { v0: result.completed + 1 }));
     } finally {
       setRunning(false);
     }
@@ -287,7 +303,8 @@ export function AiPanel({ getState, notify, pointer, onPickRegion, onClearRegion
     const llm: LlmSettings = { provider: settings.provider, model: settings.model, apiKey };
     try {
       const done = await runEditingAgent(llm, buildTaskMessage(state, ask, focus), (name, args) => api.call(name, args), (event) => setLog((current) => [...current, event]), controller.signal);
-      notify(t('La IA termino: {done} paso(s). Cada uno se deshace con Ctrl/Cmd + Z.', { done }));
+      const layout = done > 0 ? await reviewLayout(api) : '';
+      notify(t('La IA termino: {done} paso(s). Cada uno se deshace con Ctrl/Cmd + Z.', { done }) + layout);
     } catch (error) {
       const stopped = error instanceof AgentStopped || controller.signal.aborted;
       const message = stopped ? t('Detenido. Los pasos ya hechos quedan y se pueden deshacer.') : error instanceof Error ? error.message : String(error);

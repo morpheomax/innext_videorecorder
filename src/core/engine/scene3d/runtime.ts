@@ -4,6 +4,7 @@
  * onScene3DReady lets the preview draw again once it arrives. The export waits for ensureScene3D.
  */
 import type { Scene3D } from '../../../features/editor/model/motion/scene3d';
+import type { Explainer3D } from '../../../features/editor/model/motion/explainer3d';
 
 type RendererModule = typeof import('./renderer');
 
@@ -52,4 +53,18 @@ export function renderScene3D(spec: Scene3D, time: number, width: number, height
     return null;
   }
   return loaded.renderScene3D(spec, time, width, height);
+}
+
+/** A frame of a 3D explainer scene, or null while three.js is loading (and starts loading it). */
+export function renderExplainer3D(spec: Explainer3D, time: number, length: number, width: number, height: number) {
+  if (!loaded) {
+    void ensureScene3D();
+    return null;
+  }
+  return loaded.renderExplainer3D(spec, time, length, width, height);
+}
+
+/** Whether a clip needs the 3D engine (story scenes and explainer scenes). */
+export function needs3D(clip: { motion?: { scene3d?: unknown; explainer3d?: unknown } }) {
+  return Boolean(clip.motion?.scene3d || clip.motion?.explainer3d);
 }

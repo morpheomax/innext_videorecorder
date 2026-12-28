@@ -5,9 +5,11 @@ import { t } from '../../../../i18n';
  * (texts, colors, timing) in the inspector or by an agent.
  */
 import { sampleScene3D, type Scene3D } from './scene3d';
+import { sampleExplainer3D, type Explainer3D } from './explainer3d';
 import type { StudioFormat } from '../../../../core/compositor/stream-compositor';
 import type { EditorClip, MotionElement } from '../../types';
-import { formatDimensions } from '../timeline/format';
+import { formatDimensions, safeArea, type FrameRect } from '../timeline/format';
+import { fitToArea } from './fit-area';
 import { SCENE_TEMPLATES } from './scene-templates';
 
 export interface MotionTemplateParams {
@@ -321,13 +323,35 @@ export function buildMotionElements(templateId: string, params: MotionTemplatePa
   return template.build(merged, { width, height, m, portrait: height > width, fx: (px) => px / width, fy: (px) => px / height });
 }
 
+/** Templates that sit on the frame edge on purpose (a progress bar along the top). */
+const EDGE_TEMPLATES = new Set(['progress']);
+
+/**
+ * Where a template's graphic goes: inside the area the social apps leave free (9:16). Explainer
+ * scenes also leave the top band for captions, which they usually have on top.
+ */
+export function templatePlacement(templateId: string, elements: MotionElement[], format: StudioFormat, area?: FrameRect) {
+  if (EDGE_TEMPLATES.has(templateId)) {
+    return { x: 0.5, y: 0.5, scale: 1 };
+  }
+  const scene = SCENE_TEMPLATES.some((template) => template.id === templateId);
+  return fitToArea(elements, format, area ?? safeArea(format, { captions: scene }));
+}
+
 /** A new motion clip from a template, ready to place on an overlay track. */
-export function createMotionClip(templateId: string, params: MotionTemplateParams, format: StudioFormat, base: { id: string; trackId: string; startTime: number; duration?: number }): EditorClip | null {
+export function createMotionClip(
+  templateId: string,
+  params: MotionTemplateParams,
+  format: StudioFormat,
+  base: { id: string; trackId: string; startTime: number; duration?: number },
+  options: { area?: FrameRect } = {},
+): EditorClip | null {
   const template = motionTemplate(templateId);
   const elements = buildMotionElements(templateId, params, format);
   if (!template || !elements) {
     return null;
   }
+  const placement = templatePlacement(templateId, elements, format, options.area);
   const length = Math.max(0.2, base.duration ?? template.duration);
   const title = params.title ?? template.defaults.title;
   return {
@@ -341,9 +365,7 @@ export function createMotionClip(templateId: string, params: MotionTemplateParam
     duration: length,
     volume: 1,
     muted: false,
-    x: 0.5,
-    y: 0.5,
-    scale: 1,
+    ...placement,
     opacity: 1,
     rotation: 0,
     motion: { template: templateId, elements },
@@ -370,6 +392,29 @@ export function createScene3DClip(format: StudioFormat, base: { id: string; trac
     opacity: 1,
     rotation: 0,
     motion: { elements: [], scene3d: scene ?? sampleScene3D(format === '9:16' || format === '4:5') },
+  };
+}
+
+/** A motion clip that draws a 3D explainer diorama (the sample scene when none is given). */
+export function createExplainer3DClip(base: { id: string; trackId: string; startTime: number; duration?: number; name?: string }, scene?: Explainer3D): EditorClip {
+  const length = Math.max(0.5, base.duration ?? 16);
+  return {
+    id: base.id,
+    name: base.name ?? 'Escena 3D explicativa',
+    kind: 'motion',
+    trackId: base.trackId,
+    startTime: base.startTime,
+    trimStart: 0,
+    trimEnd: length,
+    duration: length,
+    volume: 1,
+    muted: false,
+    x: 0.5,
+    y: 0.5,
+    scale: 1,
+    opacity: 1,
+    rotation: 0,
+    motion: { elements: [], explainer3d: scene ?? sampleExplainer3D() },
   };
 }
 

@@ -3225,6 +3225,16 @@ export const en: Record<string, string> = {
   '. Si publicas audio con la voz Piper de Argentina o la de España mujer, su licencia pide dar crédito: el panel muestra el texto. Para pronunciar el inglés, la primera vez se descarga también un diccionario de pronunciación (unos 900 KB, desde este mismo sitio), el CMU Pronouncing Dictionary de Carnegie Mellon.': '. If you publish audio with the Argentina or Spain female Piper voice, its license asks for credit: the panel shows the text. To pronounce English, the first time a pronunciation dictionary is also downloaded (about 900 KB, from this same site), Carnegie Mellon\'s CMU Pronouncing Dictionary.',
   ': con las voces del navegador (Kokoro y Piper) la voz se genera en tu navegador, el texto no sale de tu equipo, y solo la primera vez se descarga el modelo de la voz que elijas (entre 63 y 114 MB) desde Hugging Face. Si no usas estas funciones, no se descarga nada.': ': with the browser voices (Kokoro and Piper) the voice is generated in your browser, the text never leaves your device, and only the first time the model of the voice you choose (63 to 114 MB) is downloaded from Hugging Face. If you do not use these features, nothing is downloaded.',
   'Si eliges una voz de tu IA (Gemini u OpenAI), tu navegador envía el texto directamente a ese proveedor con tu clave, como cuando usas el agente con tu clave; se rige por su política de privacidad y nosotros no recibimos nada. Cuando grabas tu voz, el micrófono se usa solo mientras grabas y el audio se limpia y guarda en tu navegador.': 'If you choose a voice from your AI (Gemini or OpenAI), your browser sends the text straight to that provider with your key, as when you use the agent with your key; it is governed by their privacy policy and we receive nothing. When you record your voice, the microphone is used only while you record, and the audio is cleaned and kept in your browser.',
+  'Sala de servidores': 'Server room',
+  'Rack {n}': 'Rack {n}',
+  'Cilindro {n}': 'Cylinder {n}',
+  'Boquilla {n}': 'Nozzle {n}',
+  'Detector {n}': 'Detector {n}',
+  'Panel de control': 'Control panel',
+  'Salida de emergencia': 'Emergency exit',
+  'Alarma': 'Alarm',
+  'Revisé las zonas seguras: corregí {fixed} y quedan {left} textos que conviene mover a mano.': 'I checked the safe zones: fixed {fixed} and {left} text(s) are worth moving by hand.',
+  'Revisé las zonas seguras y corregí {fixed} cosa(s).': 'I checked the safe zones and fixed {fixed} thing(s).',
 };
 
 /** Keys translated with a dynamic t(value) call: their keys are not literals in the source. */

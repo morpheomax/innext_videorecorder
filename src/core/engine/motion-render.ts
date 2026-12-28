@@ -7,7 +7,7 @@ import { clamp } from '../../features/editor/model/timeline/timeline-utils';
 import type { EditorClip, MotionElement, TextAnimation } from '../../features/editor/types';
 import type { Canvas2D, FrameSize } from './composition';
 import { flashAt, pixelBlock, type Scene3D } from '../../features/editor/model/motion/scene3d';
-import { renderScene3D } from './scene3d/runtime';
+import { renderExplainer3D, renderScene3D } from './scene3d/runtime';
 import { lottieFrame } from './lottie-runtime';
 import { drawToon, TOON_HEIGHT, TOON_WIDTH, type ToonPose } from './scene3d/toon';
 import { ICON_PATHS, isIconName } from '../../features/editor/model/motion/icons';
@@ -427,8 +427,9 @@ function drawElement(ctx: Canvas2D, element: MotionElement, frame: FrameSize, ti
       } else {
         roundRectPath(ctx, -width / 2, -height / 2, width, height, radius);
       }
-      if (fill) {
-        ctx.fillStyle = fill;
+      const gradient = element.gradient && element.gradient.colors.length > 1 ? shapeGradient(ctx, element.gradient, width, height) : null;
+      if (gradient || fill) {
+        ctx.fillStyle = gradient ?? fill!;
         ctx.fill();
       }
       if (element.strokeWidth && element.strokeWidth > 0) {
@@ -612,15 +613,37 @@ function drawWorld(ctx: Canvas2D, world: Scene3D, time: number, frame: FrameSize
 }
 
 /** Draws a motion clip's scene with the clip transform (position, scale, rotation, anchor). */
+/** Gradient over a shape centered on the origin (see MotionElement.gradient). */
+function shapeGradient(ctx: Canvas2D, spec: NonNullable<MotionElement['gradient']>, width: number, height: number) {
+  let gradient: CanvasGradient;
+  if (spec.radial) {
+    gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, Math.max(width, height) / 2);
+  } else {
+    const angle = ((spec.angle ?? 90) * Math.PI) / 180;
+    const dx = (Math.cos(angle) * width) / 2;
+    const dy = (Math.sin(angle) * height) / 2;
+    gradient = ctx.createLinearGradient(-dx, -dy, dx, dy);
+  }
+  spec.colors.forEach((color, index) => gradient.addColorStop(index / (spec.colors.length - 1), color));
+  return gradient;
+}
+
 export function drawMotionScene(ctx: Canvas2D, clip: EditorClip, mediaTime: number, frame: FrameSize, transform: SceneTransform, anchorX: number, anchorY: number) {
   const elements = clip.motion?.elements ?? [];
   const world = clip.motion?.scene3d;
-  if (elements.length === 0 && !world) {
+  const explainer = clip.motion?.explainer3d;
+  if (elements.length === 0 && !world && !explainer) {
     return;
   }
   const { time, length } = sceneClock(clip, mediaTime);
   ctx.save();
   applySceneTransform(ctx, frame, transform, anchorX, anchorY);
+  if (explainer) {
+    const image = renderExplainer3D(explainer, time, length, frame.width, frame.height);
+    if (image) {
+      ctx.drawImage(image, 0, 0, frame.width, frame.height);
+    }
+  }
   if (world) {
     drawWorld(ctx, world, time, frame);
     const flash = flashAt(world, time);
@@ -641,7 +664,7 @@ export function drawMotionScene(ctx: Canvas2D, clip: EditorClip, mediaTime: numb
 /** Box around every element of the scene, in frame pixels (rotation ignored). */
 export function motionSceneBounds(ctx: Canvas2D, clip: EditorClip, frame: FrameSize, transform: SceneTransform, anchorX: number, anchorY: number) {
   const elements = clip.motion?.elements ?? [];
-  const world = clip.motion?.scene3d;
+  const world = clip.motion?.scene3d ?? clip.motion?.explainer3d;
   if (elements.length === 0 && !world) {
     return null;
   }

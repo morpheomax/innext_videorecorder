@@ -42,10 +42,14 @@ Criterio que se mantiene: **gratis para quien usa la herramienta**. Todo corre e
 - Voces en inglés: 4 voces Piper sin crédito obligatorio (joe CC0; ljspeech, norman y cori de dominio público) con un fonetizador propio sobre el CMU Pronouncing Dictionary; Whisper entiende las frases de prueba completas.
 - Barra lateral del editor en su propio componente (`EditorSidebar.tsx`); `StudioEditor.tsx` queda en unas 2.500 líneas.
 - Narración natural: pausas según la puntuación, ambiente de sala, procesamiento de voz (EQ, compresión, -16 LUFS con limitador) y velocidad 1,0 por defecto; voces Kokoro locales (Apache-2.0, 3 en español y 4 en inglés, sin espeak) que Whisper entiende mejor que Piper; voces de Gemini y OpenAI con la clave del usuario y tono; «Grabar mi voz» con teleprompter y limpieza de ruido, también tramo por tramo sobre un reel (el video se ajusta a lo que dure cada grabación).
+- Zonas seguras de verdad: área útil única (`safeArea`), subtítulos anclados por su borde (arriba cuelgan bajo la fila de la cuenta, abajo se apoyan sobre la descripción, al medio quedan a la izquierda de los botones), plantillas que se ajustan solas al área libre y revisión automática `check_layout` que corre al terminar un guion de la IA y corrige textos en zonas o subtítulos que tapan un gráfico. Degradados en las formas de motion; el estilo documental en vertical deja las franjas de cine.
+- Prototipo del estudio 3D explicativo (`add_explainer_scene`): diorama isométrico de una sala de servidores con materiales realistas, luz de estudio con reflejos, sombras suaves, brillo y partículas (humo, fuego, descarga de agente que llena la sala, alarma con estrobo). La IA dirige con planos (`establish`, `wide`, `detail`, `orbit`, `top`) y eventos sobre objetos con nombre, sin coordenadas.
 
 ## Siguiente
 
-Nada bloqueante. Ideas: más idiomas de voz con el mismo enfoque (diccionario + reglas), y separar la timeline del editor cuando su estado se agrupe en un hook (hoy necesitaría más de 110 props).
+Plan de calidad para los videos con IA (aprobado 2026-12-28): con el visto bueno del prototipo 3D, más mundos (oficina, fábrica, laboratorio, casa, tienda, ciudad, estudio neutro), personas, etiquetas 3D y el modo «Animado» usando estas escenas en `add_reel_beat`; después el rediseño 2D premium (fondos con profundidad, personajes ilustrados, más íconos, plantillas nuevas) y demos de referencia.
+
+Otras ideas: más idiomas de voz con el mismo enfoque (diccionario + reglas), y separar la timeline del editor cuando su estado se agrupe en un hook (hoy necesitaría más de 110 props).
 
 ## Descartado
 

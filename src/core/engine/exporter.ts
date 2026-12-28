@@ -35,7 +35,7 @@ import type { StudioFormat } from '../compositor/stream-compositor';
 import { createClipAudioChain } from '../audio/clip-audio-chain';
 import { getAssetPeaks, waveformKeyFor } from '../audio/waveform-generator';
 import type { DuckOptions } from '../../features/editor/model/audio/audio';
-import { ensureScene3D } from './scene3d/runtime';
+import { ensureScene3D, needs3D } from './scene3d/runtime';
 import { prepareLottie } from './lottie-runtime';
 import { clipAudioGain, drawFrame, mediaTimeAt, resolveVisualLayers, type FrameSize, type MediaSource2D, type RenderLayer } from './composition';
 
@@ -322,7 +322,7 @@ export async function exportTimeline(job: ExportJob): Promise<ExportResult> {
     ? await getFirstEncodableAudioCodec(outputFormat.getSupportedAudioCodecs(), { numberOfChannels: 2, sampleRate: AUDIO_SAMPLE_RATE, bitrate: quality })
     : null;
 
-  if (job.clips.some((clip) => clip.motion?.scene3d)) {
+  if (job.clips.some(needs3D)) {
     if (!(await ensureScene3D())) {
       throw new Error(t('No se pudo cargar el motor 3D para exportar la escena.'));
     }

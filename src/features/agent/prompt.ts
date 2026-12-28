@@ -9,7 +9,7 @@ const READ_ONLY_TOOLS = AGENT_TOOLS.filter((tool) => tool.readOnly || tool.name 
  * Tools a reel from text uses (see buildReelRequest). A reel request sends only these: the full
  * catalog is ~73 KB and long prompts make chats skip instructions or cut their answer.
  */
-export const REEL_TOOLS = ['create_sequence', 'add_reel_beat', 'auto_captions', 'apply_video_style', 'auto_sfx', 'add_sfx', 'set_transition', 'add_text', 'export_cover', 'export_post_copy'];
+export const REEL_TOOLS = ['create_sequence', 'add_reel_beat', 'auto_captions', 'check_layout', 'apply_video_style', 'auto_sfx', 'add_sfx', 'set_transition', 'add_text', 'export_cover', 'export_post_copy'];
 
 /** The tools a pasted script may use for this request. */
 export function toolsForRequest(request: string) {

@@ -324,7 +324,15 @@ export const VIDEO_STYLES: VideoStyle[] = [
     scene3d: 'toon',
     finish: { color: { temperature: 0.15, contrast: 0.08, saturation: -0.1, vignette: 0.4 }, effects: [{ type: 'grain', params: { amount: 0.05, size: 1.5 } }] },
     guidance: 'Footage first. Lower thirds with a thin amber line, place and year as small caps text, slow fades and dissolves, letterbox bars. No bouncing.',
-    background: (f) => [fill('#0c0a09'), ...letterbox(f)],
+    // Vertical video has no room for cinema bars (the apps cover top and bottom): a warm, lit backdrop instead.
+    background: (f) =>
+      f.portrait
+        ? [
+            { ...fill('#0c0a09'), gradient: { colors: ['#292018', '#14100c', '#0c0a09'], angle: 90 } },
+            { type: 'ellipse', x: 0.5, y: 0.42, width: 1.3, height: f.fy(1.3), color: '#fbbf24', opacity: 0.07, gradient: { colors: ['#fbbf24', 'rgba(251, 191, 36, 0)'], radial: true }, in: 'fade', out: 'none', animDuration: 1.2 },
+            ...particles('#fde68a', 14, f, 0.25),
+          ]
+        : [fill('#0c0a09'), ...letterbox(f)],
   },
   {
     id: 'pixel',

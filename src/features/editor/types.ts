@@ -1,4 +1,5 @@
 import type { Scene3D, Scene3DFace, Scene3DHat } from './model/motion/scene3d';
+import type { Explainer3D } from './model/motion/explainer3d';
 import type { StudioFormat } from '../../core/compositor/stream-compositor';
 
 export type EditorTrackId = string;
@@ -188,6 +189,11 @@ export interface MotionElement {
   strokeColor?: string;
   strokeWidth?: number;
   shadow?: boolean;
+  /**
+   * Shapes: a gradient fill instead of the flat color. Linear along `angle` (degrees, 90 = top to
+   * bottom) or radial from the center out; colors are spread evenly.
+   */
+  gradient?: { colors: string[]; angle?: number; radial?: boolean };
   /** Seconds from the start of the scene; defaults to the whole clip. */
   start?: number;
   end?: number;
@@ -242,6 +248,8 @@ export interface MotionScene {
   elements: MotionElement[];
   /** A 3D world drawn behind the elements (three.js): 2D characters in a 3D world. */
   scene3d?: Scene3D;
+  /** A 3D explainer diorama in the studio look (named objects, shots and events). */
+  explainer3d?: Explainer3D;
 }
 
 /** A spoken word with its times in seconds. */

@@ -732,3 +732,5 @@ export function renderScene3D(spec: Scene3D, time: number, width: number, height
   gl.render(entry.scene, camera);
   return gl.domElement;
 }
+
+export { renderExplainer3D } from './studio';

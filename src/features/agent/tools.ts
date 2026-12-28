@@ -24,8 +24,10 @@ import { estimateWordTimings } from '../../core/speech/spanish-phonemes';
 import { isLocalVoice, VOICES, voiceInfo } from '../../core/speech/voices';
 import { REEL_GUIDE, STORY_GUIDE } from './story-guide';
 import type { StockOrientation, StockSearch, StockVideo } from '../../core/stock/stock';
-import { buildReelKit, createMotionClip, createScene3DClip, MOTION_TEMPLATES, type MotionTemplateParams } from '../editor/model/motion/motion-templates';
-import { formatDimensions, socialSafeZones } from '../editor/model/timeline/format';
+import { buildReelKit, createExplainer3DClip, createMotionClip, createScene3DClip, MOTION_TEMPLATES, type MotionTemplateParams } from '../editor/model/motion/motion-templates';
+import { formatDimensions, safeArea, socialSafeZones } from '../editor/model/timeline/format';
+import { checkLayout } from './layout-check';
+import { EXPLAINER_EVENTS, EXPLAINER_SHOTS, EXPLAINER_WORLDS, explainerObject, explainerObjects, normalizeExplainer3D, sampleExplainer3D, type Explainer3D } from '../editor/model/motion/explainer3d';
 import { toEdl, toFcpxml } from '../publish/interchange';
 import { describeStyle, restyleClips, STYLE_BACKGROUND_NAME, STYLE_FINISH_NAME, styleBackgroundElements, VIDEO_STYLES, videoStyle } from '../editor/model/motion/video-styles';
 import { extractRange, liftRange, removeRanges } from '../editor/model/timeline/range';
@@ -361,7 +363,7 @@ function describeClip(clip: EditorClip, fps: number) {
     ...(animated.length > 0 ? { animated } : {}),
     ...(clip.textAnimation ? { textAnimation: clip.textAnimation } : {}),
     ...(clip.credit ? { credit: clip.credit } : {}),
-    ...(clip.motion ? { motion: { template: clip.motion.template, elements: clip.motion.elements.map(describeElement), ...(clip.motion.scene3d && { scene3d: clip.motion.scene3d }) } } : {}),
+    ...(clip.motion ? { motion: { template: clip.motion.template, elements: clip.motion.elements.map(describeElement), ...(clip.motion.scene3d && { scene3d: clip.motion.scene3d }), ...(clip.motion.explainer3d && { explainer3d: clip.motion.explainer3d }) } } : {}),
   };
 }
 
@@ -517,6 +519,17 @@ const ELEMENT_FIELDS: Record<string, JsonSchema> = {
   radius: { type: 'number', minimum: 0, maximum: 2000, description: 'Corner radius in pixels at the project base width.' },
   strokeColor: { type: 'string' },
   strokeWidth: { type: 'number', minimum: 0, maximum: 200, description: 'Shapes: pixels. Text: fraction of the font size (0..0.3).' },
+  gradient: {
+    type: 'object',
+    properties: {
+      colors: { type: 'array', items: { type: 'string' }, minItems: 2 },
+      angle: { type: 'number', description: 'Degrees, 90 = top to bottom (default), 0 = left to right.' },
+      radial: { type: 'boolean', description: 'From the center out instead of linear.' },
+    },
+    required: ['colors'],
+    additionalProperties: false,
+    description: 'Shapes: gradient fill instead of the flat color (backgrounds, glows, cards with depth).',
+  },
   shadow: { type: 'boolean' },
   start: { type: 'number', minimum: 0, description: 'Seconds from the clip start when it appears. Default 0.' },
   end: { type: 'number', minimum: 0, description: 'Seconds from the clip start when it leaves. Default: clip end.' },
@@ -707,6 +720,14 @@ const EASINGS: KeyframeEasing[] = ['linear', 'ease-in', 'ease-out', 'ease-in-out
 
 // ----- tools -----
 
+/** Most characters of a top caption in 9:16 (one line of reel captions). */
+const TOP_CAPTION_CHARS = 20;
+
+/** Illustrated explainer scenes and 3D scenes fill the middle of the frame (captions go on top). */
+function isSceneClip(clip: EditorClip) {
+  return clip.kind === 'motion' && (Boolean(clip.motion?.scene3d) || Boolean(clip.motion?.explainer3d) || SCENE_TEMPLATES.some((template) => template.id === clip.motion?.template));
+}
+
 export const AGENT_TOOLS: AgentTool[] = [
   {
     name: 'get_project',
@@ -742,6 +763,7 @@ export const AGENT_TOOLS: AgentTool[] = [
         markerColors: MARKER_COLORS,
         fps: PROJECT_FPS_OPTIONS,
         formats: ['16:9', '9:16', '1:1', '4:5'],
+        explainer3d: { worlds: EXPLAINER_WORLDS.map((world) => ({ id: world.value, objects: explainerObjects(world.value).map((object) => `${object.id} (${object.kind})`) })), shots: EXPLAINER_SHOTS, events: EXPLAINER_EVENTS },
         scene3d: { worlds: SCENE3D_WORLDS.map((world) => world.value), lights: SCENE3D_LIGHTS, styles: SCENE3D_STYLES.map((style) => style.value), props: SCENE3D_PROPS, faces: SCENE3D_FACES, hats: SCENE3D_HATS },
         motionTemplates: MOTION_TEMPLATES.map((template) => ({ id: template.id, label: template.label, hint: template.hint, duration: template.duration, defaults: template.defaults })),
         motionElementTypes: ['rect', 'ellipse', 'text', 'counter', 'progress'],
@@ -862,7 +884,7 @@ export const AGENT_TOOLS: AgentTool[] = [
       properties: {
         look: { type: 'string', enum: CAPTION_LOOKS.map((look) => look.id), description: 'Default karaoke.' },
         maxChars: { type: 'integer', minimum: 8, maximum: 90, description: 'Most characters per caption.' },
-        position: { type: 'string', enum: ['top', 'middle', 'bottom'], description: 'Default: the usual place for the format (9:16: middle third, above the app buttons). top: for illustrated scenes (add_reel_beat scene), which fill the middle.' },
+        position: { type: 'string', enum: ['top', 'middle', 'bottom'], description: 'Default: top when the video has illustrated or 3D scenes (they fill the middle), else the usual place for the format (9:16: middle third). In 9:16 top captions hang just under the account row and bottom ones stand just over the description, never inside the zones the app covers.' },
         keywords: { type: 'array', items: { type: 'string' }, description: 'Key words to mark in a colored box in the captions that contain them, explainer-short style (e.g. the numbers and names that matter).' },
         autoKeywords: { type: 'boolean', description: 'Mark one key word per caption, picked automatically (a number, else its longest meaningful word), where keywords has none.' },
         keywordColor: { type: 'string', description: 'Box color of the key words. Default yellow.' },
@@ -875,7 +897,10 @@ export const AGENT_TOOLS: AgentTool[] = [
       if (timelineWords(state.clips).length === 0) {
         throw new ToolError('There is no transcript yet. Call transcribe first.');
       }
-      const groups = captionGroupsFor(state.clips, look, state.format, args.maxChars as number | undefined);
+      const position = (args.position as CaptionPosition | undefined) ?? (state.clips.some(isSceneClip) ? 'top' : undefined);
+      // Top captions of vertical video keep to one line: a second one would cover the scene title.
+      const maxChars = position === 'top' && state.format === '9:16' ? Math.min((args.maxChars as number | undefined) ?? TOP_CAPTION_CHARS, TOP_CAPTION_CHARS) : (args.maxChars as number | undefined);
+      const groups = captionGroupsFor(state.clips, look, state.format, maxChars);
       if (groups.length === 0) {
         throw new ToolError('The transcript has no words inside the clips on the timeline.');
       }
@@ -884,10 +909,37 @@ export const AGENT_TOOLS: AgentTool[] = [
       const end = groups[groups.length - 1].end;
       const trackId = freeCaptionTrack(state.tracks, kept, start, end, state.lockedTrackIds, state.clips.find(isAutoCaption)?.trackId) ?? env.addTrack('overlay');
       const keywords = { words: args.keywords as string[] | undefined, auto: args.autoKeywords === true, color: args.keywordColor as string | undefined };
-      const captions = buildCaptionClips(groups, look, state.format, trackId, () => env.makeId('cap'), state.fps, args.position as CaptionPosition | undefined, keywords);
+      const captions = buildCaptionClips(groups, look, state.format, trackId, () => env.makeId('cap'), state.fps, position, keywords);
       env.commit({ clips: [...kept, ...captions].sort(sortClips), select: captions.slice(0, 1).map((clip) => clip.id) });
       const marked = captions.filter((clip) => clip.textAnimation?.keywords?.length).length;
       return { ok: true, message: `${captions.length} caption(s) (${look}) on ${trackId}${marked ? `, ${marked} with key words` : ''}.`, data: { clipIds: captions.map((clip) => clip.id), trackId } };
+    },
+  },
+  {
+    name: 'check_layout',
+    title: 'Revisar zonas seguras y superposiciones',
+    description:
+      'Reviews the layout of the whole video: text and graphics inside the zones Reels/TikTok/Shorts cover in 9:16 (account row, side buttons, description) and captions covering a graphic\'s text at the same time. With fix (default true) it refits graphics into the free area, moves texts out of the zones and moves covering captions to the other caption band, as one undo step. Call it last, after captions; the editor also runs it after a pasted script.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        fix: { type: 'boolean', description: 'Fix what has an obvious fix. Default true.' },
+      },
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const report = checkLayout(state.clips, state.format, args.fix !== false);
+      const fixed = report.issues.filter((issue) => issue.fixed);
+      const left = report.issues.filter((issue) => !issue.fixed);
+      if (fixed.length > 0) {
+        env.commit({ clips: report.clips });
+      }
+      const message =
+        report.issues.length === 0
+          ? 'Layout OK: nothing in the app zones, no caption covers a graphic.'
+          : `${fixed.length} layout issue(s) fixed${left.length ? `, ${left.length} left: ${left.slice(0, 5).map((issue) => `${issue.time}s ${issue.message}`).join(' ')}` : ''}.`;
+      return { ok: true, message, data: { issues: report.issues } };
     },
   },
   {
@@ -1217,6 +1269,57 @@ export const AGENT_TOOLS: AgentTool[] = [
     inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['animated', 'footage'] } }, additionalProperties: false },
     readOnly: true,
     run: (args) => (args.kind === 'footage' ? { ok: true, message: 'Reel from text guide.', data: REEL_GUIDE } : { ok: true, message: 'Story short guide.', data: STORY_GUIDE }),
+  },
+  {
+    name: 'add_explainer_scene',
+    title: 'Agregar escena 3D explicativa (estudio)',
+    description:
+      'Adds a 3D explainer scene in the studio look: an isometric diorama lit like a product render (soft shadows, reflections, glow on lights), with named objects, so you direct it with words. shots: camera keys {t, shot, target?, cut?} — establish (the whole room), wide (around a target), detail (close on a target), orbit (circles a target), top (from above); the camera glides about 1 s between shots and creeps in on holds. events: {t, event, target?, end?} — smoke (rising from a target), fire (flames at a target), alarm (strobe, panel in alarm), discharge (agent sprays from the nozzles, or one nozzle as target, and fills the room), highlight (an accent ring on a target). Times are seconds from the clip start. Worlds and object ids: see list_capabilities.explainer3d. Without scene, adds a sample fire-suppression scene (16 s). Titles and captions go on top as usual.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        scene: {
+          type: 'object',
+          properties: {
+            world: { type: 'string', enum: EXPLAINER_WORLDS.map((world) => world.value) },
+            accent: { type: 'string', description: 'Highlight color. Default amber.' },
+            shots: {
+              type: 'array',
+              items: { type: 'object', properties: { t: { type: 'number', minimum: 0 }, shot: { type: 'string', enum: EXPLAINER_SHOTS }, target: { type: 'string' }, cut: { type: 'boolean' } }, required: ['t', 'shot'], additionalProperties: false },
+            },
+            events: {
+              type: 'array',
+              items: { type: 'object', properties: { t: { type: 'number', minimum: 0 }, event: { type: 'string', enum: EXPLAINER_EVENTS }, target: { type: 'string' }, end: { type: 'number', minimum: 0 } }, required: ['t', 'event'], additionalProperties: false },
+            },
+          },
+          required: ['world', 'shots'],
+          additionalProperties: false,
+        },
+        start: time('Timeline start. Default: playhead.'),
+        duration: { type: 'number', minimum: 0.5, maximum: 600, description: 'Seconds. Default 16 (the sample) or 6.' },
+        trackId: { type: 'string' },
+        name: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+    run: (args, env) => {
+      const state = env.getState();
+      const start = snapToFrame(args.start === undefined ? state.playhead : seconds(args.start, state.fps, 'start'), state.fps);
+      const scene = args.scene ? normalizeExplainer3D(args.scene as Partial<Explainer3D>) : sampleExplainer3D();
+      const unknown = [...((args.scene as Partial<Explainer3D> | undefined)?.shots ?? []), ...((args.scene as Partial<Explainer3D> | undefined)?.events ?? [])]
+        .map((key) => (key as { target?: string }).target)
+        .filter((target): target is string => typeof target === 'string' && !explainerObject(scene.world, target));
+      const length = Number(args.duration ?? (args.scene ? 6 : 16));
+      const clip = createExplainer3DClip({ id: env.makeId('motion'), trackId: '', startTime: start, duration: length, name: typeof args.name === 'string' && args.name.trim() ? args.name.trim() : undefined }, scene);
+      clip.trackId = resolveTrack(state, 'motion', args.trackId, start, length, () => env.addTrack('overlay'));
+      const { clips, placed } = placeNew(state, clip);
+      env.commit({ clips, select: [placed.id] });
+      return {
+        ok: true,
+        message: `3D explainer scene (${scene.world}, ${scene.shots.length} shot(s), ${scene.events.length} event(s)) on ${placed.trackId} at ${formatTimecode(placed.startTime, state.fps)}.${unknown.length ? ` Unknown object id(s) ignored: ${[...new Set(unknown)].join(', ')} (see list_capabilities.explainer3d).` : ''}`,
+        data: { clipId: placed.id },
+      };
+    },
   },
   {
     name: 'add_story_scene',
@@ -2091,13 +2194,11 @@ export const AGENT_TOOLS: AgentTool[] = [
           },
           state.format,
           { id: env.makeId('motion'), trackId: '', startTime: start, duration: length },
+          // A fallback icon goes under the headline (top of the frame), not behind it.
+          !scene && headlineText ? { area: { ...safeArea(state.format), y0: state.format === '9:16' ? 0.36 : 0.46 } } : {},
         );
         if (!illustration) {
           throw new ToolError(`Unknown scene template "${drawn.template}".`);
-        }
-        if (!scene && headlineText) {
-          // Under the headline (top of the frame), not behind it.
-          illustration.y = state.format === '9:16' ? 0.6 : 0.58;
         }
         state = { ...env.getState(), clips };
         illustration.trackId = resolveTrack(state, 'motion', undefined, start, length, () => env.addTrack('overlay'));

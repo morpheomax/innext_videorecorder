@@ -10,6 +10,7 @@ import type { ClipTranscript, EditorClip, EditorTrackDefinition, TranscriptWord 
 import { TEXT_ANIMATION_STYLES } from '../motion/motion';
 import { DEFAULT_KEYWORD_COLOR, keywordKey, keywordKeys, pickKeywords } from './keywords';
 import { CAPTION_STYLE } from '../look/presets';
+import { CAPTION_LINES } from '../timeline/format';
 
 /** A transcript word placed on the timeline. */
 export interface TimelineWord {
@@ -191,24 +192,38 @@ export const CAPTION_LOOKS: Array<{ id: CaptionLook; label: string; hint: string
 /** Where captions sit: the default for the format, or top (clear of illustrated scenes, as in explainer shorts). */
 export type CaptionPosition = 'top' | 'middle' | 'bottom';
 
-/** Caption clip look for a style and format. Vertical formats sit above the app buttons. */
-export function captionLookPatch(look: CaptionLook, format: StudioFormat, position?: CaptionPosition): Partial<EditorClip> {
+/**
+ * Where captions go. Vertical video: top captions hang from the line under the account row and
+ * bottom ones stand on the line over the description (a second line grows away from the zone);
+ * lower than the top band they are narrower and a bit to the left, clear of the app buttons.
+ */
+export function captionPlacement(format: StudioFormat, position?: CaptionPosition) {
   const portrait = format === '9:16';
-  // Vertical: above the app buttons and clear of the reel call to action (y 0.7).
   const feed = format === '1:1' || format === '4:5';
   const usual = portrait ? 0.6 : format === '4:5' ? 0.78 : feed ? 0.8 : 0.86;
-  const y = position === 'top' ? (portrait ? 0.1 : 0.12) : position === 'middle' ? 0.5 : position === 'bottom' ? (portrait ? 0.74 : usual) : usual;
+  const y = position === 'top' ? (portrait ? CAPTION_LINES.top : 0.12) : position === 'middle' ? 0.5 : position === 'bottom' ? (portrait ? CAPTION_LINES.bottom : usual) : usual;
+  const anchorY = portrait && position === 'top' ? -0.5 : portrait && position === 'bottom' ? 0.5 : 0;
+  const besideButtons = portrait && position !== 'top';
+  return { x: besideButtons ? 0.47 : 0.5, y, anchorY, maxWidth: besideButtons ? 0.7 : portrait ? 0.84 : 0.7 };
+}
+
+/** Caption clip look for a style and format. */
+export function captionLookPatch(look: CaptionLook, format: StudioFormat, position?: CaptionPosition): Partial<EditorClip> {
+  const portrait = format === '9:16';
+  const feed = format === '1:1' || format === '4:5';
+  const place = captionPlacement(format, position);
+  const at = { x: place.x, y: place.y, ...(place.anchorY ? { anchorY: place.anchorY } : {}) };
   // Font sizes are pixels at the format's base width (1280, 720 or 1080): the square needs more.
   if (look === 'plain') {
-    return { ...CAPTION_STYLE, y, fontSize: feed ? 44 : 34, textAnimation: undefined };
+    return { ...CAPTION_STYLE, ...at, ...(portrait ? { textStyle: { ...CAPTION_STYLE.textStyle, maxWidth: place.maxWidth - 0.04 } } : {}), fontSize: feed ? 44 : 34, textAnimation: undefined };
   }
   const reel = {
     ...CAPTION_STYLE,
-    y,
+    ...at,
     fontSize: portrait ? 46 : feed ? 58 : 40,
     background: 'transparent',
     color: '#ffffff',
-    textStyle: { fontWeight: 800, box: false, maxWidth: portrait ? 0.84 : 0.7, strokeColor: '#000000', strokeWidth: 0.12, shadow: true },
+    textStyle: { fontWeight: 800, box: false, maxWidth: place.maxWidth, strokeColor: '#000000', strokeWidth: 0.12, shadow: true },
   } satisfies Partial<EditorClip>;
   const style = TEXT_ANIMATION_STYLES.find((entry) => entry.id === look);
   // Karaoke shows the whole line from the start; only the highlight follows the voice.

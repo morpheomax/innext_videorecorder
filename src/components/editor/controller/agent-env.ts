@@ -2,7 +2,7 @@ import { t } from '../../../i18n';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type { PlayheadStore } from '../../../features/editor/hooks/playhead-store';
 import { flushSync } from 'react-dom';
-import { ensureScene3D } from '../../../core/engine/scene3d/runtime';
+import { ensureScene3D, needs3D } from '../../../core/engine/scene3d/runtime';
 import { prepareLottie } from '../../../core/engine/lottie-runtime';
 import { fetchNotoSticker } from '../../../core/media/sticker-fetch';
 import { SpeakCancelled } from '../../../core/speech/text-to-speech';
@@ -378,7 +378,7 @@ export function createAgentEnv(deps: CreateAgentEnvDeps) {
       captureFrame: async (time, maxWidth) => {
         flushSync(() => seekTo(time));
         await waitForPreviewFrame(time);
-        if (clipsRef.current.some((clip) => clip.motion?.scene3d)) {
+        if (clipsRef.current.some(needs3D)) {
           await ensureScene3D();
         }
         const stickers = clipsRef.current
