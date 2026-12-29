@@ -82,6 +82,24 @@ describe('premium scene templates', () => {
       expect(buildMotionElements(template.id, {}, '9:16')![0].id, template.id).toBe('depth-1');
     }
   });
+  it('drops a pin on each place of the map, with labels inside it that never touch', () => {
+    for (const format of ['9:16', '16:9', '1:1', '4:5'] as const) {
+      const elements = buildMotionElements('map', { title: 'Sucursales', items: ['Santiago', 'Valparaiso', 'Concepcion', 'Puerto Montt'] }, format)!;
+      const map = elements.find((element) => element.id === 'map')!;
+      const labels = elements.filter((element) => /^place-\d$/.test(element.id));
+      expect(labels).toHaveLength(4);
+      expect(elements.filter((element) => element.id.startsWith('route-'))).toHaveLength(3);
+      for (const label of labels) {
+        expect(label.x - label.width / 2, `${format} ${label.id}`).toBeGreaterThanOrEqual(map.x - map.width / 2);
+        expect(label.x + label.width / 2, `${format} ${label.id}`).toBeLessThanOrEqual(map.x + map.width / 2);
+        expect(label.y + label.height / 2, `${format} ${label.id}`).toBeLessThanOrEqual(map.y + map.height / 2);
+      }
+      labels.forEach((one, i) => labels.slice(i + 1).forEach((two) => {
+        const apart = Math.abs(one.x - two.x) * 2 >= one.width + two.width || Math.abs(one.y - two.y) * 2 >= one.height + two.height;
+        expect(apart, `${format} ${one.id} ${two.id}`).toBe(true);
+      }));
+    }
+  });
   it('guesses icons for safety and data center topics', () => {
     expect(guessIcon('Fuego en el rack')).toBe('flame');
     expect(guessIcon('Agente limpio')).not.toBe('users');

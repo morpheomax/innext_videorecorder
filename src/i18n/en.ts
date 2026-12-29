@@ -1991,6 +1991,9 @@ export const en: Record<string, string> = {
   'Editar a mano: horas': 'Editing by hand: hours',
   'Con IA: minutos': 'With AI: minutes',
   'Diagrama': 'Diagram',
+  Mapa: 'Map',
+  'Un mapa con un pin en cada lugar y la ruta que los une': 'A map with a pin on each place and the route between them',
+  'Llegamos a todo el pais': 'We reach the whole country',
   'Una idea central con sus partes conectadas por lineas': 'A central idea with its parts joined by lines',
   'Tu video con IA': 'Your video with AI',
   'Explicativo 2D premium': 'Premium 2D explainer',
@@ -2191,8 +2194,8 @@ export const en: Record<string, string> = {
     '(right): every property of the selected clip, grouped in sections that open and close: transform, animation, crop, mask, audio, equalizer, speed, transitions, color and effects.',
   '(escenas 3D como de agencia: un data center, oficina, fábrica, laboratorio, casa, tienda, ciudad o un escenario, con personas que caminan y señalan, etiquetas y una cámara que viaja por el lugar),':
     '(agency-like 3D scenes: a data center, office, factory, lab, home, store, city or a stage, with people who walk and point, labels and a camera that travels through the place),',
-  '(escenas ilustradas que se animan solas: íconos duotono, tarjetas, dato grande, línea de tiempo, diagrama, pantalla dividida, cita, chat, listas y un presentador ilustrado; no necesita videos ni claves),':
-    '(illustrated scenes that animate by themselves: duotone icons, cards, a big number, a timeline, a diagram, a split screen, a quote, a chat, lists and an illustrated presenter; no footage or keys needed),',
+  '(escenas ilustradas que se animan solas: íconos duotono, tarjetas, dato grande, línea de tiempo, diagrama, mapa con ruta, pantalla dividida, cita, chat, listas y un presentador ilustrado; no necesita videos ni claves),':
+    '(illustrated scenes that animate by themselves: duotone icons, cards, a big number, a timeline, a diagram, a map with a route, a split screen, a quote, a chat, lists and an illustrated presenter; no footage or keys needed),',
   '(fonts.gstatic.com), que ve tu dirección IP y qué emoji pediste; no se envía nada de tu proyecto. Una vez agregado, el sticker queda guardado dentro del proyecto. Las animaciones Lottie que importas desde tu equipo no salen de él.':
     '(fonts.gstatic.com), which sees your IP address and which emoji you asked for; nothing from your project is sent. Once added, the sticker is saved inside the project. Lottie animations you import from your computer never leave it.',
   '(images-api.nasa.gov) y, si guardaste tu clave, a': '(images-api.nasa.gov) and, if you saved your key, to',
@@ -2986,8 +2989,8 @@ export const en: Record<string, string> = {
     'so the most important word of each caption (a number, or the word with the most weight) shows in a colored box, as in explainer shorts. In',
   'para quitar ese tramo (': 'to remove that stretch (',
   'para ver los atajos.': 'to see the shortcuts.',
-  'para videos explicativos sin grabar nada: icono grande con titular, tarjetas con iconos (empieza un texto con «✓ » para marcarlo como listo o con «✗ » para tacharlo), chat en un celular que se escribe solo, lista que se marca, flujo de pasos con flechas, antes y después, dato grande que cuenta, línea de tiempo, cita, pantalla dividida, diagrama y un':
-    'for explainer videos without recording anything: a big icon with a headline, cards with icons (start a text with «✓ » to mark it done or with «✗ » to cross it out), a chat on a phone that types itself, a list that gets checked, a flow of steps with arrows, before and after, a big number that counts up, a timeline, a quote, a split screen, a diagram and an',
+  'para videos explicativos sin grabar nada: icono grande con titular, tarjetas con iconos (empieza un texto con «✓ » para marcarlo como listo o con «✗ » para tacharlo), chat en un celular que se escribe solo, lista que se marca, flujo de pasos con flechas, antes y después, dato grande que cuenta, línea de tiempo, cita, pantalla dividida, diagrama, mapa con ruta y un':
+    'for explainer videos without recording anything: a big icon with a headline, cards with icons (start a text with «✓ » to mark it done or with «✗ » to cross it out), a chat on a phone that types itself, a list that gets checked, a flow of steps with arrows, before and after, a big number that counts up, a timeline, a quote, a split screen, a diagram, a map with a route and an',
   'pausa y reanuda. Al detenerla, el video se guarda en la biblioteca y puedes abrirlo en el editor o descargarlo tal cual.':
     'pauses and resumes. When you stop it, the video is saved in the library and you can open it in the editor or download it as is.',
   'pega la respuesta completa y pulsa': 'paste the whole reply and press',

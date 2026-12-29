@@ -48,10 +48,11 @@ Criterio que se mantiene: **gratis para quien usa la herramienta**. Todo corre e
 - Estudio 3D completo: 8 mundos con objetos con nombre (data center, oficina, fábrica, laboratorio, casa, tienda, ciudad y un escenario neutro que muestra solo los objetos que se nombran), personas procedurales con oficio (caminan, señalan, saludan, hablan y celebran), etiquetas con línea guía dentro del área segura y eventos nuevos (chispas, flujo por tuberías, aparecer y crecer). La IA lo usa con `add_reel_beat` + `explainer` (tiempos en fracciones del tramo, la cámara sigue de un tramo al siguiente) y la receta `get_story_guide` kind «explainer»; «3D estudio» es la opción por defecto en «Crear un video».
 - Rediseño 2D premium de las escenas ilustradas: luz de acento detrás de cada escena, tarjetas iluminadas, íconos duotono en blanco sobre degradado, entrada con resorte, empuje lento de cámara, presentador ilustrado (vector propio, sin licencias) y cinco plantillas nuevas: dato grande, línea de tiempo, cita, pantalla dividida y diagrama. `check_layout` avisa si una plantilla se repite 3 veces seguidas.
 - Demos de referencia en la portada: explicativo 3D de estudio y explicativo 2D premium.
+- Plantilla de mapa (pines que caen sobre cada lugar, ruta que los une y etiquetas que no se tocan) y personas 3D más variadas: seis peinados, barba, lentes, polera, polerón o suéter, corbata en oficina y audífonos con micrófono en técnicos; corregido que todas salieran con la misma polera.
 
 ## Siguiente
 
-Otras funciones del editor (por definir con Maximiliano). Pendiente del plan de calidad: plantilla de mapa, más ropa y peinados para las personas 3D, y modelos glTF CC0 opcionales si hiciera falta más detalle.
+Otras funciones del editor (por definir con Maximiliano). Del plan de calidad solo queda una opción: modelos glTF CC0 si hiciera falta más detalle que el de las figuras procedurales.
 
 Otras ideas: más idiomas de voz con el mismo enfoque (diccionario + reglas), y separar la timeline del editor cuando su estado se agrupe en un hook (hoy necesitaría más de 110 props).
 

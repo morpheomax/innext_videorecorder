@@ -25,6 +25,24 @@ const HAIRS = ['#1c1917', '#6b3f1d', '#b7791f', '#2d2a26', '#8b5a2b', '#111827']
 const SHIRTS = ['#2563eb', '#db2777', '#059669', '#f59e0b', '#7c3aed', '#0891b2', '#e11d48'];
 const PANTS = ['#1f2937', '#334155', '#1e3a8a', '#3f3f46', '#44403c'];
 
+/** Hair styles and casual outfits a variant picks from, so a group of people never looks cloned. */
+export const HAIR_STYLES = ['short', 'long', 'bun', 'curly', 'ponytail', 'buzz'] as const;
+export const CASUAL_OUTFITS = ['tee', 'hoodie', 'sweater'] as const;
+
+/** What a variant wears: pure, so tests can check that variants differ. */
+export function personLook(variant: number, role: PersonRole) {
+  const v = Math.abs(Math.round(variant));
+  const hairStyle = role === 'worker' ? 'short' : HAIR_STYLES[(v * 5 + 1) % HAIR_STYLES.length];
+  return {
+    hairStyle,
+    outfit: role === 'casual' ? CASUAL_OUTFITS[(v + 2) % CASUAL_OUTFITS.length] : role,
+    glasses: (v * 3) % 4 === 1 || (role === 'lab' && v % 2 === 0),
+    beard: (hairStyle === 'short' || hairStyle === 'buzz') && v % 3 !== 1,
+    tie: role === 'office' && v % 2 === 1,
+    headset: role === 'tech' && v % 2 === 0,
+  };
+}
+
 const capsule = (radius: number, length: number, material: THREE.Material) => new THREE.Mesh(new THREE.CapsuleGeometry(radius, length, 6, 16), material);
 
 function limb(radius: number, length: number, material: THREE.Material) {
@@ -35,14 +53,15 @@ function limb(radius: number, length: number, material: THREE.Material) {
 
 /** Builds a person; `variant` picks skin, hair and colors; `role` the outfit. */
 export function buildPerson(variant: number, role: PersonRole): PersonRig {
-  const pick = <T,>(list: T[], salt: number) => list[(variant * 7 + salt) % list.length];
+  // 11 shares no factor with any list length (4 to 7), so every list changes from one variant to the next.
+  const pick = <T,>(list: T[], salt: number) => list[(Math.abs(Math.round(variant)) * 11 + salt * 3) % list.length];
   const skin = standard(pick(SKINS, 1), 0.7);
   const hair = standard(pick(HAIRS, 2), 0.8);
   const shirtColor = role === 'tech' ? '#1f2937' : role === 'worker' ? '#f97316' : pick(SHIRTS, 3);
   const shirt = standard(shirtColor, 0.75);
   const pants = standard(role === 'worker' ? '#1e3a8a' : pick(PANTS, 4), 0.8);
   const shoes = standard('#1f2937', 0.55);
-  const longHair = variant % 2 === 0;
+  const look = personLook(variant, role);
 
   const group = new THREE.Group();
   const body = put(group, new THREE.Group());
@@ -75,6 +94,20 @@ export function buildPerson(variant: number, role: PersonRole): PersonRig {
   if (role === 'tech') {
     put(torso, new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.09, 0.01), standard('#38bdf8', 0.4)), 0.09, 0.42, 0.135);
   }
+  if (look.tie) {
+    const tie = put(torso, new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.24, 0.012), standard(pick(['#991b1b', '#1e3a8a', '#166534', '#7c2d12'], 6), 0.5)), 0, 0.36, 0.142);
+    tie.rotation.x = -0.1;
+  }
+  if (look.outfit === 'hoodie') {
+    // The hood rests on the shoulders behind the neck, with a front pocket.
+    const hood = put(torso, new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.05, 10, 24), shirt), 0, 0.56, -0.05);
+    hood.rotation.x = Math.PI / 2 - 0.35;
+    put(torso, new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.09, 0.02), standard(shirtColor, 0.85)), 0, 0.17, 0.13);
+  }
+  if (look.outfit === 'sweater') {
+    const band = put(torso, new THREE.Mesh(new THREE.CylinderGeometry(0.192, 0.192, 0.07, 20, 1, true), standard(pick(['#f8fafc', '#fde68a', '#fecaca', '#bfdbfe'], 7), 0.85)), 0, 0.36, 0);
+    band.scale.set(1.12, 1, 0.8);
+  }
 
   // Head with hair, eyes and (for workers) a hard hat.
   const head = put(torso, new THREE.Group(), 0, 0.64, 0);
@@ -87,12 +120,43 @@ export function buildPerson(variant: number, role: PersonRole): PersonRig {
     put(head, new THREE.Mesh(new THREE.SphereGeometry(0.168, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), hat), 0, 0.2, 0);
     put(head, new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.02, 24), hat), 0, 0.2, 0.02);
   } else {
-    const cap = put(head, new THREE.Mesh(new THREE.SphereGeometry(0.158, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.55), hair), 0, 0.18, -0.012);
+    const buzz = look.hairStyle === 'buzz';
+    const cap = put(head, new THREE.Mesh(new THREE.SphereGeometry(buzz ? 0.153 : 0.158, 24, 14, 0, Math.PI * 2, 0, Math.PI * (buzz ? 0.42 : 0.55)), hair), 0, 0.18, -0.012);
     cap.rotation.x = -0.25;
-    if (longHair) {
+    if (look.hairStyle === 'long') {
       const back = put(head, capsule(0.12, 0.14, hair), 0, 0.08, -0.07);
       back.scale.set(1.15, 1, 0.7);
     }
+    if (look.hairStyle === 'bun') {
+      put(head, new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 12), hair), 0, 0.33, -0.09);
+    }
+    if (look.hairStyle === 'ponytail') {
+      const tail = put(head, capsule(0.04, 0.18, hair), 0, 0.15, -0.18);
+      tail.rotation.x = 0.45;
+    }
+    if (look.hairStyle === 'curly') {
+      for (let i = 0; i < 11; i += 1) {
+        const angle = (i / 11) * Math.PI * 2;
+        const ring = i % 2 === 0 ? 0.12 : 0.08;
+        put(head, new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 8), hair), Math.cos(angle) * ring, 0.29 - ring * 0.35, Math.sin(angle) * ring - 0.03);
+      }
+    }
+    if (look.headset) {
+      const band = put(head, new THREE.Mesh(new THREE.TorusGeometry(0.162, 0.012, 8, 24, Math.PI), standard('#111827', 0.5)), 0, 0.18, 0);
+      band.rotation.z = 0;
+      put(head, new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.03, 16), standard('#111827', 0.5)), 0.158, 0.17, 0).rotation.z = Math.PI / 2;
+      const mic = put(head, new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.12, 6), standard('#111827', 0.5)), 0.13, 0.1, 0.07);
+      mic.rotation.set(Math.PI / 2.6, 0, 0.5);
+    }
+  }
+  if (look.beard) {
+    const beard = put(head, new THREE.Mesh(new THREE.SphereGeometry(0.152, 20, 10, -Math.PI * 0.42, Math.PI * 0.84, Math.PI * 0.58, Math.PI * 0.3), hair), 0, 0.17, 0.004);
+    beard.rotation.y = Math.PI / 2;
+  }
+  if (look.glasses) {
+    const frame = standard('#111827', 0.35);
+    [-0.05, 0.05].forEach((x) => put(head, new THREE.Mesh(new THREE.TorusGeometry(0.034, 0.007, 8, 20), frame), x, 0.18, 0.146));
+    put(head, new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.008, 0.008), frame), 0, 0.185, 0.15);
   }
 
   // Arms on shoulder pivots; the right one has an elbow for pointing and waving.

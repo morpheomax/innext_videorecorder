@@ -765,6 +765,70 @@ const MORE_TEMPLATES: MotionTemplate[] = [
       return elements;
     },
   },
+  {
+    id: 'map',
+    label: t('Mapa'),
+    hint: t('Un mapa con un pin en cada lugar y la ruta que los une'),
+    duration: 5,
+    defaults: { title: t('Llegamos a todo el pais'), items: ['Santiago', 'Valparaiso', 'Concepcion'] },
+    build: (p, c) => {
+      const places = listOf(p, ['Origen', 'Destino'], 4).map((item) => parseMark(item).label);
+      const titleSize = Math.round(c.m * (c.portrait ? 0.07 : 0.058));
+      const font = Math.round(c.m * (c.portrait ? 0.052 : 0.032));
+      const hasTitle = Boolean(p.title?.trim());
+      const panel = c.portrait
+        ? { x: 0.5, y: hasTitle ? 0.52 : 0.47, w: 0.9, h: c.height * 0.5 }
+        : { x: 0.5, y: hasTitle ? 0.57 : 0.5, w: 0.72, h: c.height * 0.64 };
+      const panelW = panel.w * c.width;
+      // A point inside the panel, from 0..1 of it, as a frame fraction.
+      const at = (u: number, v: number) => ({ x: panel.x + (u - 0.5) * panel.w, y: panel.y + c.fy((v - 0.5) * panel.h) });
+      const elements: MotionElement[] = [];
+      if (hasTitle) {
+        elements.push(titleText(p, c, c.fy(c.height * panel.y - panel.h / 2 - titleSize * 1.1), titleSize));
+      }
+      elements.push(
+        { id: 'map', type: 'rect', x: panel.x, y: panel.y, width: panel.w, height: c.fy(panel.h), color: '#dbe7f0', gradient: { colors: ['#e6eef5', '#cddcea'], angle: 160 }, radius: c.m * 0.05, shadow: true, in: 'spring', out: 'fade', animDuration: 0.5 },
+        // Land, a park and a lake, so the panel reads as a map and not a card.
+        { id: 'land-1', type: 'ellipse', ...at(0.3, 0.42), width: panel.w * 0.5, height: c.fy(panel.h * 0.55), color: '#e9efe4', opacity: 0.9, start: 0.1, in: 'fade', out: 'fade', animDuration: 0.5 },
+        { id: 'land-2', type: 'ellipse', ...at(0.72, 0.62), width: panel.w * 0.46, height: c.fy(panel.h * 0.5), color: '#e9efe4', opacity: 0.9, start: 0.1, in: 'fade', out: 'fade', animDuration: 0.5 },
+        { id: 'park', type: 'ellipse', ...at(0.62, 0.3), width: panel.w * 0.16, height: c.fy(panel.h * 0.14), color: '#bfe3c3', start: 0.15, in: 'fade', out: 'fade', animDuration: 0.5 },
+        { id: 'lake', type: 'ellipse', ...at(0.2, 0.78), width: panel.w * 0.2, height: c.fy(panel.h * 0.14), color: '#a9d2ee', start: 0.15, in: 'fade', out: 'fade', animDuration: 0.5 },
+      );
+      // Streets: two across and two down, kept inside the panel.
+      const street = Math.max(5, c.m * 0.012);
+      [0.34, 0.7].forEach((v, index) => {
+        elements.push({ id: `street-h-${index + 1}`, type: 'rect', ...at(0.5, v), width: panel.w * 0.94, height: c.fy(street), color: '#ffffff', opacity: 0.95, radius: street / 2, start: 0.2 + index * 0.08, in: 'wipe-right', out: 'fade', animDuration: 0.5 });
+      });
+      [0.38, 0.8].forEach((u, index) => {
+        elements.push({ id: `street-v-${index + 1}`, type: 'rect', ...at(u, 0.5), width: c.fx(street), height: c.fy(panel.h * 0.92), color: '#ffffff', opacity: 0.95, radius: street / 2, start: 0.3 + index * 0.08, in: 'wipe-down', out: 'fade', animDuration: 0.5 });
+      });
+      const spots = [[0.22, 0.24], [0.72, 0.3], [0.3, 0.64], [0.78, 0.7]].slice(0, places.length).map(([u, v]) => at(u, v));
+      const pinStart = (index: number) => 0.7 + index * 0.55;
+      // The route, one leg after each pin lands.
+      spots.slice(1).forEach((spot, index) => {
+        const from = spots[index];
+        const dxPx = (spot.x - from.x) * c.width;
+        const dyPx = (spot.y - from.y) * c.height;
+        elements.push({ id: `route-${index + 1}`, paint: 'accent', type: 'rect', x: (from.x + spot.x) / 2, y: (from.y + spot.y) / 2, width: c.fx(Math.hypot(dxPx, dyPx)), height: c.fy(Math.max(5, c.m * 0.011)), rotation: (Math.atan2(dyPx, dxPx) * 180) / Math.PI, color: p.accentColor, opacity: 0.85, radius: 4, start: pinStart(index) + 0.3, in: 'wipe-right', out: 'fade', animDuration: 0.5 });
+      });
+      const pin = Math.min(c.m * (c.portrait ? 0.14 : 0.11), panelW * 0.15);
+      spots.forEach((spot, index) => {
+        const start = pinStart(index);
+        const last = index === spots.length - 1;
+        const labelW = Math.min(0.42, c.fx(places[index].length * font * 0.6 + font * 1.6));
+        // Labels sit under their pin; the spots leave room for them below and between.
+        const labelY = spot.y + c.fy(pin * 0.45 + font * 1.1);
+        const labelX = Math.min(panel.x + panel.w / 2 - labelW / 2 - 0.01, Math.max(panel.x - panel.w / 2 + labelW / 2 + 0.01, spot.x));
+        elements.push(
+          { id: `pin-ring-${index + 1}`, paint: 'accent', type: 'ellipse', x: spot.x, y: spot.y, width: c.fx(pin * 0.9), height: c.fy(pin * 0.34), color: p.accentColor, opacity: 0.3, start: start + 0.15, in: 'zoom', out: 'fade', animDuration: 0.4, loop: last ? 'pulse' : undefined },
+          { id: `pin-${index + 1}`, paint: 'accent', type: 'icon', icon: 'map-pin', x: spot.x, y: spot.y - c.fy(pin * 0.48), width: c.fx(pin), height: c.fy(pin), color: p.accentColor, strokeWidth: 2.6, shadow: true, start, in: 'drop', out: 'fade', animDuration: 0.45 },
+          { id: `place-${index + 1}`, type: 'rect', x: labelX, y: labelY, width: labelW, height: c.fy(font * 1.9), color: CARD, gradient: cardFill(), radius: font, shadow: true, start: start + 0.2, in: 'spring', out: 'fade', animDuration: 0.4 },
+          { id: `place-label-${index + 1}`, type: 'text', x: labelX, y: labelY, width: labelW * 0.92, height: c.fy(font * 1.3), text: places[index], fontSize: font, fontWeight: 800, fontFamily: FONT, color: INK, start: start + 0.25, in: 'fade', out: 'fade', animDuration: 0.3 },
+        );
+      });
+      return elements;
+    },
+  },
 ];
 
 /** Every illustrated scene, each over a soft light in its accent for depth. */

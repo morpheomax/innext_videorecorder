@@ -216,7 +216,7 @@ export function checkLayout(clips: EditorClip[], format: StudioFormat, fix = tru
 
 /** Templates that should change from beat to beat so a video does not feel like one slide repeated. */
 const REPEAT_LIMIT = 3;
-const OTHER_TEMPLATES = ['stat', 'timeline', 'split', 'diagram', 'icon-cards', 'flow', 'quote'];
+const OTHER_TEMPLATES = ['stat', 'timeline', 'split', 'diagram', 'map', 'icon-cards', 'flow', 'quote'];
 
 /** Illustrated scenes using the same template 3 or more times in a row: a warning with options. */
 export function checkVariety(clips: EditorClip[]): LayoutIssue[] {
